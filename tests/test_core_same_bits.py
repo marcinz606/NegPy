@@ -16,6 +16,8 @@ from negpy.kernel.image.logic import WORKING_LAB
 _RNG = np.random.default_rng(2026)
 _IMG3 = _RNG.random((97, 131, 3), dtype=np.float32)
 _IMG1 = (_RNG.random((83, 61), dtype=np.float32) - 0.4) * 5
+# Its own generator: a draw from _RNG would move every case after it.
+_RNG_FILM = 0.2 + 0.05 * np.random.default_rng(5).random((203, 331, 3), dtype=np.float32)
 _GRAY = negpy_core.bgr_to_gray((_IMG3 * 255).astype(np.uint8))
 _M = np.array([[0.58, 0.19, 0.19], [0.30, 0.63, 0.08], [0.03, 0.07, 0.99]], np.float32)
 
@@ -53,6 +55,16 @@ def _healed():
     hook = np.array([[40, 40], [420, 220], [430, 250], [60, 260]], np.int32)
     negpy_core.heal_strokes(big, [((0, 0, big.shape[1], big.shape[0]), hook, 4)])
     return np.concatenate([out.ravel(), big[::8, ::8].ravel()])
+
+
+def _vectorscope():
+    """The density at both scales, and the colored picture."""
+    counts = np.random.default_rng(2).integers(0, 50, 180 * 64).astype(np.float64)
+    faint, dense = (np.random.default_rng(seed).integers(0, 256, (256, 256, 3), dtype=np.uint8) for seed in (3, 4))
+    log, linear = negpy_core.ScopeMap(256, True), negpy_core.ScopeMap(180, False)
+    return np.concatenate(
+        [a.ravel().view(np.uint8) for a in (log.density(counts), linear.density(counts), log.image(counts, faint, dense))]
+    )
 
 
 _LAB = (_IMG3 * np.array([100.0, 160.0, 160.0], np.float32) - np.array([0.0, 80.0, 80.0], np.float32)).astype(np.float32)
@@ -117,6 +129,7 @@ _CASES = {
     ),
     "skin_chroma_rein": lambda: negpy_core.skin_chroma_rein(_LAB, np.float32(0.6)),
     "matmul_3x3": lambda: negpy_core.matmul_3x3(_IMG3, _M),
+    "reduce_grain": lambda: negpy_core.reduce_grain(_RNG_FILM, 0.8),
     "saturation": lambda: negpy_core.saturation(_IMG3, np.float32(1.6), np.float32(0.8), *WORKING_LAB),
     "print_curve": lambda: apply_characteristic_curve(
         _IMG3 * 0.8 - 0.1, (0.45, 2.1), (0.5, 2.0), (0.55, 1.9), toe=0.3, shoulder=0.2, midtone_gamma=0.2, shadow_density=-0.1, bpc=True
@@ -201,8 +214,17 @@ _CASES = {
     "remap_nearest": lambda: negpy_core.remap(
         _IMG1, *np.meshgrid(np.arange(70, dtype=np.float32) * 0.9 - 2, np.arange(90, dtype=np.float32) * 0.95 - 1), "nearest", "constant"
     ),
+    "straighten": lambda: negpy_core.straighten(
+        _IMG3,
+        np.array([[1.002, 0.003, -65.1], [-0.001, 0.998, -48.2], [2e-5, -3e-5, 1.0]]),
+        (0.98, -1e-6),
+        (0.9986295347545738, 0.052335956242943835),
+        (3, 2, 131, 97),
+    ),
+    "warp_area": lambda: negpy_core.warp_area(_IMG3, np.array([[0.998, 0.061, -3.1], [-0.061, 0.998, 4.2]]), (50, 37)),
     "remap_radial": lambda: negpy_core.remap_radial(_IMG3, (65.0, 48.0), 0.93, -0.05, 1.0 / 6600.0),
     "heal_strokes": lambda: _healed(),
+    "vectorscope": _vectorscope,
     "warp_affine_radial": lambda: negpy_core.warp_affine_radial(
         _IMG3, np.array([[0.998, 0.061, 7.1], [-0.061, 0.998, 4.2]]), (150, 112), 0.023
     ),
@@ -246,6 +268,7 @@ _HASHES = {
     "lab_to_rgb": "34016e7f9aebcfdf780b67b96b128041c6ba1ac2a427f4e87b5413dcc7345eef",
     "skin_chroma_rein": "6def89b9f456f16abf406c351745bbb791f15bc69e5b03f2e478ed7391839b01",
     "matmul_3x3": "d80c524d23c1bc6b7d9592b638a5fb84d4b51691efac9b71b40fbf529e67c019",
+    "reduce_grain": "288f4df887a42b86ff4874068a761454b8c034c752f4bf8400586097d5392c0c",
     "saturation": "300727a8b542117598f44a4b6e3c770e637128a48fe5e90d75e750cc80a2b49b",
     "print_curve": "c06516de4316987b8cb37dcf977915373302d36b0bd6c1018e3e4bfba0929b09",
     "chemical_toning": "7ddd3949c04bd5af38177bfcd6576888092bf73ad173206c34b153d6cce5d648",
@@ -269,8 +292,11 @@ _HASHES = {
     "warp_affine_cubic_constant": "a3d3d1a3d6c5e0e77686cfd37850199aa880943936e83edf8ada48307501cd69",
     "remap_nearest": "16ebb2a1c29640f25e4a490f6edd8817d8dc1f652b6aa001f72aa2ca34d33ac0",
     "uv_grid_fine_rotation": "9a648b4385ec386b2d190169b4ee3619d9b9ac54f8bb7cf4903f7f94b99fa762",
+    "straighten": "e0ef03889d2de7a9d64dc6a53d2d48a328881dc98b3000492f72b13c9aa23595",
+    "warp_area": "c112f3b0770eb6a68e313ac287cbbfb04d7fa680e9aa124ff29538ad827ecbef",
     "remap_radial": "a23f3b21f15cb5d9db26cc532ec920dc8b194d73515a786d9febc93ae17370e0",
     "heal_strokes": "a97f9c172004aa3ee046eb5470c6d9e5490d0141f5ad3d54b340ba9ec68fa6c4",
+    "vectorscope": "cd72bcef132711ec12b96c8c790022434c96ce92812a83e3b6f54ef3ce4ed0e8",
     "warp_affine_radial": "81cd074c4f4caf46a373e5cb893c7ed455a866b8fb6f389541f214df796e1a3f",
 }
 

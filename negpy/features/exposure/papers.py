@@ -16,12 +16,12 @@ their knee/midtone values are light touches for character. paper_midtone_gamma s
 ±0.25, because Snap and its per-layer trims add to it below the kernel's |gamma| < 1 bound.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, print_constants
 from negpy.features.exposure.print_lut import DyeLut, DyeMatrix, DyeMatrixRows, PrintColor, PrintLut, flat_matrix, load_print_lut
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.system.i18n import mark
@@ -72,7 +72,7 @@ class PaperProfile:
     kernel's dye densities, for a stock whose layers run out at different densities.
     lith_path — the paper's lith color path, read by the Lith stage.
     kind picks the process mode the paper shows in; medium is its group in the dropdown;
-    short names it on a paper test strip band.
+    short names it on a paper test strip band. tone_version is the edit's, not the stock's.
     """
 
     label: str
@@ -93,6 +93,7 @@ class PaperProfile:
     d_max_drop: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     print_color: PrintColor = DyeMatrix(_IDENTITY_DYE)
     lith_path: LithPath = _DEFAULT_LITH_PATH
+    tone_version: int = TONE_VERSION
 
 
 PAPER_PROFILES: Dict[str, PaperProfile] = {
@@ -445,6 +446,8 @@ def compose_density_matrices(dye: Optional[np.ndarray], sat: Optional[np.ndarray
 # look up fine.
 _MODE_KIND: Dict[str, str] = {ProcessMode.C41: "ra4", ProcessMode.BW: "bw"}
 _MEDIUM_ORDER = ("digital", "paper", "film")
+# The names of the media in the Print stock list and in Paper Test Strip.
+MEDIUM_NAMES = {"digital": mark("Digital"), "paper": mark("Paper"), "film": mark("Print film")}
 
 
 def profiles_for_mode(process_mode: str) -> List[Tuple[str, PaperProfile]]:
@@ -458,27 +461,28 @@ def profiles_for_mode(process_mode: str) -> List[Tuple[str, PaperProfile]]:
     return out
 
 
-def effective_paper_profile(key: str, process_mode: str | None) -> PaperProfile:
+def effective_paper_profile(key: str, process_mode: str | None, tone_version: int = TONE_VERSION) -> PaperProfile:
     """Mode-aware resolve: the stored profile only when its kind matches the mode,
     otherwise the Digital default. E-6 and any cross-mode/stale value collapse to
-    default, so an incompatible `paper_profile` can never leak into a render."""
+    default, so an incompatible `paper_profile` can never leak into a render.
+    A caller that solves the print curve passes the edit's *tone_version*."""
     paper = resolve_paper(key)
-    if paper.kind == "default":
-        return paper
-    if process_mode is not None and _MODE_KIND.get(process_mode) == paper.kind:
-        return paper
-    return PAPER_PROFILES[DEFAULT_PROFILE_KEY]
+    if paper.kind != "default" and (process_mode is None or _MODE_KIND.get(process_mode) != paper.kind):
+        paper = PAPER_PROFILES[DEFAULT_PROFILE_KEY]
+    return paper if tone_version >= TONE_VERSION else replace(paper, tone_version=tone_version)
 
 
 def effective_constants(paper: PaperProfile | None) -> Dict[str, Any]:
     """
     EXPOSURE_CONSTANTS with the profile's tonal overrides applied. Returns the
-    shared dict unchanged when paper is None or the Digital default, so the
+    shared dict unchanged when paper is None or the Digital default at the current tone version, so the
     common path stays allocation-free and byte-for-byte identical.
     """
-    if paper is None or paper.kind == "default":
+    if paper is None:
         return EXPOSURE_CONSTANTS
-    c = dict(EXPOSURE_CONSTANTS)
+    if paper.kind == "default":
+        return print_constants(paper.tone_version)
+    c = dict(print_constants(paper.tone_version))
     for k in _TONAL_KEYS:
         c[k] = getattr(paper, k)
     return c

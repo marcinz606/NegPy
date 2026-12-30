@@ -1,4 +1,4 @@
-from negpy.kernel.system.i18n import LANGUAGES, tr
+from negpy.kernel.system.i18n import DARKROOM, LANGUAGES, tr
 import os
 from dataclasses import dataclass, fields
 
@@ -15,14 +15,24 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from photo_upright import MODELS
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.styles.color_vision import PALETTES
-from negpy.desktop.view.styles.templates import field_label, hint_label, labeled_action, labeled_toggle, pin_dialog_default, set_hint_kind
-from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.styles.templates import (
+    field_label,
+    hint_label,
+    labeled_action,
+    labeled_toggle,
+    pin_dialog_default,
+    section_subheader,
+    set_hint_kind,
+)
+from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, ThemeConfig
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
+from negpy.desktop.view.widgets.control_names_dialog import names_choice, names_example
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
-from negpy.desktop.view.widgets.semantic_download_dialog import ClipDownloadDialog
+from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog, megabytes
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.types import AppConfig
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -37,9 +47,11 @@ from negpy.kernel.system.override import (
     load_or_create,
     toml_pinned_keys,
 )
+from negpy.features.geometry.orient import orient_model_available
 from negpy.services.assets import semantic_model
 
-UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120)
+UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120, 150, 200)
+SCHEME_LABELS: dict[str, str] = {DEFAULT_SCHEME: tr("Dark"), "gray": tr("Gray")}
 
 
 @dataclass(frozen=True)
@@ -68,7 +80,18 @@ def row_ceiling(spec: "NumberRow", machine: Machine) -> int:
     return spec.maximum if limit is None else max(spec.maximum, limit)
 
 
+# The GPU row first; the rest are the Preview group.
 NUMBER_ROWS: tuple[NumberRow, ...] = (
+    NumberRow(
+        "max_texture_size",
+        tr("GPU texture cap"),
+        0,
+        65536,
+        1024,
+        " px",
+        tr("Largest image size the GPU loads at once; an HQ preview larger than this is reduced to it. 0 uses this machine's default."),
+        tr("The largest image size the GPU loads at once."),
+    ),
     NumberRow(
         "preview_render_size",
         tr("Preview size"),
@@ -121,16 +144,6 @@ NUMBER_ROWS: tuple[NumberRow, ...] = (
         tr(" frames"),
         tr("Rendered frames held for navigating back with no re-render."),
         tr("How many rendered frames stay in memory for going back."),
-    ),
-    NumberRow(
-        "max_texture_size",
-        tr("GPU texture cap"),
-        0,
-        65536,
-        1024,
-        " px",
-        tr("Largest image size the GPU loads at once; an HQ preview larger than this is reduced to it. 0 uses this machine's default."),
-        tr("The largest image size the GPU loads at once."),
     ),
 )
 
@@ -198,9 +211,10 @@ class PreferencesDialog(QDialog):
 
         for title, builder in (
             (tr("Interface"), self._build_interface),
-            (tr("Accessibility"), self._build_accessibility),
+            (tr("Canvas & Film Strip"), self._build_canvas),
+            (tr("Frames & Edits"), self._build_frames),
             (tr("Performance"), self._build_performance),
-            (tr("Session & Storage"), self._build_storage),
+            (tr("ML Models"), self._build_models),
         ):
             section = CollapsibleSection(title)
             section.set_content(builder())
@@ -253,6 +267,16 @@ class PreferencesDialog(QDialog):
         grid.addWidget(self.language_combo, row, 1)
         row += 1
 
+        self.names_choice = names_choice()
+        self.names_choice.setCurrentIndex(max(0, self.names_choice.findData(self.repo.get_global_setting("ui_names", DARKROOM))))
+        self.names_choice.currentChanged.connect(self._on_names_changed)
+        grid.addWidget(field_label(tr("Control names")), row, 0)
+        grid.addWidget(self.names_choice, row, 1)
+        row += 1
+        self.names_hint = hint_label(names_example(self.names_choice.currentData()))
+        grid.addWidget(self.names_hint, row, 0, 1, 2)
+        row += 1
+
         grid.addWidget(field_label(tr("UI scale")), row, 0)
         self.scale_combo = StepCombo()
         for pct in UI_SCALES:
@@ -263,6 +287,72 @@ class PreferencesDialog(QDialog):
         self.scale_combo.setToolTip(tr("Scale the whole interface"))
         grid.addWidget(self.scale_combo, row, 1)
         row += 1
+
+        grid.addWidget(field_label(tr("Color scheme")), row, 0)
+        self.scheme_combo = StepCombo()
+        for key, tokens in SCHEMES.items():
+            face, edge = (tokens.get(name, getattr(ThemeConfig, name)) for name in ("bg_panel", "border_color"))
+            self.scheme_combo.addItem(_swatch((face, edge, edge, face)), SCHEME_LABELS[key], key)
+        self.scheme_combo.setCurrentIndex(
+            max(self.scheme_combo.findData(self.repo.get_global_setting("ui_color_scheme", DEFAULT_SCHEME)), 0)
+        )
+        self.scheme_combo.setToolTip(tr("The colors of the panels and dialogs, applied when NegPy starts again."))
+        self.scheme_combo.currentIndexChanged.connect(self._on_color_scheme_changed)
+        grid.addWidget(self.scheme_combo, row, 1)
+        row += 1
+
+        grid.addWidget(field_label(tr("Color vision")), row, 0)
+        self.vision_combo = StepCombo()
+        for palette in PALETTES:
+            self.vision_combo.addItem(_swatch((*palette.pair, *palette.dodge_burn)), palette.label, palette.key)
+        self.vision_combo.setCurrentIndex(max(self.vision_combo.findData(self.session.state.color_vision), 0))
+        self.vision_combo.setToolTip(tr("Marks told apart by color alone use colors this vision keeps"))
+        self.vision_combo.currentIndexChanged.connect(lambda i: self.session.set_color_vision(self.vision_combo.itemData(i)))
+        grid.addWidget(self.vision_combo, row, 1)
+        row += 1
+        grid.addWidget(
+            hint_label(
+                tr(
+                    "Colors for the dust overlay, the Dodge & Burn masks and Printing Notes. The color-blind choices use the Okabe–Ito palette."
+                )
+            ),
+            row,
+            0,
+            1,
+            2,
+        )
+        row += 1
+
+        self.shortcut_hints_box = labeled_toggle(
+            "ph.keyboard",
+            tr("Shortcut Hints"),
+            state.shortcut_hints,
+            tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
+        )
+        self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
+        self.analysis_below_box = labeled_toggle(
+            "ph.chart-bar",
+            tr("Analysis Below Controls"),
+            state.analysis_below,
+            tr("Show the Analysis card under the controls, instead of above them"),
+        )
+        self.analysis_below_box.toggled.connect(self.session.set_analysis_below)
+        shortcuts, toolbar, layout = _buttons(
+            (
+                (tr("Customize Shortcuts…"), "ph.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
+                (tr("Edit Toolbar…"), "ph.wrench", tr("Choose the buttons on the canvas bar"), self._open_toolbar_editor),
+                (tr("Reset Panel Layout"), "ph.push-pin", tr("Move every panel back to its default place"), self._reset_panel_layout),
+            )
+        )
+        self._add_toggles(grid, row, self.shortcut_hints_box, self.analysis_below_box)
+        self._add_toggles(grid, row + 1, shortcuts, toolbar)
+        self._add_toggles(grid, row + 2, layout)
+        return host
+
+    def _build_canvas(self) -> QWidget:
+        host, grid = self._grid()
+        state = self.session.state
+        row = 0
 
         grid.addWidget(field_label(tr("Canvas background")), row, 0)
         self.canvas_combo = StepCombo()
@@ -275,60 +365,78 @@ class PreferencesDialog(QDialog):
         grid.addWidget(self.canvas_combo, row, 1)
         row += 1
 
+        self.canvas_outline_box = labeled_toggle(
+            "np.outline", tr("Photo Outline"), state.canvas_outline, tr("Draw a thin line around the photo on the canvas")
+        )
+        self.canvas_outline_box.toggled.connect(self.session.set_canvas_outline)
+        self.strip_scrollbar_box = labeled_toggle(
+            "ph.arrows-left-right",
+            tr("Film Strip Scroll Bar"),
+            state.film_strip_scrollbar,
+            tr("Show the scroll bar under the Film Strip; the wheel scrolls the strip without it"),
+        )
+        self.strip_scrollbar_box.toggled.connect(self.session.set_film_strip_scrollbar)
+        self._add_toggles(grid, row, self.canvas_outline_box, self.strip_scrollbar_box)
+        row += 1
+
         self.sticky_zoom_box = labeled_toggle(
-            "mdi6.magnify-plus-outline",
+            "ph.magnifying-glass-plus",
             tr("Sticky Zoom"),
             state.sticky_zoom,
             tr("Keep the zoom level when switching images, instead of resetting to fit"),
         )
         self.sticky_zoom_box.toggled.connect(self.session.set_sticky_zoom)
         self.invert_zoom_box = labeled_toggle(
-            "mdi6.swap-vertical", tr("Reverse Scroll Zoom"), state.invert_zoom_scroll, tr("Scroll up zooms out instead of in")
+            "ph.arrows-down-up", tr("Reverse Scroll Zoom"), state.invert_zoom_scroll, tr("Scroll up zooms out instead of in")
         )
         self.invert_zoom_box.toggled.connect(self.session.set_invert_zoom_scroll)
         self._add_toggles(grid, row, self.sticky_zoom_box, self.invert_zoom_box)
-        row += 1
-        self.shortcut_hints_box = labeled_toggle(
-            "fa5s.keyboard",
-            tr("Shortcut Hints"),
-            state.shortcut_hints,
-            tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
-        )
-        self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
-        self._add_toggles(grid, row, self.shortcut_hints_box)
-        row += 1
-
-        interface_row, _ = _button_row(
-            (
-                (tr("Customize Shortcuts…"), "fa5s.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
-                (tr("Edit Toolbar…"), "fa5s.wrench", tr("Choose the buttons on the canvas bar"), self._open_toolbar_editor),
-                (tr("Reset Panel Layout"), "fa5s.thumbtack", tr("Move every panel back to its default place"), self._reset_panel_layout),
-            )
-        )
-        grid.addLayout(interface_row, row, 0, 1, 2)
         return host
 
-    def _build_accessibility(self) -> QWidget:
+    def _build_frames(self) -> QWidget:
         host, grid = self._grid()
-        grid.addWidget(field_label(tr("Color vision")), 0, 0)
-        self.vision_combo = StepCombo()
-        for palette in PALETTES:
-            self.vision_combo.addItem(_swatch((*palette.pair, *palette.dodge_burn)), palette.label, palette.key)
-        self.vision_combo.setCurrentIndex(max(self.vision_combo.findData(self.session.state.color_vision), 0))
-        self.vision_combo.setToolTip(tr("Marks told apart by color alone use colors this vision keeps"))
-        self.vision_combo.currentIndexChanged.connect(lambda i: self.session.set_color_vision(self.vision_combo.itemData(i)))
-        grid.addWidget(self.vision_combo, 0, 1)
-        grid.addWidget(
-            hint_label(
-                tr(
-                    "Colors for the dust overlay, the Dodge & Burn masks and Printing Notes. The color-blind choices use the Okabe–Ito palette."
-                )
-            ),
-            1,
-            0,
-            1,
-            2,
+        state = self.session.state
+
+        self.sticky_settings_box = labeled_toggle(
+            "ph.push-pin",
+            tr("Carry Settings Between Frames"),
+            state.sticky_settings_enabled,
+            tr("Apply Persistent Settings to a file with no saved edit, instead of starting at default settings"),
         )
+        self.sticky_settings_box.toggled.connect(self._on_sticky_settings_changed)
+
+        self._persistent_settings_button, database = _buttons(
+            (
+                (
+                    tr("Persistent Settings…"),
+                    "ph.push-pin",
+                    tr("Choose which edits carry onto the next file you open"),
+                    self._open_sticky_dialog,
+                ),
+                (tr("Manage Database…"), "ph.database", tr("See and clear the data that NegPy stores"), self._open_database_dialog),
+            )
+        )
+        self._persistent_settings_button.setEnabled(state.sticky_settings_enabled)
+        self._add_toggles(grid, 0, self.sticky_settings_box, self._persistent_settings_button)
+        grid.addWidget(hint_label(tr("Persistent Settings chooses which edits carry onto the next file you open.")), 1, 0, 1, 2)
+
+        self.auto_thumbnails_box = labeled_toggle(
+            "np.image-sync",
+            tr("Update Thumbnails Automatically"),
+            self.session.state.auto_thumbnail_refresh,
+            tr("Render thumbnails of new frames, and out-of-date ones, in the background"),
+        )
+        self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
+        self.auto_roll_average_box = labeled_toggle(
+            "np.film-strip-fill",
+            tr("Measure Roll Average Automatically"),
+            self.session.state.auto_roll_average,
+            tr("Measure the roll average in the background when a frame is new or its crop or Metering changed"),
+        )
+        self.auto_roll_average_box.toggled.connect(self.session.set_auto_roll_average)
+        self._add_toggles(grid, 2, self.auto_thumbnails_box, self.auto_roll_average_box)
+
+        self._add_toggles(grid, 3, database)
         return host
 
     def _build_performance(self) -> QWidget:
@@ -340,89 +448,13 @@ class PreferencesDialog(QDialog):
             grid.addWidget(hint_label(widget_or_text, kind), row, 0, 1, 2)
             row += 1
 
-        self.gpu_box = labeled_toggle(
-            "fa5s.microchip",
-            tr("GPU Acceleration"),
-            self.session.state.gpu_enabled and self._gpu_available,
-            tr("Render the pipeline on the GPU"),
-        )
-        self._add_toggles(grid, row, self.gpu_box)
-        row += 1
-        if self._gpu_available:
-            self.gpu_box.toggled.connect(self._on_gpu_changed)
-            hint(tr("Active backend: {value}", value=self._backend_name()))
-            if self.session.state.gpu_viewport_failed:
-                hint(
-                    tr(
-                        "GPU viewport failed to start ({gpu_viewport_failed}); the display runs on the CPU.",
-                        gpu_viewport_failed=self.session.state.gpu_viewport_failed,
-                    ),
-                    "warning",
-                )
-        else:
-            self.gpu_box.setEnabled(False)
-            hint(tr("No GPU available on this hardware. NegPy uses the CPU."))
-        hint(tr("{value} cores available. Applies at once, no restart.", value=os.cpu_count() or "?"))
+        def subheader(text: str) -> None:
+            nonlocal row
+            grid.addWidget(section_subheader(text, THEME.space_sm), row, 0, 1, 2)
+            row += 1
 
-        self.semantic_box = labeled_toggle(
-            "mdi.image-search-outline",
-            tr("Search by Meaning"),
-            self.session.state.semantic_search_enabled,
-            tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
-        )
-        self.semantic_box.toggled.connect(self._on_semantic_search_changed)
-        self.auto_thumbnails_box = labeled_toggle(
-            "mdi6.image-sync-outline",
-            tr("Update Thumbnails Automatically"),
-            self.session.state.auto_thumbnail_refresh,
-            tr("Render out-of-date thumbnails again in the background"),
-        )
-        self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
-        self._add_toggles(grid, row, self.semantic_box, self.auto_thumbnails_box)
-        row += 1
-        if not semantic_model.clip_model_ready():
-            hint(
-                tr(
-                    "Downloads a small model ({MODEL_DOWNLOAD_SIZE}) the first time this is turned on.",
-                    MODEL_DOWNLOAD_SIZE=semantic_model.MODEL_DOWNLOAD_SIZE,
-                )
-            )
-        self.auto_roll_average_box = labeled_toggle(
-            "mdi6.filmstrip",
-            tr("Measure Roll Average Automatically"),
-            self.session.state.auto_roll_average,
-            tr("Measure the roll average in the background when a frame is new or its crop or Metering changed"),
-        )
-        self.auto_roll_average_box.toggled.connect(self.session.set_auto_roll_average)
-        self._add_toggles(grid, row, self.auto_roll_average_box)
-        row += 1
-
-        self.low_vram_tiling_box = labeled_toggle(
-            "fa5s.memory",
-            tr("Reduce Export Memory Use"),
-            APP_CONFIG.low_vram_export_tiling,
-            tr("Export in smaller pieces, which is slower but stops export crashes on a GPU with little memory."),
-        )
-        if "low_vram_export_tiling" in self._pinned:
-            self.low_vram_tiling_box.setEnabled(False)
-            self.low_vram_tiling_box.setToolTip(tr("Set in override.toml, which wins over this dialog"))
-        else:
-            self.low_vram_tiling_box.toggled.connect(self._on_low_vram_tiling_changed)
-        self.vram_warning_box = labeled_toggle(
-            "fa5s.exclamation-triangle",
-            tr("Show GPU Memory Warning"),
-            bool(self.repo.get_global_setting("show_vram_capped_warning", default=True)),
-            tr("Show a message when a scan is reduced to fit the GPU texture cap."),
-        )
-        self.vram_warning_box.toggled.connect(self._on_vram_warning_changed)
-        self._add_toggles(grid, row, self.low_vram_tiling_box, self.vram_warning_box)
-        row += 1
-        hint(
-            tr("Reduce Export Memory Use applies to the next export started, no restart needed.")
-            + (tr(" Set in override.toml.") if "low_vram_export_tiling" in self._pinned else "")
-        )
-
-        for spec in NUMBER_ROWS:
+        def number(spec: NumberRow) -> None:
+            nonlocal row
             grid.addWidget(field_label(spec.label), row, 0)
             spin = QSpinBox()
             stored = self._stored_number(spec)
@@ -446,45 +478,105 @@ class PreferencesDialog(QDialog):
             grid.addWidget(self._hints[spec.key], row, 0, 1, 2)
             row += 1
 
+        subheader(tr("GPU"))
+        self.gpu_box = labeled_toggle(
+            "ph.cpu",
+            tr("GPU Acceleration"),
+            self.session.state.gpu_enabled and self._gpu_available,
+            tr("Render the pipeline on the GPU"),
+        )
+        self._add_toggles(grid, row, self.gpu_box)
+        row += 1
+        if self._gpu_available:
+            self.gpu_box.toggled.connect(self._on_gpu_changed)
+            hint(tr("Active backend: {value}", value=self._backend_name()))
+            if self.session.state.gpu_viewport_failed:
+                hint(
+                    tr(
+                        "GPU viewport failed to start ({gpu_viewport_failed}); the display runs on the CPU.",
+                        gpu_viewport_failed=self.session.state.gpu_viewport_failed,
+                    ),
+                    "warning",
+                )
+        else:
+            self.gpu_box.setEnabled(False)
+            hint(tr("No GPU available on this hardware. NegPy uses the CPU."))
+        number(NUMBER_ROWS[0])
+        self.low_vram_tiling_box = labeled_toggle(
+            "np.memory",
+            tr("Reduce Export Memory Use"),
+            APP_CONFIG.low_vram_export_tiling,
+            tr("Export in smaller pieces, which is slower but stops export crashes on a GPU with little memory."),
+        )
+        if "low_vram_export_tiling" in self._pinned:
+            self.low_vram_tiling_box.setEnabled(False)
+            self.low_vram_tiling_box.setToolTip(tr("Set in override.toml, which wins over this dialog"))
+        else:
+            self.low_vram_tiling_box.toggled.connect(self._on_low_vram_tiling_changed)
+        self.vram_warning_box = labeled_toggle(
+            "ph.warning",
+            tr("Show GPU Memory Warning"),
+            bool(self.repo.get_global_setting("show_vram_capped_warning", default=True)),
+            tr("Show a message when a scan is reduced to fit the GPU texture cap."),
+        )
+        self.vram_warning_box.toggled.connect(self._on_vram_warning_changed)
+        self._add_toggles(grid, row, self.low_vram_tiling_box, self.vram_warning_box)
+        row += 1
+        hint(
+            tr("Reduce Export Memory Use applies to the next export started, no restart needed.")
+            + (tr(" Set in override.toml.") if "low_vram_export_tiling" in self._pinned else "")
+        )
+
+        subheader(tr("Preview"))
+        for spec in NUMBER_ROWS[1:]:
+            number(spec)
         return host
 
-    def _build_storage(self) -> QWidget:
+    def _build_models(self) -> QWidget:
+        """The features that need a model NegPy downloads, each with its size below it until the model is here."""
         host, grid = self._grid()
-        state = self.session.state
-
-        self.sticky_settings_box = labeled_toggle(
-            "fa5s.thumbtack",
-            tr("Carry Settings Between Frames"),
-            state.sticky_settings_enabled,
-            tr("Apply Persistent Settings to a file with no saved edit, instead of starting at default settings"),
+        grid.setHorizontalSpacing(THEME.space_md)
+        grid.setColumnStretch(0, 1)
+        self.semantic_box = labeled_toggle(
+            "np.image-search",
+            tr("Search by Meaning"),
+            self.session.state.semantic_search_enabled,
+            tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
         )
-        self.sticky_settings_box.toggled.connect(self._on_sticky_settings_changed)
-
-        _row, buttons = _button_row(
-            (
-                (
-                    tr("Persistent Settings…"),
-                    "fa5s.thumbtack",
-                    tr("Choose which edits carry onto the next file you open"),
-                    self._open_sticky_dialog,
-                ),
-                (tr("Manage Database…"), "fa5s.database", tr("See and clear the data that NegPy stores"), self._open_database_dialog),
-            )
+        self.semantic_box.toggled.connect(self._on_semantic_search_changed)
+        self.auto_orient_box = labeled_toggle(
+            "ph.compass",
+            tr("Auto Orient New Photos"),
+            self.session.state.auto_orient_new,
+            tr("Turn each photo upright once, when you first load it. A photo you edited or turned stays as it is."),
         )
-        self._persistent_settings_button = buttons[0]
-        self._persistent_settings_button.setEnabled(state.sticky_settings_enabled)
-        # The toggle beside the choice of what it carries; the database tools on their own row.
-        self._add_toggles(grid, 0, self.sticky_settings_box, self._persistent_settings_button)
-        self._add_toggles(grid, 1, buttons[1])
+        self.auto_orient_box.toggled.connect(self._on_auto_orient_changed)
+        self._semantic_hint = hint_label(tr("Downloads a small model ({size}) once.", size=semantic_model.MODEL_DOWNLOAD_SIZE))
+        self._semantic_hint.setHidden(semantic_model.clip_model_ready())
+        self._orient_hint = hint_label()
+        self._refresh_orient_hint()
+        for column, (box, hint) in enumerate(((self.semantic_box, self._semantic_hint), (self.auto_orient_box, self._orient_hint))):
+            grid.addWidget(box, 0, column)
+            grid.addWidget(hint, 1, column)
 
-        grid.addWidget(
-            hint_label(tr("Persistent Settings chooses which edits carry onto the next file you open.")),
-            2,
-            0,
-            1,
-            2,
+        self.orient_model_combo = StepCombo.of(
+            [tr("Full (more accurate)"), tr("Lite (faster)")],
+            tr(
+                "Full is sure about a few more photos. Lite is a smaller download ({lite} instead of {full}) and faster on most computers.",
+                lite=megabytes(MODELS["lite"].bytes),
+                full=megabytes(MODELS["full"].bytes),
+            ),
+            ["full", "lite"],
         )
+        self.orient_model_combo.setCurrentIndex(self.orient_model_combo.findData(APP_CONFIG.orient_model))
+        self.orient_model_combo.currentIndexChanged.connect(self._on_orient_model_changed)
+        grid.addWidget(field_label(tr("Auto Orient Model")), 2, 0)
+        grid.addWidget(self.orient_model_combo, 2, 1)
         return host
+
+    def _refresh_orient_hint(self) -> None:
+        self._orient_hint.setText(tr("Downloads a small model ({size}) once.", size=megabytes(MODELS[APP_CONFIG.orient_model].bytes)))
+        self._orient_hint.setHidden(orient_model_available())
 
     def _backend_name(self) -> str:
         try:
@@ -534,8 +626,17 @@ class PreferencesDialog(QDialog):
         self.repo.save_global_setting("ui_scale", float(self.scale_combo.itemData(index)))
         self._mark_restart()
 
+    def _on_color_scheme_changed(self, index: int) -> None:
+        self.repo.save_global_setting("ui_color_scheme", self.scheme_combo.itemData(index))
+        self._mark_restart()
+
     def _on_language_changed(self, index: int) -> None:
         self.repo.save_global_setting("ui_language", self.language_combo.currentData())
+        self._mark_restart()
+
+    def _on_names_changed(self, index: int) -> None:
+        self.repo.save_global_setting("ui_names", self.names_choice.currentData())
+        self.names_hint.setText(names_example(self.names_choice.currentData()))
         self._mark_restart()
 
     def _on_sticky_settings_changed(self, checked: bool) -> None:
@@ -560,6 +661,26 @@ class PreferencesDialog(QDialog):
                 return
         if checked != self.session.state.semantic_search_enabled:
             self.session.set_semantic_search_enabled(checked)
+
+    def _on_auto_orient_changed(self, checked: bool) -> None:
+        if checked and not orient_model_available():
+            if OrientDownloadDialog(self, repo=self.repo).exec() != QDialog.DialogCode.Accepted:
+                self.auto_orient_box.setChecked(False)  # cancelled or failed -- stays off
+                return
+            self._refresh_orient_hint()
+        self.session.set_auto_orient_new(checked)
+
+    def _on_orient_model_changed(self, _index: int) -> None:
+        model = self.orient_model_combo.currentData()
+        if model == APP_CONFIG.orient_model:
+            return
+        if not orient_model_available(model):
+            if OrientDownloadDialog(self, repo=self.repo, model=model).exec() != QDialog.DialogCode.Accepted:
+                self.orient_model_combo.setCurrentIndex(self.orient_model_combo.findData(APP_CONFIG.orient_model))
+                return
+        APP_CONFIG.orient_model = model
+        self.repo.save_global_setting("orient_model", model)
+        self._refresh_orient_hint()
 
     def _on_low_vram_tiling_changed(self, checked: bool) -> None:
         APP_CONFIG.low_vram_export_tiling = bool(checked)
@@ -606,17 +727,13 @@ def _swatch(colors: tuple[str, ...]) -> QIcon:
     return QIcon(pixmap)
 
 
-def _button_row(items) -> tuple[QHBoxLayout, list[QPushButton]]:
-    """Equal thirds across the row: a settings dialog has no reason to rag its actions left."""
-    layout = QHBoxLayout()
-    layout.setSpacing(THEME.space_md)
+def _buttons(items) -> list[QPushButton]:
     buttons = []
     for label, icon, tooltip, handler in items:
         btn = labeled_action(icon, label, tooltip)
         btn.clicked.connect(handler)
-        layout.addWidget(btn, 1)
         buttons.append(btn)
-    return layout, buttons
+    return buttons
 
 
 def _pinned_keys() -> set[str]:

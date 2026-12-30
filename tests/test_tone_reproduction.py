@@ -19,6 +19,7 @@ PORTRA_DMIN = (0.2, 0.6, 0.85)  # Status M, E-4050
 ENVELOPE_A = 1.0  # reflection print (Buhr, US 5,528,339)
 ENVELOPE_SLOPE = 0.35
 TOL = 0.05
+MID_GREY_TOL = 0.18
 TAIL = 1.5 * LG2
 TAIL_FRACTION = 0.03
 TOE_ONSET = 1.75  # print density where the paper toe starts to roll the gradient off
@@ -99,9 +100,8 @@ class TestToneReproduction(unittest.TestCase):
     1.45, rising monotonically toward the shadows (no mid-tone bell), and deep
     shadow reaching near paper black. The envelope is asserted for scenes whose
     range is at least the patent's 1.5 classification threshold; the flat scene
-    only has to be bell-free. Mid-grey placement is not
-    asserted: it depends on where a negative's bounds sit around
-    `assumed_anchor`, an empirical prior this synthetic cannot supply.
+    only has to be bell-free. Mid-grey may print off Auto Density's target by a
+    tolerance, because a partial pull leaves part of each scene's own difference.
     """
 
     SPREADS = {"flat": 1.2, "normal": 2.2, "contrasty": 2.8}
@@ -115,6 +115,12 @@ class TestToneReproduction(unittest.TestCase):
             gamma = np.gradient(d_p, d_s)
             cls.runs[name] = (d_s, d_p, gamma, deepest, brightest)
             _report(name, d_s, d_p, gamma)
+
+    def test_mid_grey_prints_near_the_auto_density_target(self):
+        target = EXPOSURE_CONSTANTS["anchor_target_density"]
+        for name, (d_s, d_p, _, _, _) in self.runs.items():
+            with self.subTest(scene=name):
+                self.assertAlmostEqual(float(np.interp(MID_GREY_DENSITY, d_s, d_p)), target, delta=MID_GREY_TOL)
 
     def test_gamma_inside_preferred_envelope(self):
         for name, (d_s, d_p, gamma, deepest, _) in self.runs.items():

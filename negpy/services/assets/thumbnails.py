@@ -1,19 +1,37 @@
+import math
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from PIL import Image
 import rawpy
+from negpy.features.geometry.models import GeometryConfig
 from negpy.kernel.system.config import APP_CONFIG
 import negpy_core
 import numpy as np
-from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, prepare_thumbnail, srgb_to_linear, uint8_to_float32
+from negpy.kernel.image.logic import (
+    apply_exif_orientation,
+    ensure_rgb,
+    prepare_thumbnail,
+    srgb_to_linear,
+    uint8_to_float32,
+)
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, decodes_camera_wb, embedded_preview
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.kernel.system.logging import get_logger
-from negpy.services.assets.thumbnail_fingerprint import QUICK
+from negpy.services.assets.thumbnail_fingerprint import (
+    OLD_QUICK,
+    QUICK,
+    is_quick,
+    placed,
+    placed_orientation,
+    read_mark,
+    write_mark,
+)
 
 logger = get_logger(__name__)
+
+AS_THE_FILE_STANDS = (0, False, False)
 
 
 def asset_thumbnail_key(asset: Dict[str, Any]) -> str:
@@ -150,15 +168,31 @@ def decode_bounded_source_preview(
     return Image.fromarray(assemble_rgb(red, green, blue, align=False))
 
 
+# Cut off each side of the picture box, as a share of it: a soft or tilted edge still shows some holder.
+_AREA_INSET = 0.03
+
+
+def _picture_area(linear: np.ndarray) -> Tuple[int, int, int, int]:
+    """The (y1, y2, x1, x2) of the picture that preview_positive measures: inside the film holder or the bare
+    light around the film, or the whole frame when neither shows."""
+    from negpy.features.geometry.logic import resolve_meter_rect
+
+    h, w = linear.shape[:2]
+    rect = resolve_meter_rect(linear, GeometryConfig(), float(max(h, w)))
+    if rect is None:
+        return 0, h, 0, w
+    x1, y1, x2, y2 = rect
+    dx, dy = _AREA_INSET * (x2 - x1), _AREA_INSET * (y2 - y1)
+    return int((y1 + dy) * h), math.ceil((y2 - dy) * h), int((x1 + dx) * w), math.ceil((x2 - dx) * w)
+
+
 def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     """Invert a negative preview so the filmstrip reads as photographs before a frame
     has ever been opened.
 
-    ``process_mode`` is the frame's *stored* film process; it decides outright, and the
-    heuristic runs only when nothing has decided yet. Detection here reads an 8-bit
-    preview — for a slide that is an already-positive embedded JPEG, and warm content
-    trips the orange-mask test into calling it a negative, which is how a transparency
-    reached the filmstrip inverted while the canvas rendered it right.
+    ``process_mode`` is the film process the frame opens with; it decides outright, and the
+    heuristic runs only for a caller that has none. The heuristic reads an 8-bit preview:
+    a warm slide passes its orange-mask test, and a scan whose mask the scanner removed fails it.
 
     Deliberately not the pipeline: per-channel log-density bounds over an 8-bit preview,
     with no config to key on. It is a placeholder that get_rendered_thumbnail supersedes
@@ -177,7 +211,38 @@ def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     # A lone narrowband exposure carries its picture in one channel, and the other two hold
     # only near-black noise that the log would stretch into a solid color cast; negpy_core
     # borrows the channel that has the signal, so it renders as the monochrome it is.
-    return Image.fromarray(negpy_core.log_stretch_u8(np.ascontiguousarray(linear, dtype=np.float32)))
+    linear = np.ascontiguousarray(linear, dtype=np.float32)
+    return Image.fromarray(negpy_core.log_stretch_area_u8(linear, _picture_area(linear)))
+
+
+_QUARTER_TURNS = ([], [Image.Transpose.ROTATE_90], [Image.Transpose.ROTATE_180], [Image.Transpose.ROTATE_270])
+
+
+def turned_image(img: Image.Image, stands: Tuple[int, bool, bool], orientation: Tuple[int, bool, bool]) -> Image.Image:
+    """The pixels of *img*, which *stands* so, in *orientation* (both as in geometry.orient.orientation_key)."""
+    turns = (orientation[0] - stands[0]) % 4
+    mirror, flip = Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM
+    # Undo the mirrors of *stands*, turn, then mirror for *orientation*.
+    steps = [mirror] * stands[1] + [flip] * stands[2] + _QUARTER_TURNS[turns] + [mirror] * orientation[1] + [flip] * orientation[2]
+    turned = img.convert("RGB")
+    turned.info = {}  # the mark is the caller's to write
+    # Not negpy_core: its threads develop the photos, and the wait for them is many times longer than this turn.
+    for step in steps:
+        turned = turned.transpose(step)
+    return turned
+
+
+def turn_placeholder(img: Image.Image, orientation: Tuple[int, bool, bool], asset_store: Any = None, key: str = "") -> Image.Image:
+    """A placeholder turned from how its mark says it stands to *orientation*, and saved so when a store is given.
+    Any other thumbnail comes back as it is."""
+    stands = placed_orientation(read_mark(img))
+    if stands is None or stands == orientation:
+        return img
+    turned = turned_image(img, stands, orientation)
+    write_mark(turned, placed(orientation))
+    if asset_store:
+        asset_store.save_thumbnail(key, turned, fingerprint=placed(orientation))
+    return turned
 
 
 def get_thumbnail_worker(
@@ -193,18 +258,33 @@ def get_thumbnail_worker(
     process_mode: str = "",
     *,
     split_axis: str = "x",
+    orientation: Tuple[int, bool, bool] = AS_THE_FILE_STANDS,
+    looked_at: bool = False,
+    remake: bool = False,
     fast_only: bool = False,
     should_cancel: Optional[Callable[[], bool]] = None,
 ) -> Optional[Image.Image]:
     """
-    Checks cache -> extracts/renders -> resize.
+    Checks cache -> extracts/renders -> resize. *orientation* is how the frame stands, and how a new placeholder is
+    made. A stored one comes back as it is, with its mark. *remake* makes those again that may stand another way: a
+    QUICK one that does not say so, if the frame is turned or Auto Orient *looked_at* it since, else it is marked as
+    the file stands. And an OLD_QUICK one always. It needs *process_mode*, or a slide may come out inverted.
     """
+    unknown_turn = None
     try:
         cache_key = thumbnail_cache_key(file_hash, bool(green_path and blue_path))
         if asset_store:
             cached = asset_store.get_thumbnail(cache_key)
             if isinstance(cached, Image.Image):
-                return cached
+                mark = read_mark(cached)
+                if not remake or mark not in (QUICK, OLD_QUICK):
+                    return cached
+                if mark == QUICK and orientation == AS_THE_FILE_STANDS and not looked_at:
+                    cached = cached.convert("RGB")
+                    write_mark(cached, placed(AS_THE_FILE_STANDS))
+                    asset_store.save_thumbnail(cache_key, cached, fingerprint=placed(AS_THE_FILE_STANDS))
+                    return cached
+                unknown_turn = None if fast_only else cached
 
         ts = APP_CONFIG.thumbnail_size
         img = decode_bounded_source_preview(
@@ -216,7 +296,7 @@ def get_thumbnail_worker(
             should_cancel=should_cancel,
         )
         if img is None:
-            return None
+            return unknown_turn
 
         if half:
             from negpy.services.assets.half_frame import slice_half
@@ -229,17 +309,21 @@ def get_thumbnail_worker(
         # pixel, and on a full-size decode its temporaries cost a gigabyte per worker.
         img.thumbnail((ts, ts), Image.Resampling.LANCZOS)
         square_img: Image.Image = prepare_thumbnail(preview_positive(img, process_mode), ts)
+        write_mark(square_img, placed(AS_THE_FILE_STANDS))
+        square_img = turn_placeholder(square_img, orientation)
 
         # A canvas render may have saved this frame's thumbnail during the decode; keep it.
-        if asset_store and asset_store.get_thumbnail_fingerprint(cache_key) in (None, QUICK):
-            asset_store.save_thumbnail(cache_key, square_img, fingerprint=QUICK)
+        if asset_store:
+            stored = asset_store.get_thumbnail_fingerprint(cache_key)
+            if stored is None or is_quick(stored):
+                asset_store.save_thumbnail(cache_key, square_img, fingerprint=placed(orientation))
 
         return square_img
     except InterruptedError:
         return None
     except Exception as e:
         logger.error(f"Thumbnail Error for {file_path}: {e}")
-        return None
+        return unknown_turn
 
 
 def get_rendered_thumbnail(

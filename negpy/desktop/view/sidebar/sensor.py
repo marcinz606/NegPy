@@ -8,6 +8,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import field_label, hint_label, wrap_tooltip
 from negpy.desktop.view.widgets.file_dialogs import last_open_folder
 from negpy.desktop.view.sidebar.scan_setup import resolved_rig
+from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -61,7 +62,7 @@ class SensorSidebar(BaseSidebar):
             )
         )
         self.calibrate_sensor_btn = self._icon_action(
-            "fa5s.vials", tr("Make a profile from three shots of the bare light: red, green and blue.")
+            "np.test-tubes", tr("Make a profile from three shots of the bare light: red, green and blue.")
         )
         row.addWidget(self.sensor_label)
         row.addWidget(self.sensor_combo, 1)
@@ -92,6 +93,7 @@ class SensorSidebar(BaseSidebar):
             self.sensor_hint,
             buttons=(self.calibrate_sensor_btn,),
         )
+        narrowband_header.setContentsMargins(0, 0, 0, 0)
         self.layout.addLayout(narrowband_header)
         self.layout.addWidget(self.narrowband_fold)
 
@@ -103,9 +105,9 @@ class SensorSidebar(BaseSidebar):
         self.crosstalk_combo.setToolTip(
             tr("Crosstalk matrix: separates colors that the film's dyes, your light and your sensor mix together.")
         )
-        self.manage_crosstalk_btn = self._icon_action("fa5s.sliders-h", tr("Open the crosstalk matrix editor."))
+        self.manage_crosstalk_btn = self._icon_action("np.sliders", tr("Open the crosstalk matrix editor."))
         self.measure_chart_btn = self._icon_action(
-            "mdi6.palette-swatch-outline", tr("Measure a matrix from a color chart shot on this film and scanned on this rig…")
+            "ph.swatches", tr("Measure a matrix from a color chart shot on this film and scanned on this rig…")
         )
         matrix_row.addWidget(self.crosstalk_label)
         matrix_row.addWidget(self.crosstalk_combo, 1)
@@ -129,6 +131,7 @@ class SensorSidebar(BaseSidebar):
             buttons=(self.measure_chart_btn, self.manage_crosstalk_btn),
         )
         self.crosstalk_header = crosstalk_fold.button
+        self._crosstalk_row = crosstalk_header
         self.layout.addLayout(crosstalk_header)
         self.layout.addWidget(crosstalk_fold)
 
@@ -449,9 +452,23 @@ class SensorSidebar(BaseSidebar):
             narrowband = camera_narrowband or conf.sensor_matrix is not None
             self.narrowband_fold.content.setVisible(narrowband)
             self.calibrate_sensor_btn.setVisible(narrowband)
+            # The card's first sub-header takes no gap above it.
+            self._crosstalk_row.setContentsMargins(0, THEME.space_xl if narrowband else 0, 0, 0)
             self.light_fold.content.setVisible(camera_narrowband or conf.hue_trim != 0)
         finally:
             self.block_signals(False)
+
+    def summary(self) -> str:
+        """What acts on this frame, for the closed card."""
+        conf = self.state.config.process
+        parts = []
+        if conf.sensor_matrix is not None and not self._unmix_reason():
+            parts.append(conf.sensor_profile)
+        if conf.crosstalk_strength and not self.crosstalk_header.isHidden() and self.crosstalk_combo.isEnabled():
+            parts.append(f"{conf.crosstalk_profile} {conf.crosstalk_strength:.2f}")
+        if conf.hue_trim:
+            parts.append(f"{conf.hue_trim:+g}°")
+        return " · ".join(parts) or tr("Off")
 
     def has_controls(self) -> bool:
         """Whether any group shows, so the card can hide when the rig and film leave it empty."""

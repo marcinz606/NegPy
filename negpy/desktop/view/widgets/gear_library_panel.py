@@ -8,6 +8,7 @@ Catalog toggle that a preset has no equivalent for -- so each gets its own widge
 
 from __future__ import annotations
 
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import add_choice_items
 
 from negpy.kernel.system.i18n import tr
@@ -61,6 +62,7 @@ from negpy.desktop.view.widgets.flat_rows import ICON, RowList, more_rect, paint
 from negpy.desktop.view.widgets.gear_catalog_dialog import GearCatalogDialog, resolve_other_gear_pick
 from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
 from negpy.desktop.view.widgets.step_combo import StepCombo
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.metadata.gear_logic import (
     CATEGORY_SEARCH_PLACEHOLDER,
@@ -99,11 +101,11 @@ _CATEGORIES = [
 ]
 
 _CATEGORY_ICONS: dict[str, str] = {
-    "cameras": "fa5s.camera",
-    "lenses": "mdi6.camera-iris",
-    "film_stocks": "fa5s.film",
-    "processes": "fa5s.flask",
-    "scan_setups": "mdi6.scanner",
+    "cameras": "ph.camera",
+    "lenses": "np.lens",
+    "film_stocks": "np.film-strip",
+    "processes": "ph.flask",
+    "scan_setups": "np.scanner",
 }
 
 _CATEGORY_FIELDS: dict[str, frozenset[str]] = {
@@ -239,10 +241,11 @@ class GearItemsPanel(QWidget):
         self.category_list = StepCombo()
         self.category_list.setToolTip(wrap_tooltip(tr("Which kind of gear this pane lists")))
         for key, label in _CATEGORIES:
-            self.category_list.addItem(qta.icon(_CATEGORY_ICONS[key], color=THEME.text_primary), label, key)
+            self.category_list.addItem(qta.icon(small(_CATEGORY_ICONS[key]), color=THEME.text_primary), label, key)
         root.addWidget(self.category_list)
 
         self.item_search = QLineEdit()
+        self.item_search.setClearButtonEnabled(True)
         self.item_search.setPlaceholderText(tr("Search cameras…"))
         self.item_search.setToolTip(wrap_tooltip(tr("Filter the list below by name")))
         self.item_search.textChanged.connect(self._on_item_search_changed)
@@ -250,6 +253,7 @@ class GearItemsPanel(QWidget):
 
         self.item_list = QListWidget()
         self.item_list.setMaximumHeight(_LIST_MAX_HEIGHT)
+        WheelGlide(self.item_list)
         self.item_list.currentRowChanged.connect(self._on_item_changed)
         root.addWidget(self.item_list)
 
@@ -259,16 +263,16 @@ class GearItemsPanel(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(THEME.space_sm)
-        self.add_btn = icon_button("fa5s.plus", tr("Add item"))
+        self.add_btn = icon_button("ph.plus", tr("Add item"))
         self.add_btn.clicked.connect(self._add_item)
-        self.dup_btn = icon_button("fa5s.copy", tr("Duplicate"))
+        self.dup_btn = icon_button("ph.copy", tr("Duplicate"))
         self.dup_btn.clicked.connect(self._duplicate_item)
-        self.del_btn = icon_button("fa5s.trash-alt", tr("Delete"))
+        self.del_btn = icon_button("ph.trash", tr("Delete"))
         self.del_btn.clicked.connect(self._delete_item)
         for b in (self.add_btn, self.dup_btn, self.del_btn):
             btn_row.addWidget(b)
         btn_row.addStretch()
-        self.show_catalog_btn = tool_toggle("fa5s.list-ul", tr("Catalog"), tr("Show the built-in catalog alongside your own gear"))
+        self.show_catalog_btn = tool_toggle("ph.list-bullets", tr("Catalog"), tr("Show the built-in catalog alongside your own gear"))
         self.show_catalog_btn.toggled.connect(self._on_show_catalog_toggled)
         btn_row.addWidget(self.show_catalog_btn)
         root.addLayout(btn_row)
@@ -739,11 +743,12 @@ class GearPresetsPanel(QWidget):
         search_row = QHBoxLayout()
         search_row.setSpacing(THEME.space_sm)
         self.item_search = QLineEdit()
+        self.item_search.setClearButtonEnabled(True)
         self.item_search.setPlaceholderText(tr("Search presets…"))
         self.item_search.setToolTip(wrap_tooltip(tr("Filter the list below by name")))
         self.item_search.textChanged.connect(self._on_item_search_changed)
         search_row.addWidget(self.item_search, 1)
-        self.add_btn = icon_button("fa5s.plus", tr("Store the current frame's metadata as a preset"))
+        self.add_btn = icon_button("ph.plus", tr("Store the current frame's metadata as a preset"))
         self.add_btn.clicked.connect(self._add_item)
         search_row.addWidget(self.add_btn)
         root.addLayout(search_row)
@@ -760,15 +765,16 @@ class GearPresetsPanel(QWidget):
 
         apply_row = QHBoxLayout()
         apply_row.addStretch()
-        self.apply_btn = labeled_action("mdi6.auto-fix", tr("Apply to This Frame"), _APPLY_TOOLTIP, primary=True)
+        self.apply_btn = labeled_action("ph.check", tr("Apply to This Frame"), _APPLY_TOOLTIP, primary=True)
         self.apply_btn.clicked.connect(lambda: self.apply_requested.emit(self._selected_preset()))
         apply_row.addWidget(self.apply_btn)
         root.addLayout(apply_row)
         self._apply_allowed = True
 
-        self.edit_btn = labeled_action("fa5s.pen", tr("Edit"), tr("Rename the preset, or change which fields it stores"))
+        self.edit_btn = labeled_action("ph.pencil-simple", tr("Edit"), tr("Rename the preset, or change which fields it stores"))
         self.edit_btn.clicked.connect(self._edit_preset)
-        root.addLayout(header_actions(section_subheader(tr("DETAILS")), self.edit_btn))
+        self._details_header = section_subheader(tr("DETAILS"))
+        root.addLayout(header_actions(self._details_header, self.edit_btn))
 
         self.preset_panel = QWidget()
         preset_layout = QVBoxLayout(self.preset_panel)
@@ -912,7 +918,8 @@ class GearPresetsPanel(QWidget):
         has_frame = self._current_config_fn() is not None
         self.add_btn.setEnabled(has_frame)
         self.apply_btn.setEnabled(has_frame and self._apply_allowed and bool(self._selected_preset()))
-        self.edit_btn.setEnabled(bool(self._selected_preset()))
+        for widget in (self._details_header, self.edit_btn, self.preset_panel):
+            widget.setVisible(bool(self._selected_preset()))
 
     def _on_preset_menu(self, pos) -> None:
         item = self.item_list.itemAt(pos)
@@ -960,7 +967,7 @@ class GearPresetsPanel(QWidget):
         self._list_items = visible
         self.item_list.blockSignals(True)
         self.item_list.clear()
-        icon = qta.icon("mdi6.auto-fix", color=THEME.text_secondary)
+        icon = qta.icon("ph.cards", color=THEME.text_secondary)
         for name in visible:
             item = QListWidgetItem(icon, name)
             rows = rows_for_keys(MetadataPresets.load_preset(name) or {}, "metadata")
@@ -1220,7 +1227,6 @@ class GearPresetsPanel(QWidget):
         self.presets_changed.emit()
 
     def _clear_form(self) -> None:
-        self.preset_name_label.setText(tr("No preset selected"))
         self._updating = True
         try:
             self.preset_notes_edit.clear()
@@ -1348,8 +1354,8 @@ class GearLibraryPanel(QWidget):
         self.presets.edit_requested.connect(self.edit_requested.emit)
 
         self.sections: dict[str, CollapsibleSection] = {
-            "items": make_section(self._repo, tr("My Gear"), "gear_items", self.items, "fa5s.toolbox", collapsible=False),
-            "presets": make_section(self._repo, tr("Presets"), "gear_presets", self.presets, "fa5s.magic", collapsible=False),
+            "items": make_section(self._repo, tr("My Gear"), "gear_items", self.items, "np.toolbox", collapsible=False),
+            "presets": make_section(self._repo, tr("Presets"), "gear_presets", self.presets, "ph.cards", collapsible=False),
         }
         self.apply_shortcut_tooltips()
 

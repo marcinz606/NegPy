@@ -1,8 +1,12 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.process.models import ProcessMode
 from negpy.services.rendering import base_read
+from negpy.services.rendering.image_processor import ImageProcessor
 
 
 @pytest.fixture
@@ -54,7 +58,7 @@ def test_no_key_measures_without_caching(counted):
 
 
 def test_a_prefetched_read_serves_the_render(counted):
-    from negpy.services.rendering.image_processor import ImageProcessor, read_source_base
+    from negpy.services.rendering.image_processor import read_source_base
 
     img = np.random.default_rng(1).random((90, 60, 3), dtype=np.float32) * 0.5 + 0.2
     cfg = WorkspaceConfig()
@@ -64,8 +68,6 @@ def test_a_prefetched_read_serves_the_render(counted):
 
 
 def test_a_render_without_readback_never_measures(counted):
-    from negpy.services.rendering.image_processor import ImageProcessor
-
     img = np.random.default_rng(1).random((90, 60, 3), dtype=np.float32)
     ImageProcessor(use_gpu=False).run_pipeline(
         img, WorkspaceConfig(), "quiet", render_size_ref=90, prefer_gpu=False, readback_metrics=False
@@ -74,10 +76,6 @@ def test_a_render_without_readback_never_measures(counted):
 
 
 def test_a_linear_raw_or_demosaic_toggle_reads_the_base_again(counted):
-    from dataclasses import replace
-
-    from negpy.services.rendering.image_processor import ImageProcessor
-
     img = np.random.default_rng(1).random((90, 60, 3), dtype=np.float32)
     cfg = WorkspaceConfig()
     proc = ImageProcessor(use_gpu=False)
@@ -89,8 +87,6 @@ def test_a_linear_raw_or_demosaic_toggle_reads_the_base_again(counted):
 
 
 def test_a_render_without_stage_caching_never_reads(counted):
-    from negpy.services.rendering.image_processor import ImageProcessor
-
     img = np.random.default_rng(1).random((90, 60, 3), dtype=np.float32)
     ImageProcessor(use_gpu=False).run_pipeline(
         img, WorkspaceConfig(), "export", render_size_ref=90, prefer_gpu=False, readback_metrics=True, cache_stages=False
@@ -114,3 +110,44 @@ def test_a_gpu_drag_with_no_read_leaves_the_base_density_out():
     finally:
         engine.destroy_all()
     assert "film_base_density" not in drag
+
+
+def _render(processor, photo: np.ndarray, **options) -> dict:
+    config = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, process_mode=ProcessMode.C41))
+    return processor.run_pipeline(photo, config, "photo", render_size_ref=64, prefer_gpu=False, **options)[1]
+
+
+@pytest.fixture
+def processor():
+    processor = ImageProcessor(use_gpu=False)
+    yield processor
+    processor.destroy_all()
+
+
+def test_a_drag_of_the_smaller_copy_reads_the_base_of_the_photo(counted, processor):
+    photo, copy = np.full((48, 64, 3), 0.5, np.float32), np.full((24, 32, 3), 0.4, np.float32)
+    read = _render(processor, photo)["source_base_log"]
+    drag = _render(processor, copy, interactive_scopes=frozenset())
+    assert drag["source_base_log"] == read
+    assert len(counted) == 1
+
+
+def test_a_drag_before_the_sharp_picture_reads_its_own_copy(counted, processor):
+    copy = np.full((24, 32, 3), 0.4, np.float32)
+    drag = _render(processor, copy, interactive_scopes=frozenset())
+    assert drag["source_base_log"] == pytest.approx((0.4, 0.0, 0.0))
+
+
+def test_a_settled_render_reads_the_base_at_its_own_size(counted, processor):
+    photo, smaller = np.full((48, 64, 3), 0.5, np.float32), np.full((24, 32, 3), 0.4, np.float32)
+    _render(processor, photo)
+    assert _render(processor, smaller)["source_base_log"] == pytest.approx((0.4, 0.0, 0.0))
+
+
+def test_the_base_of_another_source_or_decode_is_not_borrowed(counted):
+    key = ("photo", (48, 64, 3), "linear", 1)
+    base_read.base_log_for(key, _img(0.5))
+    base_read.base_log_for("photo", _img(0.9))
+    assert base_read.base_log_at_other_size(("photo", (24, 32, 3), "linear", 1)) == pytest.approx((0.5, 0.0, 0.0))
+    assert base_read.base_log_at_other_size(("other", (24, 32, 3), "linear", 1)) is base_read.NOT_READ
+    assert base_read.base_log_at_other_size(("photo", (24, 32, 3), "camera", 1)) is base_read.NOT_READ

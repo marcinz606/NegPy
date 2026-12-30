@@ -177,17 +177,22 @@ def scope_point(rgb: Sequence[float]) -> Tuple[float, float, float]:
 
 
 @lru_cache(maxsize=4)
-def _scope_lookup(size: int, log: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Polar bin of each display pixel (-1 outside the disc), each bin's pixel count, and for
-    the bins no pixel samples (near neutral, finer than a pixel) the flat pixel they fold into."""
-    return negpy_core.scope_lookup(int(size), bool(log))
+def _scope_map(size: int, log: bool) -> Any:
+    """Where the polar bins land on a (size, size) picture, +a right and +b up."""
+    return negpy_core.ScopeMap(int(size), bool(log))
 
 
 def vectorscope_density(counts: Any, size: int, log: bool) -> np.ndarray:
-    """(size, size) pixels per display pixel, +a right and +b up. Each polar bin's count is
-    spread over the display pixels it covers, so a bin's on-screen area does not change its brightness."""
-    flat = np.ascontiguousarray(np.asarray(counts, dtype=float).ravel())
-    return negpy_core.vectorscope_density(flat, *_scope_lookup(size, log))
+    """(size, size) float32 photo pixels per display pixel, smooth across the bins' edges, so a
+    bin's on-screen area does not change its brightness."""
+    return _scope_map(size, log).density(np.ascontiguousarray(counts, dtype=np.float64).ravel())
+
+
+def vectorscope_image(counts: Any, faint: np.ndarray, dense: np.ndarray, log: bool) -> np.ndarray:
+    """(size, size, 4) premultiplied uint8 trace, alpha last. Density on a log scale sets its
+    opacity and moves each pixel from its `faint` to its `dense` color, both (size, size, 3)."""
+    flat = np.ascontiguousarray(counts, dtype=np.float64).ravel()
+    return _scope_map(faint.shape[0], log).image(flat, faint, dense)
 
 
 # Codes above paper black and below paper white that still count as clipped: without Black
@@ -347,185 +352,6 @@ def zone_anchors(zones: np.ndarray, min_share: float = 0.01) -> List[Tuple[int, 
     return negpy_core.zone_anchors(np.ascontiguousarray(zones, dtype=np.uint8), float(min_share))
 
 
-# Absolute ladders, centred on the defaults and inside the sliders' travel (density 0-2,
-# grade R50-R180). Named strip_*, not test_strip_*: pytest collects any test_-prefixed
-# callable a test module imports.
-STRIP_DENSITIES = (0.4, 0.7, 1.0, 1.3, 1.6)
-STRIP_GRADES = (75.0, 95.0, 115.0, 135.0, 155.0)
-
-
-STRIP_GRID = (len(STRIP_GRADES), len(STRIP_DENSITIES))  # (rows, cols)
-
-# Ring-around rungs: absolute filtration centred on neutral, like the strip's ladders, so
-# a ring printed off one frame is comparable to the next and the mosaic is invariant to
-# the filtration in force. 1.0 slider = 20cc (see filtration_offsets), so the step is 2cc
-# and the outer rung 4cc. Calibration knobs.
-RING_CC_STEP = 0.1
-RING_CC_PER_UNIT = 20.0
-RING_GRID = (5, 5)
-
-
-def strip_center() -> Tuple[float, float]:
-    """(density, grade) of the middle patch; a proof's memo key pins these, so the mosaic is one cache entry."""
-    return STRIP_DENSITIES[len(STRIP_DENSITIES) // 2], STRIP_GRADES[len(STRIP_GRADES) // 2]
-
-
-def strip_cells() -> List[Tuple[int, int, float, float]]:
-    """(row, col, density, grade) for every patch, row-major."""
-    return [(r, c, d, g) for r, g in enumerate(STRIP_GRADES) for c, d in enumerate(STRIP_DENSITIES)]
-
-
-def strip_overrides() -> List[dict]:
-    """ExposureConfig field overrides per patch, row-major over STRIP_GRID."""
-    return [{"density": d, "grade": g} for _, _, d, g in strip_cells()]
-
-
-def ring_rungs() -> Tuple[float, ...]:
-    """The absolute wb values one axis steps through, centred on neutral."""
-    mid = RING_GRID[0] // 2
-    return tuple(round((i - mid) * RING_CC_STEP, 6) for i in range(RING_GRID[0]))
-
-
-def ring_cells() -> List[Tuple[int, int, float, float]]:
-    """(row, col, wb_magenta, wb_yellow) row-major. Rows step magenta, columns yellow, cyan
-    stays 0. Absolute, so the centre patch is neutral rather than whatever is dialled in."""
-    rungs = ring_rungs()
-    rows, cols = RING_GRID
-    return [(r, c, rungs[r], rungs[c]) for r in range(rows) for c in range(cols)]
-
-
-def ring_overrides() -> List[dict]:
-    """Per-patch ExposureConfig overrides. Only the two color-head fields, so a replace()
-    built from these cannot disturb density, grade or cyan."""
-    return [{"wb_magenta": m, "wb_yellow": y} for _, _, m, y in ring_cells()]
-
-
-def ring_cc(index: int) -> float:
-    """A rung's filtration in cc, as the axis labels show it."""
-    return ring_rungs()[index] * RING_CC_PER_UNIT
-
-
-def ring_nearest_cell(magenta: float, yellow: float) -> Tuple[int, int]:
-    """(row, col) of the patch closest to the filtration in force."""
-    rungs = ring_rungs()
-    return (
-        int(np.argmin([abs(m - magenta) for m in rungs])),
-        int(np.argmin([abs(y - yellow) for y in rungs])),
-    )
-
-
-def _strip_bounds(extent: int, divisions: int, index: int) -> Tuple[int, int]:
-    return round(extent * index / divisions), round(extent * (index + 1) / divisions)
-
-
-def strip_mosaic(tiles: List[np.ndarray], grid: Tuple[int, int]) -> np.ndarray:
-    """One frame assembled from row-major renders over `grid`, each contributing only its own
-    patch. Both sides of a seam round the same fraction, so patches tile exactly."""
-    rows, cols = grid
-    if len(tiles) != rows * cols:
-        raise ValueError(f"expected {rows * cols} tiles, got {len(tiles)}")
-    out = np.empty_like(tiles[0])
-    h, w = out.shape[:2]
-    for i, tile in enumerate(tiles):
-        if tile.shape != out.shape:
-            raise ValueError(f"tile shape {tile.shape} != {out.shape}")
-        row, col = divmod(i, cols)
-        y0, y1 = _strip_bounds(h, rows, row)
-        x0, x1 = _strip_bounds(w, cols, col)
-        out[y0:y1, x0:x1] = tile[y0:y1, x0:x1]
-    return out
-
-
-# Calibration knob: past this many columns per row, an even grid draws the papers smaller than
-# a near-square one with a short last row.
-PAPER_GRID_MAX_RATIO = 3
-
-
-def paper_grid(count: int) -> Tuple[int, int]:
-    """(rows, cols) of the paper strip's grid layout: the even grid nearest square, else near square."""
-    for rows in range(int(np.sqrt(count)), 0, -1):
-        if count % rows == 0 and count // rows <= PAPER_GRID_MAX_RATIO * rows:
-            return rows, count // rows
-    cols = int(np.ceil(np.sqrt(count)))
-    return -(-count // cols), cols
-
-
-def paper_grid_cells(count: int) -> List[Tuple[float, float, float, float]]:
-    """(x0, y0, x1, y1) of each paper's cell as fractions of the frame, row-major. Cells are
-    frame-shaped, so a render fills its cell; the block and a short last row are centered."""
-    rows, cols = paper_grid(count)
-    size = 1.0 / max(rows, cols)
-    top = (1.0 - rows * size) / 2
-    cells = []
-    for i in range(count):
-        row, col = divmod(i, cols)
-        x0 = (1.0 - min(cols, count - row * cols) * size) / 2 + col * size
-        y0 = top + row * size
-        cells.append((x0, y0, x0 + size, y0 + size))
-    return cells
-
-
-def paper_grid_mosaic(tiles: Sequence[np.ndarray]) -> np.ndarray:
-    """One frame holding every render whole, each scaled into its `paper_grid_cells` cell; the
-    frame around the block stays black."""
-    out = np.zeros_like(tiles[0])
-    h, w = out.shape[:2]
-    for tile, (x0, y0, x1, y1) in zip(tiles, paper_grid_cells(len(tiles))):
-        top, bottom, left, right = round(y0 * h), round(y1 * h), round(x0 * w), round(x1 * w)
-        out[top:bottom, left:right] = negpy_core.resize_area(np.ascontiguousarray(tile, dtype=np.float32), (right - left, bottom - top))
-    return out
-
-
-def strip_patch_rect(h: int, w: int, row: int, col: int, grid: Tuple[int, int]) -> Tuple[int, int, int, int]:
-    """(x0, y0, x1, y1) of one patch inside an h×w frame — the bounds `strip_mosaic` filled."""
-    rows, cols = grid
-    y0, y1 = _strip_bounds(h, rows, row)
-    x0, x1 = _strip_bounds(w, cols, col)
-    return x0, y0, x1, y1
-
-
-def strip_cell_at(nx: float, ny: float, grid: Tuple[int, int]) -> Tuple[int, int]:
-    """Content-normalized position (0..1) -> (row, col)."""
-    rows, cols = grid
-    return (
-        int(np.clip(int(ny * rows), 0, rows - 1)),
-        int(np.clip(int(nx * cols), 0, cols - 1)),
-    )
-
-
-def strip_nearest_cell(density: float, grade: float) -> Tuple[int, int]:
-    """(row, col) of the patch closest to the settings currently in force."""
-    col = int(np.argmin([abs(d - density) for d in STRIP_DENSITIES]))
-    row = int(np.argmin([abs(g - grade) for g in STRIP_GRADES]))
-    return row, col
-
-
-def _rotation_index(grid: Tuple[int, int], rotation: int) -> np.ndarray:
-    """Row-major indices of `grid` after `rotation` quarter-turns CCW."""
-    rows, cols = grid
-    return np.rot90(np.arange(rows * cols).reshape(rows, cols), rotation % 4)
-
-
-def proof_grid(grid: Tuple[int, int], rotation: int) -> Tuple[int, int]:
-    """(rows, cols) after `rotation` quarter-turns. Both ladders are square today, so this only
-    bites if one changes length."""
-    rows, cols = grid
-    return (cols, rows) if rotation % 2 else (rows, cols)
-
-
-def rotate_grid(items: Sequence[Any], grid: Tuple[int, int], rotation: int) -> List[Any]:
-    """Row-major `items` re-placed by `rotation` quarter-turns CCW — np.rot90's k, the same
-    convention as GeometryConfig.rotation."""
-    return [items[i] for i in _rotation_index(grid, rotation).ravel()]
-
-
-def rotated_cell(base: Tuple[int, int], grid: Tuple[int, int], rotation: int) -> Tuple[int, int]:
-    """Where a base (row, col) lands after the rotation."""
-    flat = _rotation_index(grid, rotation).ravel()
-    pos = int(np.flatnonzero(flat == base[0] * grid[1] + base[1])[0])
-    return divmod(pos, proof_grid(grid, rotation)[1])
-
-
 # Stouffer T2115: 21 steps 0.15 D apart, so 20 intervals and 3.00 D total, which is
 # exactly the val domain's [0,1] on a scan whose density range is 3.0. The geometry is
 # absolute like the test strip's ladders, so two frames' wedges compare. The physical
@@ -574,6 +400,21 @@ def wedge_usable_span(enc: Any) -> Optional[Tuple[int, int]]:
     """
     idx = np.flatnonzero(np.abs(np.diff(np.asarray(enc, dtype=float))) > WEDGE_SEPARATION)
     return (int(idx[0]), int(idx[-1] + 1)) if idx.size else None
+
+
+def lost_shares(density_bins: Any, span: Optional[Tuple[int, int]], steps: int = WEDGE_STEPS) -> Optional[Tuple[float, float]]:
+    """(black, white) shares of the negative outside the wedge's usable span: they print as paper black or
+    paper white, with no detail. `density_bins` is density_histogram's; None without bins or a span."""
+    if density_bins is None or span is None:
+        return None
+    luma = np.asarray(density_bins, dtype=float)[3]
+    total = float(luma.sum())
+    if total <= 0.0:
+        return None
+    lo, hi = DENSITY_HIST_RANGE
+    plot_x = 1.0 - (lo + (np.arange(luma.size) + 0.5) * (hi - lo) / luma.size)
+    first, last = (step / (steps - 1) for step in span)
+    return float(luma[plot_x < first].sum()) / total, float(luma[plot_x > last].sum()) / total
 
 
 def loupe_acutance(patch: Any) -> float:

@@ -216,11 +216,12 @@ def test_the_planes_come_back_as_one_rgb_array() -> None:
     assert result.ir is None and result.ir_valid_mask is None
 
 
-def test_an_ir_scan_carries_the_plane_and_an_all_valid_mask() -> None:
+def test_an_ir_scan_carries_the_plane_and_names_the_scan() -> None:
     backend, _ = make_backend()
     result = _scan(backend, ScanParams(dpi=1000, depth=16, capture_ir=True))
     assert result.ir is not None and result.ir.shape == (8, 6)
-    assert result.ir_valid_mask is not None and result.ir_valid_mask.all()
+    assert result.ir_valid_mask is None
+    assert result.capture_info == "NegPy Coolscan scan: LS-50, negative, 1000 dpi"
 
 
 def test_a_single_plane_unit_still_yields_three_channels() -> None:
@@ -257,6 +258,22 @@ def test_hardware_auto_exposure_is_refused_rather_than_ignored() -> None:
     backend, _ = make_backend()
     with pytest.raises(RuntimeError, match="meters every frame"):
         _scan(backend, ScanParams(dpi=1000, depth=16, capture_ir=False, auto_exposure=True))
+
+
+def test_every_frame_leaves_autofocus_to_nkscan() -> None:
+    """nkscan focuses on each frame unless it is told to hold the lens or move it."""
+    backend, module = make_backend()
+    for frame in (1, 2):
+        _scan(backend, dataclasses.replace(_PARAMS, frame=frame))
+    scans = [scan for session in module.opened for scan in session.scans]
+    assert len(scans) == 2 and all(scan["focus"] in (None, "auto") for scan in scans)
+
+
+def test_a_missed_focus_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    backend, _ = make_backend(focused="not_reached")
+    with caplog.at_level("WARNING"):
+        _scan(backend)
+    assert "did not reach focus" in caplog.text
 
 
 def test_the_default_autofocus_request_is_honoured_silently() -> None:
@@ -383,14 +400,24 @@ def test_a_session_scan_reuses_the_one_hold() -> None:
     assert len(module.opened[-1].scans) == 2
 
 
-def test_a_closed_session_refuses_everything() -> None:
+def test_a_closed_session_refuses_scans_and_eject_is_a_noop() -> None:
     backend, _ = make_backend()
     session = backend.open_session(DEVICE_ID)
     session.close()
     with pytest.raises(RuntimeError, match="is closed"):
         session.scan(_PARAMS, lambda *_: None, threading.Event())
-    with pytest.raises(RuntimeError, match="is closed"):
-        session.eject()
+    assert session.eject() is False
+
+
+def test_ejecting_a_session_releases_the_hold() -> None:
+    backend, module = make_backend(with_eject=True)
+    session = backend.open_session(DEVICE_ID)
+    assert session.eject() is True
+    assert module.opened[-1].ejects == 1
+    assert session.eject() is False
+    assert module.opened[-1].ejects == 1
+    with backend.open_session(DEVICE_ID) as reopened:
+        assert reopened.device_id == DEVICE_ID
 
 
 def test_a_failure_to_stage_still_releases_the_unit() -> None:
@@ -924,6 +951,7 @@ def test_ice_without_ir_keeps_no_infrared_plane() -> None:
     result = _scan(backend, dataclasses.replace(_PARAMS, capture_ir=False, clean=True))
     assert module.opened[-1].scans[-1]["clean"] is True
     assert result.ir is None and result.ir_valid_mask is None
+    assert result.capture_info is None  # a cleaned scan is not cleaned again
 
 
 def test_ir_and_ice_together_are_refused_before_the_unit_moves() -> None:

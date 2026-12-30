@@ -17,13 +17,13 @@ def _row(width: int, *buttons) -> QWidget:
 
 
 def test_labeled_buttons_can_shrink_to_their_icon(qapp):
-    for btn in (labeled_action("fa5s.layer-group", " Detect All", "tip"), labeled_toggle("fa5s.camera", " CA", False, "tip")):
+    for btn in (labeled_action("ph.stack", " Detect All", "tip"), labeled_toggle("ph.camera", " CA", False, "tip")):
         assert btn.minimumSizeHint().width() == ICON_BUTTON_WIDTH
         assert btn.sizeHint().width() > ICON_BUTTON_WIDTH
 
 
 def test_a_narrow_row_squeezes_the_labels_and_keeps_the_text(qapp):
-    buttons = [labeled_action("fa5s.layer-group", f" Action {i}", "tip") for i in range(3)]
+    buttons = [labeled_action("ph.stack", f" Action {i}", "tip") for i in range(3)]
     root = _row(3 * ICON_BUTTON_WIDTH + 20, *buttons)
 
     assert all(b.width() < b.sizeHint().width() for b in buttons)
@@ -37,13 +37,13 @@ def test_a_narrow_row_squeezes_the_labels_and_keeps_the_text(qapp):
 
 def test_text_only_and_icon_only_buttons_keep_their_own_minimum(qapp):
     text_only = tool_toggle("", "Linear", "tip")
-    icon_only = tool_toggle("fa5s.magic", "", "tip")
+    icon_only = tool_toggle("ph.magic-wand", "", "tip")
     assert text_only.minimumSizeHint().width() > ICON_BUTTON_WIDTH
     assert not icon_only._compact()
 
 
 def test_clearable_tool_toggle_pins_a_hidden_clear_inside_its_right_edge(qapp):
-    btn = clearable_tool_toggle("fa5s.crosshairs", "Film Base", "tip", "clear tip")
+    btn = clearable_tool_toggle("ph.crosshair", "Film Base", "tip", "clear tip")
     root = _row(240, btn)
     clear = btn.clear_btn
 

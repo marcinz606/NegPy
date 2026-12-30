@@ -361,10 +361,12 @@ class HalfFrameDialog(QDialog):
         layout.addWidget(self._gutter_slider)
 
         btn_row = QHBoxLayout()
-        self._auto_btn = labeled_action("fa5s.magic", tr("Auto-detect"), tr("Find the film edges and the gap between the two frames."))
+        self._auto_btn = labeled_action("ph.magic-wand", tr("Auto-detect"), tr("Find the film edges and the gap between the two frames."))
         self._auto_btn.clicked.connect(self._on_auto)
         btn_row.addWidget(self._auto_btn)
-        self._reset_btn = labeled_action("fa5s.undo", tr("Reset"), tr("Go back to the whole scan, split in the middle with no cut band."))
+        self._reset_btn = labeled_action(
+            "ph.arrow-counter-clockwise", tr("Reset"), tr("Go back to the whole scan, split in the middle with no cut band.")
+        )
         self._reset_btn.clicked.connect(self._on_reset)
         btn_row.addWidget(self._reset_btn)
         btn_row.addStretch()
@@ -382,7 +384,7 @@ class HalfFrameDialog(QDialog):
             act.triggered.connect(lambda _checked=False, k=key: self._set_scope(k))
             group.addAction(act)
             self._scope_actions[key] = act
-        container, self._ok_btn, self._scope_btn = make_split_button(tr("Apply"), "fa5s.check", apply_menu, primary=True)
+        container, self._ok_btn, self._scope_btn = make_split_button(tr("Apply"), "ph.check", apply_menu, primary=True)
         self._ok_btn.clicked.connect(self.accept)
         btn_row.addWidget(container)
         pin_dialog_default(self._ok_btn, self._auto_btn, self._reset_btn, self._cancel_btn)
@@ -431,7 +433,7 @@ class HalfFrameDialog(QDialog):
         self._set_axis(axis)
         self._label.set_split(split)
         self._label.set_gutter(gutter)
-        self._gutter_slider.setValue(gutter * 100)
+        self._gutter_slider.replace_value(gutter * 100)
 
     def _set_axis(self, axis: str) -> None:
         axis = "y" if axis == "y" else "x"
@@ -448,7 +450,7 @@ class HalfFrameDialog(QDialog):
         self._label.set_split(0.5)
         self._set_axis("x")
         self._label.set_gutter(0.0)
-        self._gutter_slider.setValue(0.0)
+        self._gutter_slider.replace_value(0.0)
 
     # ── results ───────────────────────────────────────────────────────
 

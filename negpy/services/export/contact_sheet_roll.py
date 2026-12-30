@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from negpy.domain.models import ExportResolutionMode, WorkspaceConfig
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS
-from negpy.features.geometry.models import AspectRatio, AutocropMode, squares_on_arm
+from negpy.features.geometry.models import AspectRatio, AutocropMode, orients_on_arm, squares_on_arm
 from negpy.features.metadata.gear_models import FilmColorType, FilmStock
 from negpy.features.process.models import ProcessMode
 from negpy.services.film_edge.edge import EdgeStyle, edge_style
@@ -224,12 +224,12 @@ def _crop_fractions(config: WorkspaceConfig) -> tuple[float, float]:
     return max(1e-3, x2 - x1), max(1e-3, y2 - y1)
 
 
-def upright_aspect(frame: SheetFrame, tile_shape: Optional[tuple[int, int]] = None) -> Optional[float]:
-    """Width over height of the whole picture after the user's rotation, uncropped."""
+def upright_aspect(frame: SheetFrame, tile_shape: Optional[tuple[int, int]] = None, tile_rotation: Optional[int] = None) -> Optional[float]:
+    """Width over height of the whole picture as rotated in its edit, or by *tile_rotation*, uncropped."""
     size = frame.facts.scan_size
     if size and size[0] > 0 and size[1] > 0:
         w, h = size
-        if frame.config.geometry.rotation % 2:
+        if (frame.config.geometry.rotation if tile_rotation is None else tile_rotation) % 2:
             w, h = h, w
         return w / h
     if tile_shape and tile_shape[0] > 0 and tile_shape[1] > 0:
@@ -258,9 +258,13 @@ def cropped_aspect(frame: SheetFrame) -> Optional[float]:
     return max(aspect, 1 / aspect)
 
 
-def turns_for(frame: SheetFrame, geometry: FilmGeometry, tile_shape: Optional[tuple[int, int]] = None) -> int:
+def turns_for(
+    frame: SheetFrame, geometry: FilmGeometry, tile_shape: Optional[tuple[int, int]] = None, tile_rotation: Optional[int] = None
+) -> int:
+    """*tile_rotation*: what the tile was drawn with, when known. Orient After Crop can turn it while it renders."""
     geo = frame.config.geometry
-    return frame_turns(upright_aspect(frame, tile_shape), geometry, geo.rotation, geo.flip_horizontal, geo.flip_vertical)
+    rotation = geo.rotation if tile_rotation is None else tile_rotation
+    return frame_turns(upright_aspect(frame, tile_shape, tile_rotation), geometry, rotation, geo.flip_horizontal, geo.flip_vertical)
 
 
 def _effective_format(frame: SheetFrame) -> str:
@@ -476,7 +480,10 @@ def print_token(config: WorkspaceConfig) -> str:
     else:
         crop = "valid" if geo.crop_to_valid else ""
     lens = "lens" if geo.lens_distortion_from_metadata else number(geo.distortion_k1)
-    parts = (int(geo.rotation) % 4, int(geo.flip_horizontal), int(geo.flip_vertical), skew, lens, int(geo.autocrop_offset), crop)
+    # Orient After Crop stores its turn only once a render finds it.
+    found = geo.crop_from_auto and not geo.rotated_by_hand and (geo.autocrop_oriented or orients_on_arm(geo))
+    turn: Any = "upright" if found else int(geo.rotation) % 4
+    parts = (turn, int(geo.flip_horizontal), int(geo.flip_vertical), skew, lens, int(geo.autocrop_offset), crop)
     return "|".join(str(part) for part in parts)
 
 

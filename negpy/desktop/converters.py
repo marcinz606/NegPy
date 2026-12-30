@@ -13,6 +13,12 @@ class ImageConverter:
     """
 
     @staticmethod
+    def from_rgb32(pixels: np.ndarray) -> QImage:
+        """A copy of rows of 0xffRRGGBB, which are in the display's colors already."""
+        h, w = pixels.shape
+        return QImage(pixels.data, w, h, w * 4, QImage.Format.Format_RGB32).copy()
+
+    @staticmethod
     def to_qimage(
         buffer: np.ndarray,
         color_space: str = WORKING_COLOR_SPACE,

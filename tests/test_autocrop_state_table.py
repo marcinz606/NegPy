@@ -201,9 +201,10 @@ def test_A3_all_frames_excluded_reports_nothing_to_analyze(ctl):
     assert _status(ctl).startswith("Auto Crop kept 2 frames; nothing to analyze")
 
 
-def test_A5_a_frame_whose_detection_settings_changed_mid_run_is_kept(ctl):
+@pytest.mark.parametrize("change", [{"rotation": 1}, {"autocrop_orient": True}])
+def test_A5_a_frame_whose_detection_settings_changed_mid_run_is_kept(ctl, change):
     started = _cfg("armed")
-    ctl.repo.save_file_settings("h2", _cfg("armed", rotation=1), file_path="/r/h2.tif")
+    ctl.repo.save_file_settings("h2", _cfg("armed", **change), file_path="/r/h2.tif")
 
     _finish(ctl, [_result(ctl, "h2", started)])
 
@@ -267,7 +268,7 @@ def test_A14_crop_controls_are_disabled_while_the_run_goes(qapp):
     controller.state = AppState()
     controller.crop_edits_blocked.return_value = True
     panel = ControlsPanel(controller)
-    widgets = (panel.autocrop_sidebar, panel.autocrop_section.reset_btn, panel.autocrop_section.roll_revert_btn)
+    widgets = (panel.autocrop_sidebar, panel.autocrop_section.reset_btn)
 
     panel._sync_crop_block()
     assert not any(w.isEnabled() for w in widgets)
@@ -430,3 +431,33 @@ def test_the_roll_run_saves_the_keystone_with_its_own_rotation(ctl):
     geometry = ctl.repo.load_file_settings("h2").geometry
     assert (round(geometry.fine_rotation, 6), geometry.converge_v, geometry.converge_h) == (0.3, 0.5, -0.3)
     assert geometry.autocrop_squared and geometry.crop_rect == (0.2, 0.2, 0.8, 0.8)
+
+
+def test_the_roll_run_turns_a_frame_with_its_crop_and_the_crop_stays(ctl):
+    """Square First found no angle here, and the next render must still not look for the crop again."""
+    from negpy.features.geometry.logic import rotate_normalized_rect
+
+    started = _cfg("armed", autocrop_square=True, autocrop_orient=True)
+    started = replace(started, process=replace(started.process, analysis_rect=(0.2, 0.3, 0.4, 0.6)))
+    ctl.repo.save_file_settings("h2", started, file_path="/r/h2.tif")
+    ctl.controller._orient_unseen = {"h1", "h2"}
+
+    _finish(ctl, [replace(_result(ctl, "h2", started), crop_rect=(0.1, 0.2, 0.7, 0.8), oriented=True, orient_turns=1)])
+
+    assert ctl.controller._orient_unseen == {"h1"}
+    ctl.session.store_upright.assert_called_once_with({"h2": 1})  # no turn by hand
+    saved = ctl.repo.load_file_settings("h2")
+    assert saved.process.analysis_rect == rotate_normalized_rect((0.2, 0.3, 0.4, 0.6), 1)
+    geometry = saved.geometry
+    assert geometry.rotation == 1 and geometry.autocrop_oriented
+    assert geometry.crop_rect == rotate_normalized_rect((0.1, 0.2, 0.7, 0.8), 1)
+    assert geometry.crop_detect_key == autocrop_detection_key(geometry)
+
+
+def test_the_roll_run_keeps_a_frame_turned_there_and_back_during_it(ctl):
+    started = _cfg("armed", autocrop_orient=True)
+    ctl.repo.save_file_settings("h2", _cfg("armed", autocrop_orient=True, rotated_by_hand=True), file_path="/r/h2.tif")
+
+    _finish(ctl, [replace(_result(ctl, "h2", started), oriented=True, orient_turns=1)])
+
+    assert ctl.repo.load_file_settings("h2").geometry.rotation == 0

@@ -15,6 +15,7 @@ from negpy.features.exposure.logic import filtration_offsets
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, ExposureConfig
 from negpy.features.exposure.normalization import (
     LogNegativeBounds,
+    downsample_for_meters,
     luminance_density_range,
     measure_anchor_from_log,
     measure_clip_fractions,
@@ -25,6 +26,7 @@ from negpy.features.exposure.normalization import (
     prefilter_log_grid,
     relog_matrix_image,
     resolve_analysis_region,
+    roi_on,
     unmix_log_image,
 )
 from negpy.features.process.fade import (
@@ -59,8 +61,9 @@ from negpy.features.transparency.logic import (
 class TransparencyBaseProcessor:
     """Linear capture -> normalized log density over the fixed transfer window."""
 
-    def __init__(self, config: ProcessConfig, cast_strength: float = 0.0):
+    def __init__(self, config: ProcessConfig, cast_strength: float = 0.0, meter_size: Optional[int] = None):
         self.config = config
+        self.meter_size = meter_size  # the meters' longest edge (downsample_for_meters)
         # The neutral axis is measured only when Cast Removal can use it. `base_key` in
         # engine.py carries the gate.
         self.cast_strength = cast_strength
@@ -78,22 +81,27 @@ class TransparencyBaseProcessor:
         """
         epsilon = 1e-6
         image = np.ascontiguousarray(image, dtype=np.float32)
+        metered = downsample_for_meters(image, self.meter_size) if context.metered is None else context.metered
         an_roi, an_buffer = resolve_analysis_region(
-            image.shape, context.active_roi, self.config.analysis_buffer, self.config.analysis_rect, self.config.meter_rect
+            metered.shape,
+            roi_on(context.active_roi, image.shape, metered.shape),
+            self.config.analysis_buffer,
+            self.config.analysis_rect,
+            self.config.meter_rect,
         )
 
         image_grid: Optional[ImageBuffer] = None
 
         def image_log_grid() -> ImageBuffer:
-            """The prefiltered *image*, built once: the white and, with no matrix before the log, the meters read it."""
+            """The prefiltered *metered*, built once: the white and, with no matrix before the log, the meters read it."""
             nonlocal image_grid
             if image_grid is None:
-                image_grid = prefilter_log_grid(image, an_roi, an_buffer)
+                image_grid = prefilter_log_grid(metered, an_roi, an_buffer)
             return image_grid
 
         def white_grid() -> ImageBuffer:
             return fade_white_grid(
-                self.config, context.process_mode, context.cam_xyz, context.camera_wb, image, an_roi, an_buffer, image_log_grid
+                self.config, context.process_mode, context.cam_xyz, context.camera_wb, metered, an_roi, an_buffer, image_log_grid
             )
 
         white_space = render_white_space(self.config, context.process_mode, context.cam_xyz, context.camera_wb)
@@ -105,9 +113,16 @@ class TransparencyBaseProcessor:
         # default, so the as-captured render is unperturbed.
         density = fade_density(with_fade_white(self.config, measured), context.process_mode, white_space)
         stage = density_stage(self.config, context.cam_xyz, context.camera_wb, density.matrix, density.anchor)
-        linear = image if stage.pre is None else apply_camera_matrix(negpy_core.nan_to_num(image, epsilon, 1.0, epsilon), stage.pre)
+
+        def through_camera(buf: ImageBuffer) -> ImageBuffer:
+            return buf if stage.pre is None else apply_camera_matrix(negpy_core.nan_to_num(buf, epsilon, 1.0, epsilon), stage.pre)
+
+        linear = through_camera(image)
         img_log = negpy_core.log_density_open(np.ascontiguousarray(linear, dtype=np.float32))
-        log_grid = image_log_grid() if stage.pre is None else prefilter_log_grid(linear, an_roi, an_buffer)
+        if stage.pre is None:
+            log_grid = image_log_grid()
+        else:
+            log_grid = prefilter_log_grid(linear if metered is image else through_camera(metered), an_roi, an_buffer)
         faded_grid = unmix_log_image(log_grid, stage.unmix, stage.anchor)
         # The crossover table acts in the dye channels after the fade, before the primaries mix them.
         table, measured_table = resolve_crossover(self.config, crossover_space(density, white_space, self.config), lambda: faded_grid)
@@ -155,7 +170,7 @@ class TransparencyBaseProcessor:
         context.metrics["final_bounds"] = bounds
         context.metrics["norm_density_range"] = luminance_density_range(bounds)
         context.metrics["density_above_base"] = None  # a slide has no clear base to read above
-        context.metrics["scan_clip_fractions"] = measure_clip_fractions(image, an_roi, an_buffer)
+        context.metrics["scan_clip_fractions"] = measure_clip_fractions(metered, an_roi, an_buffer)
         context.metrics["normalized_log"] = res
         context.metrics["histogram_density"] = density_histogram(res, context.active_roi)
         # The Crop tool shows the whole frame, so the parade's columns span it too (the GPU's full_frame).

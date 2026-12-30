@@ -6,6 +6,7 @@ first open runs. The command reads NegPy's databases and never writes them."""
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from dataclasses import replace
 from typing import Callable, List, Optional
@@ -19,9 +20,11 @@ from negpy.domain.models import (
     flat_master_config,
     preset_from_export_config,
 )
-from negpy.features.geometry.models import crops_frame, with_auto_crop
-from negpy.features.process.models import ProcessMode, with_process_mode
-from negpy.infrastructure.loaders.source_kind import with_scanner_positive_default
+from negpy.features.geometry.models import crops_frame, may_auto_orient, with_auto_crop
+from negpy.features.geometry.orient import orient_model_available, orient_turns_for_linear
+from negpy.features.process.logic import FilmReading
+from negpy.features.process.models import with_process_mode
+from negpy.infrastructure.loaders.source_kind import with_ice_default, with_scanner_positive_default
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.services.export.launch_recipe import FILM_MODE_AUTO, FILM_MODES, LaunchRecipe, apply_recipe, recipe_intent
@@ -54,6 +57,18 @@ class _ReadOnlyEdits:
             return saved
         except Exception:
             logger.warning("Could not read the saved edit of %s", path, exc_info=True)
+            return None
+
+    def upright_for(self, file_hash: str) -> Optional[int]:
+        """The way up that Auto Orient found for a scan, which NegPy shows it at before any edit."""
+        if self._repo is None:
+            return None
+        try:
+            return self._repo.load_upright_turns([file_hash]).get(file_hash)
+        except sqlite3.OperationalError:  # a library that NegPy has not opened since Auto Orient came
+            return None
+        except Exception:
+            logger.warning("Could not read which way up %s is", file_hash, exc_info=True)
             return None
 
     def roll_name(self, path: str) -> str:
@@ -101,8 +116,8 @@ def expand_inputs(paths: tuple[str, ...]) -> tuple[List[str], List[str]]:
     return scans, missing
 
 
-def _detect_film(path: str) -> Optional[tuple[ProcessMode, bool]]:
-    """(Film Mode, source is color film) measured from the scan, or None when it does not decode."""
+def _detect_film(path: str) -> Optional[FilmReading]:
+    """The film measured from the scan, or None when it does not decode."""
     from negpy.features.process.logic import detect_process_and_source
     from negpy.services.rendering.preview_manager import PreviewManager
 
@@ -113,25 +128,40 @@ def _detect_film(path: str) -> Optional[tuple[ProcessMode, bool]]:
 def render_config(
     saved: Optional[WorkspaceConfig],
     recipe: LaunchRecipe,
-    detect: Callable[[], Optional[tuple[ProcessMode, bool]]],
+    detect: Callable[[], Optional[FilmReading]],
     path: str = "",
+    orient: Optional[Callable[[WorkspaceConfig], int]] = None,
+    upright: Optional[int] = None,
 ) -> WorkspaceConfig:
     """The edit a preview renders with: the saved one or the defaults, with the film check of a
-    first open. ``--film-mode`` sets the Film Mode of a scan with no saved edit, and ``--auto-crop``
-    arms Auto Crop on a frame that has no crop of its own."""
-    config = saved if saved is not None else WorkspaceConfig()
+    first open and the way up that Auto Orient found then (``upright``). ``--film-mode`` sets the
+    Film Mode of a scan with no saved edit, ``--auto-crop`` arms Auto Crop on a frame that has no
+    crop of its own, and ``--auto-orient`` turns an unrotated frame upright."""
+    config = saved if saved is not None else with_ice_default(WorkspaceConfig(), path)
     mode = FILM_MODES.get(recipe.film_mode or "")
     if config.process.source_color is None:
         film = detect()
         if film is not None:
-            detected, source_color = film
-            config = replace(config, process=replace(config.process, source_color=source_color))
+            config = replace(config, process=replace(config.process, source_color=film.source_color))
             if recipe.film_mode == FILM_MODE_AUTO:
-                mode = detected
+                mode = film.mode
     if saved is None and mode is not None:
         config = with_scanner_positive_default(with_process_mode(config, mode), path)
+    if saved is None and upright:
+        from negpy.desktop.session import resolve_asset_upright
+
+        config = resolve_asset_upright(config, {"upright": upright})
     if recipe.auto_crop and not crops_frame(config.geometry) and not config.geometry.crop_from_auto:
         config = with_auto_crop(config, True)
+    if recipe.auto_orient and may_auto_orient(config.geometry):
+        if config.geometry.crop_from_auto and not crops_frame(config.geometry):
+            config = replace(config, geometry=replace(config.geometry, autocrop_orient=True, autocrop_oriented=False))
+        elif orient is not None:
+            turns = orient(config)
+            if turns:
+                from negpy.desktop.session import rotated_config
+
+                config = rotated_config(config, turns)
     return config
 
 
@@ -148,8 +178,19 @@ def run_render(request: LaunchRequest, emit: Callable[[str], None] = lambda m: p
         if preset is None:
             emit(f"NegPy: export preset not found: {recipe.preset}")
             return EXIT_FAILED
+    if recipe.auto_orient and not orient_model_available():
+        emit("NegPy: --auto-orient needs its model. Click Auto Orient in NegPy once to download it.")
+        return EXIT_FAILED
     flat = recipe_intent(recipe, preset) == "flat"
     delivery = apply_recipe(ExportConfig(), recipe, preset)
+
+    def _orient_scan(path: str, cfg: WorkspaceConfig) -> int:
+        from negpy.services.rendering.preview_manager import PreviewManager
+
+        scan = PreviewManager().decode_for_detection(path, turned=True)
+        if scan is None:
+            return 0
+        return orient_turns_for_linear(scan, cfg.geometry, cfg.process.process_mode)
 
     scans, missing = expand_inputs(request.paths)
     failures = [f"not found: {p}" for p in missing]
@@ -157,7 +198,14 @@ def run_render(request: LaunchRequest, emit: Callable[[str], None] = lambda m: p
     for path in scans:
         try:
             file_hash = calculate_file_hash(path)
-            config = render_config(edits.edit_for(file_hash, path), recipe, lambda p=path: _detect_film(p), path)
+            config = render_config(
+                edits.edit_for(file_hash, path),
+                recipe,
+                lambda p=path: _detect_film(p),
+                path,
+                lambda cfg, p=path: _orient_scan(p, cfg),
+                edits.upright_for(file_hash),
+            )
             export = flat_export_config(delivery) if flat else delivery
             params = replace(flat_master_config(config) if flat else config, export=export)
             tasks.append(

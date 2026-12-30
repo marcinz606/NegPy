@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from negpy.desktop.session import AppState
-from negpy.desktop.settings_catalog import CATALOG, all_rows, rows_for_fields, rows_for_section
+from negpy.desktop.settings_catalog import CATALOG, all_rows, roll_card_rows, rows_for_fields, rows_for_section
 from negpy.desktop.settings_catalog import FRAME_CARD_FIELDS
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
@@ -49,12 +49,11 @@ def test_no_two_cards_claim_the_same_row():
             seen[row.id] = key
 
 
-def test_tone_carries_its_print_rows_but_not_the_tonal_range():
-    """Tone is the catalog's own "Tone" plus Contrast Mask, which no card's field tuple
-    names. White/Black Point belong to Normalization."""
-    labels = {r.label for r in _rows_for("tone")}
-    assert {"Print Density", "Contrast Mask"} <= labels
-    assert {"White Point", "Black Trim"} & labels == set()
+def test_tone_carries_its_print_rows_and_the_points():
+    """White and Black Point live on ProcessConfig, so only Tone's field tuple brings them in."""
+    points = {"White Point", "White Point Trim", "Black Point", "Black Point Trim"}
+    assert {"Print Density", "Contrast Mask"} | points <= {r.label for r in _rows_for("tone")}
+    assert points & {r.label for r in roll_card_rows("process")} == set()
 
 
 def test_paper_response_owns_the_paper_curve_rows_and_tone_does_not():
@@ -94,8 +93,8 @@ def test_limit_to_rows_hides_a_section_it_emptied(qapp):
 
     dlg.limit_to_rows([r.id for r in _rows_for("tone")])
 
-    shown = {s.title_label.text() for s, count in dlg._sections if count}
-    assert shown == {"Tone · 1"}
+    shown = {(s.title_label.text(), s.title_label.edits()) for s, count in dlg._sections if count}
+    assert shown == {("Tone", 1)}
     assert all(not s.isVisible() for s, count in dlg._sections if not count)
 
 
@@ -125,7 +124,7 @@ def test_a_card_picker_lists_a_row_at_its_default_turned_off(qapp, monkeypatch):
     assert by_label["Print Density"][0].isChecked()
     box, line = by_label["Contrast Mask"]
     assert not line.isHidden() and not box.isChecked()
-    assert [s.title_label.text() for s, _count in dlg._sections if not s.isHidden()] == ["Tone · 1"]
+    assert [(s.title_label.text(), s.title_label.edits()) for s, _count in dlg._sections if not s.isHidden()] == [("Tone", 1)]
 
 
 def test_limit_to_rows_keeps_a_dropped_row_from_enabling_apply(qapp):

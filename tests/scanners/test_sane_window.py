@@ -1,6 +1,6 @@
 import pytest
 
-from negpy.infrastructure.scanners.params import clamp_frame_offset_mm
+from negpy.infrastructure.scanners.params import cap_window_extent, clamp_frame_offset_mm
 from negpy.infrastructure.scanners.sane_backend import (
     _apply_frame_offset,
     _caps_from_options,
@@ -124,3 +124,17 @@ def test_offset_is_held_short_of_one_pitch():
 def test_offset_clamp_floors_at_zero_and_passes_unknown_pitch_through():
     assert clamp_frame_offset_mm(-2.0, 37.83) == 0.0
     assert clamp_frame_offset_mm(50.0, 0.0) == pytest.approx(50.0)
+
+
+@pytest.mark.parametrize(
+    ("window", "cap", "expected"),
+    [
+        (None, 0.6, (0.0, 0.0, 1.0, 0.6)),
+        ((0.1, 0.2, 0.9, 0.5), 0.6, (0.1, 0.2, 0.9, 0.5)),
+        ((0.1, 0.2, 0.9, 0.8), 0.6, (0.1, 0.2, 0.9, 0.6)),
+        # A crop that starts below the cap collapses to zero height instead of turning upside down.
+        ((0.1, 0.9, 0.9, 1.0), 0.6, (0.1, 0.6, 0.9, 0.6)),
+    ],
+)
+def test_cap_window_extent_holds_the_window_inside_the_cap(window, cap, expected):
+    assert cap_window_extent(window, cap) == pytest.approx(expected)

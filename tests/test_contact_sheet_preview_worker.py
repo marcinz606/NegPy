@@ -38,11 +38,17 @@ def test_render_emits_one_tile_per_frame_and_stops_when_cancelled():
     worker._processor = MagicMock()
     tile = np.zeros((20, 30, 3), np.uint8)
     frames = tuple(SheetFrame({"path": "/s/a.tif", "name": f"a{i}", "hash": f"a{i}", "half": i + 1}, WorkspaceConfig()) for i in range(2))
-    worker._processor.render_display_array.return_value = tile
+    drawn_with = iter((1, 3))
+
+    def render(*_args, on_rotation, **_kwargs):
+        on_rotation(next(drawn_with))
+        return tile
+
+    worker._processor.render_display_array.side_effect = render
     tiles = []
-    worker.tile_ready.connect(lambda generation, index, t: tiles.append((generation, index)))
+    worker.tile_ready.connect(lambda generation, index, t, rotation: tiles.append((generation, index, rotation)))
     worker.render(ContactSheetPreviewTask(8, frames))
-    assert tiles == [(8, 0), (8, 1)]
+    assert tiles == [(8, 0, 1), (8, 1, 3)]
     assert [c.kwargs["keep_source"] for c in worker._processor.render_display_array.call_args_list] == [True, False]
     assert all(c.kwargs["prefer_gpu"] is False for c in worker._processor.render_display_array.call_args_list)
 

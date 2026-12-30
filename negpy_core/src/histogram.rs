@@ -363,8 +363,8 @@ mod tests {
 
 pub const SCOPE_HUE_BINS: usize = 180;
 pub const SCOPE_CHROMA_BINS: usize = 64;
-const SCOPE_MAX_CHROMA: f64 = 60.0;
-const SCOPE_LOG_KNEE: f64 = 4.0;
+pub const SCOPE_MAX_CHROMA: f64 = 60.0;
+pub const SCOPE_LOG_KNEE: f64 = 4.0;
 
 /// `vectorscope_histogram`: a*b* counts of the sampled pixels, (hue, chroma) bins in float64
 /// as `_scope_bins` computes them. The encoded values are clipped to 0..1 (NaN to 0), decoded

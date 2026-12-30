@@ -3,10 +3,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+from PyQt6.QtCore import QPoint, QRect
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QWidget
 
-from negpy.desktop.view.canvas.hud import CanvasHud
+from negpy.desktop.view.canvas.hud import _BAR_TOP, CanvasHud
 from negpy.desktop.view.styles.theme import THEME
 
 
@@ -56,13 +58,12 @@ def test_a_message_timer_survives_a_collection_on_another_thread():
     assert run.returncode == 0, run.stderr
 
 
-def test_an_empty_strip_hides_so_the_canvas_keeps_its_height(qapp):
+def test_an_empty_strip_keeps_its_place(qapp):
     hud = _hud()
-    assert hud.isHidden()
-    hud.update_info("roll.nef", "C-41")
     assert not hud.isHidden()
+    hud.update_info("roll.nef", "C-41")
     hud.update_info("", "")
-    assert hud.isHidden()
+    assert not hud.isHidden()
 
 
 def test_update_info_fills_both_sides(qapp):
@@ -75,7 +76,7 @@ def test_update_info_fills_both_sides(qapp):
 def test_an_advisory_holds_the_message_slot_in_amber_between_messages(qapp):
     hud = _hud()
     hud.set_advisory("Gray preview")
-    assert not hud.isHidden() and hud.message.text() == "Gray preview"
+    assert not hud.message.isHidden() and hud.message.text() == "Gray preview"
     assert THEME.warn_amber in hud.message.styleSheet()
     hud.showMessage("Saved", 1000)
     assert hud.message.text() == "Saved"
@@ -96,26 +97,23 @@ def test_show_message_keeps_case_and_arms_timer(qapp):
     hud.showMessage("Settings Copied")
     assert hud.message.text() == "Settings Copied"
     assert not hud.message.isHidden()
-    assert not hud.isHidden()
     assert hud._message_timer.interval() == 2500
 
     hud.showMessage("boom", timeout=1500)
     assert hud._message_timer.interval() == 1500
 
 
-def test_an_expired_message_hides_an_otherwise_empty_strip(qapp):
+def test_an_expired_message_goes_away(qapp):
     hud = _hud()
     hud.showMessage("Settings copied")
     hud._message_timer.timeout.emit()
     assert hud.message.isHidden()
-    assert hud.isHidden()
 
 
 def test_set_progress_show_hide(qapp):
     hud = _hud()
     hud.set_progress(1, 4)
     assert hud.progress_visible()
-    assert not hud.isHidden()
 
     hud.set_progress(0, 0)
     assert not hud.progress_visible()
@@ -127,26 +125,51 @@ def test_set_progress_show_hide(qapp):
 
 def _bar_pixels(hud):
     image = hud.grab().toImage()
-    y = image.height() - 2
-    return [image.pixelColor(x, y).name() for x in range(image.width())]
+    return [image.pixelColor(x, _BAR_TOP + 1).name() for x in range(image.width())]
 
 
 def test_a_short_batch_paints_one_segment_per_item(qapp):
     hud = _hud(width=400)
     hud.set_progress(1, 4)
     row = _bar_pixels(hud)
-    fill, track = QColor(THEME.progress_fill).name(), QColor(THEME.border_primary).name()
-    assert row[10] == fill and row[150] == track and row[390] == track
-    assert row[99] not in (fill, track), "a gap separates the segments"
+    fill, ground = THEME.progress_fill_light.lower(), THEME.bg_panel.lower()
+    assert row[50] == fill and row[150] == row[350] not in (fill, ground)
+    assert row[5] == row[104] == row[395] == ground, "the bar is inset and a gap separates the segments"
 
 
 def test_a_long_job_paints_one_continuous_bar(qapp):
     hud = _hud(width=400)
     hud.set_progress(50, 100)
     row = _bar_pixels(hud)
-    fill, track = QColor(THEME.progress_fill).name(), QColor(THEME.border_primary).name()
-    assert set(row[:198]) == {fill}
-    assert set(row[202:]) == {track}
+    assert set(row[16:196]) == {THEME.progress_fill_light.lower()}
+    assert len(set(row[204:384])) == 1 and row[300] not in (row[100], THEME.bg_panel.lower())
+
+
+def test_the_bar_takes_the_red_that_stands_out_from_the_canvas(qapp):
+    hud = _hud(width=400)
+    hud.set_progress(50, 100)
+    for ground, fill in ((THEME.canvas_bg_mid_grey, THEME.progress_fill_light), (THEME.canvas_bg_white, THEME.progress_fill)):
+        hud.set_ground(ground)
+        assert _bar_pixels(hud)[100] == fill.lower()
+
+
+def test_abort_and_undo_show_their_whole_text(qapp):
+    """The line is lower than a standard button, whose padding would clip the text."""
+    hud = _hud()
+    for button in (hud.abort_button, hud.undo_button):
+        button.ensurePolished()
+        assert button.sizeHint().height() <= button.height()
+
+
+def test_abort_takes_the_canvas_bars_track_on_every_background(qapp):
+    from negpy.desktop.view.styles.templates import bar_inks
+
+    hud = _hud()
+    for ground in (THEME.bg_panel, "#808080", "#FFFFFF"):
+        hud.set_ground(ground)
+        inks = bar_inks(ground)
+        assert f"background: {inks.track}" in hud.abort_button.styleSheet()
+        assert f"color: {inks.ink}" in hud.abort_button.styleSheet()
 
 
 def test_zoom_note_survives_a_metadata_refresh(qapp):
@@ -154,14 +177,6 @@ def test_zoom_note_survives_a_metadata_refresh(qapp):
     hud.set_zoom_note("preview res · HQ off")
     hud.update_info("roll.nef", "C-41")
     assert hud.lbl_right.text() == "C-41 · preview res · HQ off"
-
-
-def test_zoom_note_alone_shows_the_strip(qapp):
-    hud = _hud()
-    hud.set_zoom_note("preview res · HQ off")
-    assert not hud.isHidden()
-    hud.set_zoom_note("")
-    assert hud.isHidden()
 
 
 def test_show_message_kind_colours_the_message(qapp):
@@ -191,7 +206,7 @@ def test_abort_shows_only_for_an_abortable_job(qapp):
 
 def test_frame_position_follows_the_film_strip_order_and_filter(qapp):
     from negpy.desktop.session import AppState, AssetListModel
-    from negpy.desktop.view.canvas.toolbar import frame_position
+    from negpy.desktop.view.canvas.hud import frame_position
 
     state = AppState()
     state.uploaded_files = [
@@ -228,12 +243,12 @@ def test_info_off_shows_nothing():
     assert frame_info(INFO_OFF, _config(), "roll.nef", "4032 x 3024 px", ["Paper"]) == ("", "")
 
 
-def test_info_basic_is_name_size_and_the_brief_recipe():
+def test_info_basic_is_count_name_size_and_the_brief_recipe():
     from negpy.desktop.view.canvas.hud import INFO_BASIC, frame_info
 
     recipe = ["Crystal Archive", "Print Density 1.10", "Grade ISO-R 2"]
     assert frame_info(INFO_BASIC, _config(), "roll.nef", "4032 x 3024 px", recipe, "3 / 36", "Crystal") == (
-        "roll.nef · 4032 x 3024 px",
+        "3 / 36 · roll.nef · 4032 x 3024 px",
         "Crystal Archive · Print Density 1.10 · Grade ISO-R 2",
     )
 
@@ -247,6 +262,13 @@ def test_info_full_adds_gear_proof_and_export():
     left, right = frame_info(INFO_FULL, cfg, "roll.nef", "4032 x 3024 px", ["Crystal Archive", "Snap +0.20"], "3 / 36", "Crystal")
     assert left == "3 / 36 · roll.nef · 4032 x 3024 px · Portra 400 @ EI 800 · Nikon F3 · 50mm f/1.4"
     assert right == "Crystal Archive · Snap +0.20 · Print 30 cm @ 300 dpi · Proof: Crystal"
+
+
+def test_the_strip_puts_the_new_value_of_a_move_in_bold():
+    from negpy.desktop.view.canvas.hud import _GAP, _NUMBER
+
+    line = _GAP.join(("From start: ISO-R Grade 103 → 94", "Shadows CMY C0 M0 → C0 M0.1", "Print Density 0.89"))
+    assert _NUMBER.findall(line) == ["94", "0", "0.1", "0.89"]
 
 
 def test_info_full_skips_empty_metadata_lines():
@@ -274,11 +296,17 @@ def test_clear_message_leaves_a_newer_message(qapp):
     assert not hud.message.isHidden()
 
 
-def test_the_strip_and_the_find_row_share_one_height(qapp):
-    from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT
-    from negpy.desktop.view.widgets.command_palette import FindField
+def test_a_job_and_its_buttons_fit_the_info_line(qapp):
+    from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT
 
-    assert _hud().minimumHeight() == FindField(lambda: None).height() == TOP_ROW_HEIGHT
+    hud = _hud()
+    hud.update_info("frame.dng", "Grade 2")
+    hud.showMessage("Exporting: a.tif (1/3)", -1)
+    hud.set_progress(1, 3)
+    hud.set_abortable(True)
+    hud.offer_undo()
+    assert hud.minimumHeight() == hud.maximumHeight() == INFO_LINE_HEIGHT
+    assert hud.layout().sizeHint().height() <= INFO_LINE_HEIGHT, "the text and the buttons must not be clipped"
 
 
 def test_a_bar_track_is_as_tall_as_a_bar_field():
@@ -298,3 +326,151 @@ def test_undo_is_offered_beside_a_batch_message_and_withdrawn_on_click(qapp):
     hud.undo_button.click()
     assert fired == [True]
     assert not hud.undo_button.isVisibleTo(hud)
+
+
+@pytest.mark.parametrize(
+    "ground", ["canvas_bg_black", "canvas_bg_dark_grey", "canvas_bg_mid_grey", "canvas_bg_light_grey", "canvas_bg_white"]
+)
+@pytest.mark.parametrize("name", ["abort_button", "undo_button"])
+def test_a_button_under_the_pointer_stands_out_on_every_background(qapp, ground, name):
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QStyle, QStyleOptionButton
+
+    from negpy.desktop.view.styles.templates import contrast
+
+    hud, ground = _hud(), getattr(THEME, ground)
+    hud.set_ground(ground)
+    button = getattr(hud, name)
+    button.ensurePolished()
+
+    def fill(under):
+        option = QStyleOptionButton()
+        option.initFrom(button)
+        option.rect = QRect(0, 0, 40, 20)
+        option.state |= QStyle.StateFlag.State_Enabled
+        if under:
+            option.state |= QStyle.StateFlag.State_MouseOver
+        image = QImage(40, 20, QImage.Format.Format_RGB32)
+        image.fill(QColor(ground))
+        painter = QPainter(image)
+        button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, button)
+        painter.end()
+        return image.pixelColor(4, 10).name()
+
+    assert contrast(fill(True), ground) >= 1.2 and contrast(fill(True), fill(False)) >= 1.2
+
+
+@pytest.mark.parametrize("inset", [0, 5, 12])
+def test_the_middle_centers_on_the_line_whatever_its_right_margin(qapp, inset):
+    hud = _hud(1400)
+    hud.update_info("1 / 3   A.tif", "Digital (Adobe RGB)   Print Density 0.96")
+    hud.showMessage("This looks like slide film. The roll was set to Slide.", 8000)
+    hud.offer_undo()
+    hud.set_right_inset(inset)
+    hud.ensurePolished()
+    hud._row.activate()
+    middle = (hud.message.geometry().left() + hud.undo_button.geometry().right() + 1) / 2
+    assert abs(middle - hud.width() / 2) <= 1
+    hud.withdraw_undo()
+    hud.clear_message(hud.message.text())
+    assert hud._centering.sizeHint().width() == 0, "with nothing in the middle the sides get all of the line"
+    hud._row.activate()
+    assert hud.lbl_right.geometry().right() + 1 == hud.width() - inset
+
+
+def test_the_strip_fills_with_the_canvas_background_and_its_text_reads_on_it(qapp):
+    from negpy.desktop.view.canvas.toolbar import CANVAS_COLORS
+    from negpy.desktop.view.styles.templates import contrast
+
+    def ink(label) -> str:
+        return label.styleSheet().split("color: ")[1][:7]
+
+    hud = _hud()
+    hud.update_info("frame.dng", "Grade 2")
+    hud.showMessage("Could not read the file", -1, kind="error")
+    for ground, *_ in CANVAS_COLORS:
+        hud.set_ground(ground)
+        image = hud.grab().toImage()
+        for y in (0, hud.height() - 1):
+            assert image.pixelColor(hud.width() // 2, y).name() == ground.lower()
+        for label in (hud.lbl_left, hud.lbl_right, hud.message):
+            assert contrast(ink(label), ground) >= 4.5, (ground, ink(label))
+
+
+def test_text_that_already_reads_keeps_its_color():
+    from negpy.desktop.view.styles.templates import ink_on
+
+    assert ink_on(THEME.warn_amber, THEME.canvas_bg_black) == THEME.warn_amber
+
+
+def test_text_is_light_up_to_mid_gray():
+    from negpy.desktop.view.styles.templates import ink_on
+
+    for ground in (THEME.canvas_bg_light_grey, THEME.canvas_bg_white):
+        assert QColor(ink_on(THEME.text_secondary, ground)).lightnessF() < 0.45
+    for ground in (THEME.canvas_bg_black, THEME.canvas_bg_dark_grey, THEME.canvas_bg_mid_grey):
+        assert QColor(ink_on(THEME.text_secondary, ground)).lightnessF() > 0.7
+
+
+def test_the_sides_show_their_whole_text_while_it_fits(qapp):
+    hud = _hud(width=700)
+    hud.update_info("frame.dng · 6000 × 4000 px", "Digital (Adobe RGB) · Print Density 0.70 (auto) · Grade ISO-R 67 (auto)", "frame.dng")
+    hud.layout().activate()
+    assert not hud.lbl_left.is_elided() and not hud.lbl_right.is_elided()
+    hud.resize(300, hud.height())
+    hud.grab()
+    assert hud.lbl_right.is_elided()
+
+
+def test_a_job_message_leaves_no_gap_before_abort(qapp):
+    hud = _hud(width=1400)
+    hud.showMessage("Exporting: frame.dng (1/4)", -1)
+    hud.set_abortable(True)
+    hud.layout().activate()
+    text = hud.message.fontMetrics().horizontalAdvance(hud.message.text())
+    assert text <= hud.message.width() <= text + THEME.space_xl
+
+
+def test_the_strip_repaints_only_for_its_bar(qapp, monkeypatch):
+    hud, painted = _hud(), []
+    monkeypatch.setattr(hud, "update", lambda *_: painted.append(1))
+    hud.update_info("roll.nef", "C-41")
+    hud.update_info("roll.nef", "C-41, Density 1.10")
+    assert not painted
+    hud.set_progress(1, 4)
+    hud.set_progress(2, 4)
+    assert len(painted) == 2
+    hud.hide_progress()
+    assert len(painted) == 3, "the bar goes"
+    hud.hide_progress()
+    assert len(painted) == 3
+
+
+LONG = "Nikon High Efficiency (HE) raw — NegPy cannot decode this format. Re-shoot as Lossless Compressed, or convert to DNG."
+
+
+def test_a_message_takes_the_room_of_the_frame_info_before_it_is_cut(qapp):
+    hud = _hud()
+    hud.update_info("3 / 36 · frame.dng · 6000 × 4000 px", "Crystal Archive · Print Density 0.70 (auto) · Grade ISO-R 67 (auto)")
+    hud.showMessage(LONG, 5000)
+    hud.resize(hud.message.sizeHint().width() + 100, hud.height())
+    hud.layout().activate()
+    assert not hud.message.is_elided()
+    assert hud.lbl_left.is_elided() and hud.lbl_right.is_elided()
+
+
+def test_a_message_wider_than_the_line_shows_its_whole_text_on_hover(qapp):
+    hud = _hud(width=400)
+    hud.showMessage(LONG, 5000)
+    hud.layout().activate()
+    assert hud.message.geometry().right() <= hud.width()
+    assert hud.message.is_elided()
+    assert LONG in hud.message.tip_at(QPoint(0, 0))[0]
+
+
+def test_an_error_of_several_lines_shows_on_one_line(qapp):
+    hud = _hud()
+    hud.showMessage("Failed to load file: bad header\nat offset 12", 5000, kind="error")
+    hud.layout().activate()
+    assert hud.message.text() == "Failed to load file: bad header at offset 12"
+    assert not hud.message.is_elided()

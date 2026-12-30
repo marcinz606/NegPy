@@ -37,7 +37,7 @@ def test_a_chart_on_the_plate_paints_no_ground(qapp) -> None:
     chart = stack.widget(0)
     chart.resize(120, 80)
     ground = chart.grab().toImage().pixelColor(60, 40).name()
-    assert ground.upper() == THEME.bg_input.upper()
+    assert ground.upper() == THEME.bg_well.upper()
 
     plate.hold(stack)
     assert chart.property(ON_PLATE)
@@ -53,7 +53,7 @@ def test_the_plate_at_rest_lets_the_picture_through_under_the_app_sheet(qapp) ->
     plate.move(0, 0)
     plate.hold(_stack())
     lightness = canvas.grab().toImage().pixelColor(8, 8).lightness()
-    assert QColor(THEME.bg_input).lightness() + 20 < lightness < 235
+    assert QColor(THEME.bg_well).lightness() + 20 < lightness < 235
 
 
 def test_a_click_on_the_plate_asks_for_the_next_chart(qapp) -> None:
@@ -96,6 +96,28 @@ def test_the_overlay_is_wanted_only_while_the_card_is_out_of_view(qapp) -> None:
     panel.analysis_section.set_expanded(True)
     panel._switch_group(panel._group_keys.index("library"))
     assert panel.analysis_overlay_wanted()
+
+
+def test_the_plate_takes_the_zone_strip_with_the_charts(qapp) -> None:
+    panel = _panel({})
+    plate = AnalysisPlate()
+    plate.hold(panel.chart_row)
+    assert plate.isAncestorOf(panel.zone_strip) and panel.zone_strip.property(ON_PLATE)
+    assert panel.curve_widget.property(ON_PLATE) and not plate.isAncestorOf(panel.step_wedge)
+    plate.release()
+    panel.chart_well.take_back()
+    assert panel.chart_well.isAncestorOf(panel.zone_strip) and not panel.zone_strip.property(ON_PLATE)
+
+
+def test_the_panel_is_never_narrower_than_its_chart_row(qapp) -> None:
+    panel = _panel({"right_panel_group": "frame"})
+    panel.analysis_section.set_expanded(True)
+    panel.resize(panel.minimumSizeHint().width(), 800)
+    panel.show()
+    qapp.processEvents()
+    for choice in (panel.view_btn, panel.curve_view_btn):
+        assert choice.width() >= choice.minimumSizeHint().width()
+    panel.hide()
 
 
 def test_the_panel_cycles_through_every_chart(qapp) -> None:

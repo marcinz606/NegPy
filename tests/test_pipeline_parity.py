@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from dataclasses import replace
 
+from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure import print_lut
 from negpy.features.exposure.models import ExposureConfig
@@ -309,34 +310,68 @@ class TestExposureParity:
         )
         self._run_and_compare(s)
 
-    def test_shadow_hold_lift_matches(self):
-        from negpy.domain.interfaces import PipelineContext
-        from negpy.features.exposure.logic import auto_shadow_from_metrics
+    def _hold_matches(self, exposure, burn, switch, least):
         from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
-        s = replace(_make_base_settings(), exposure=ExposureConfig(auto_exposure=True, auto_normalize_contrast=True, grade=50.0))
+        s = replace(_make_base_settings(), exposure=exposure)
         h, w = self.img.shape[:2]
         ctx = PipelineContext(scale_factor=1.0, original_size=(h, w), process_mode=s.process.process_mode)
-        DarkroomEngine().process(self.img, s, "parity_shadow_hold", ctx)
-        assert auto_shadow_from_metrics(s.exposure, s.process.process_mode, ctx.metrics) < -0.05
+        DarkroomEngine().process(self.img, s, "parity_hold", ctx)
+        assert abs(burn(s.exposure, s.process.process_mode, ctx.metrics)) > least
 
         def both() -> tuple:
-            cpu = DarkroomEngine().process(self.img, s, "parity_shadow_hold")
+            cpu = DarkroomEngine().process(self.img, s, "parity_hold")
             tex, _ = self.gpu.process_to_texture(self.img, s, scale_factor=max(h, w) / 1024.0, apply_layout=False, readback_metrics=False)
             return cpu, self.gpu._readback_downsampled(tex)
 
         cpu_on, gpu_on = both()
-        saved = EXPOSURE_CONSTANTS["shadow_hold_strength"]
-        EXPOSURE_CONSTANTS["shadow_hold_strength"] = 0.0
+        saved = EXPOSURE_CONSTANTS[switch]
+        EXPOSURE_CONSTANTS[switch] = 0.0
         try:
             self.gpu.destroy_all()
             self.gpu = GPUEngine()
             cpu_off, gpu_off = both()
         finally:
-            EXPOSURE_CONSTANTS["shadow_hold_strength"] = saved
+            EXPOSURE_CONSTANTS[switch] = saved
         cpu_delta, gpu_delta = cpu_on - cpu_off, gpu_on - gpu_off
         assert np.max(np.abs(cpu_delta)) > 0.02
         _assert_mostly_close(cpu_delta, gpu_delta, atol=2e-2, rtol=0.0, max_violation_frac=0.01)
+
+    def test_shadow_hold_lift_matches(self):
+        from negpy.features.exposure.logic import auto_shadow_from_metrics
+
+        exposure = ExposureConfig(auto_exposure=True, auto_normalize_contrast=True, grade=50.0)
+        self._hold_matches(exposure, auto_shadow_from_metrics, "shadow_hold_strength", 0.05)
+
+    @pytest.mark.parametrize("tone_version", [1, 2])
+    def test_highlight_hold_burn_matches(self, tone_version):
+        from negpy.features.exposure.logic import auto_highlight_from_metrics
+
+        exposure = ExposureConfig(density=0.0, highlight_density=0.2, tone_version=tone_version)
+        self._hold_matches(exposure, auto_highlight_from_metrics, "highlight_hold_density", 0.05)
+
+    def test_a_baked_burn_matches(self):
+        base = _make_base_settings()
+        plain, _ = self._render_both(replace(base, exposure=ExposureConfig(auto_normalize_contrast=False)))
+        cpu, gpu = self._render_both(replace(base, exposure=ExposureConfig(auto_normalize_contrast=False, highlight_hold=0.4)))
+        assert float((plain - cpu).max()) > 0.02
+        _assert_mostly_close(cpu, gpu, atol=2e-2, rtol=2e-2, max_violation_frac=0.01)
+
+    def test_a_source_is_metered_again_for_another_tone_version(self):
+        base = _make_base_settings()
+        h, w = self.img.shape[:2]
+
+        def anchors(tone_version: int) -> tuple:
+            s = replace(base, exposure=ExposureConfig(tone_version=tone_version))
+            ctx = PipelineContext(scale_factor=1.0, original_size=(h, w), process_mode=s.process.process_mode)
+            self.cpu.process(self.img, s, "tone_version", ctx)
+            _, m = self.gpu.process_to_texture(self.img, s, scale_factor=max(h, w) / 1024.0, analysis_source_hash="tone_version")
+            assert ctx.metrics["tone_version"] == m["tone_version"] == tone_version
+            return ctx.metrics["metered_anchor"], m["metered_anchor"]
+
+        for current, first in zip(anchors(2), anchors(1)):
+            # A partial pull leaves 80% of the distance between the two reference tones.
+            assert current - first == pytest.approx(0.8 * (0.55 - 0.46), abs=1e-6)
 
     def test_paper_profile_ra4(self):
         # A non-default RA4 profile changes per-channel slopes, tint, and the

@@ -200,6 +200,21 @@ class TestResolveBounds(unittest.TestCase):
             places=4,
         )
 
+    def test_a_mix_keeps_the_color_sources_gray_scale_neutral(self):
+        """A film whose channels differ in range: one log shift for all three would tint its grays."""
+        color_src = LogNegativeBounds((-1.4, -2.0, -2.3), (-0.1, -0.4, -0.6))
+        mixed = mix_luma_color_bounds(self.LOCAL, color_src)
+        for t in (0.0, 0.5, 1.0):
+            gray = [f + t * (c - f) for f, c in zip(color_src.floors, color_src.ceils)]
+            norm = [(g - f) / (c - f) for g, f, c in zip(gray, mixed.floors, mixed.ceils)]
+            self.assertAlmostEqual(max(norm), min(norm), places=6)
+
+    def test_a_color_source_with_spans_of_mixed_sign_takes_one_log_shift(self):
+        color_src = LogNegativeBounds((-1.4, -2.0, -0.5), (-0.1, -0.4, -0.6))
+        mixed = mix_luma_color_bounds(self.LOCAL, color_src)
+        shifts = [m - c for m, c in zip(mixed.floors, color_src.floors)]
+        self.assertAlmostEqual(max(shifts), min(shifts), places=6)
+
     def test_luma_source_bounds_ignores_color_average(self):
         """The metered anchor (brightness) is read off these bounds, so they must
         depend only on the luma axis — toggling color-average never moves them."""

@@ -283,25 +283,56 @@ pub fn print_dmax(px: &[[u8; 3]], share: f64) -> Option<[i64; 3]> {
     Some(sum.map(|s| ((s / k as f32) as f64).round_ties_even() as i64))
 }
 
-/// `preview_positive`'s stretch of a linear HxWx3 float32 thumbnail: a channel whose 99th
-/// percentile is under 5 % of the strongest borrows the strongest; then the density -log10 of
-/// the value clipped at 1e-4, stretched between its 1st and 99th percentiles per channel and
-/// quantized as `float_to_uint8`.
+/// Half-open rows and columns of an image: (y1, y2, x1, x2).
+pub type Area = (usize, usize, usize, usize);
+
+/// A 99th percentile under this is too dark to hold a picture: near-black noise in an 8-bit source.
+const NO_SIGNAL: f32 = 0.005;
+
+/// The least density range that `log_stretch_area_u8` stretches to full scale: a blank frame holds
+/// less, and would show its noise.
+const MIN_RANGE: f32 = 0.2;
+
+/// The density stretch of a linear HxWx3 float32 thumbnail: a channel whose 99th percentile is
+/// under 5 % of the strongest borrows the strongest; then the density -log10 of the value clipped
+/// at 1e-4, stretched between its 1st and 99th percentiles per channel and quantized as
+/// `float_to_uint8`.
 pub fn log_stretch_u8(linear: &[f32], dst: &mut [u8]) {
-    let ch = |c: usize| {
-        linear
-            .iter()
+    let n = linear.len() / 3;
+    log_stretch(linear, n, (0, 1, 0, n), f32::INFINITY, 1e-6, dst);
+}
+
+/// `preview_positive`'s stretch: `log_stretch_u8` with every percentile read inside `area`, and a
+/// channel borrows the strongest only when it is also under `NO_SIGNAL`. A strong film mask leaves
+/// a real channel under the 5 %. When no channel spans `MIN_RANGE`, all are widened by one factor
+/// until one does, which keeps the balance between them.
+pub fn log_stretch_area_u8(linear: &[f32], width: usize, area: Area, dst: &mut [u8]) {
+    log_stretch(linear, width, area, NO_SIGNAL, MIN_RANGE, dst);
+}
+
+fn log_stretch(
+    linear: &[f32],
+    width: usize,
+    area: Area,
+    no_signal: f32,
+    min_range: f32,
+    dst: &mut [u8],
+) {
+    let (y1, y2, x1, x2) = area;
+    let ch = |buf: &[f32], c: usize| {
+        (y1..y2)
+            .flat_map(|y| buf[(y * width + x1) * 3..(y * width + x2) * 3].iter())
             .skip(c)
             .step_by(3)
             .copied()
             .collect::<Vec<f32>>()
     };
     let peaks: Vec<f32> = (0..3)
-        .map(|c| np_percentiles(&ch(c), &[99.0]).map_or(f32::NAN, |p| p[0]))
+        .map(|c| np_percentiles(&ch(linear, c), &[99.0]).map_or(f32::NAN, |p| p[0]))
         .collect();
     let strongest = (0..3).fold(0, |b, c| if peaks[c] > peaks[b] { c } else { b });
     let source: [usize; 3] = std::array::from_fn(|c| {
-        if peaks[c] < peaks[strongest] * 0.05 {
+        if peaks[c] < peaks[strongest] * 0.05 && peaks[c] < no_signal {
             strongest
         } else {
             c
@@ -318,17 +349,19 @@ pub fn log_stretch_u8(linear: &[f32], dst: &mut [u8]) {
     );
     let bounds: Vec<(f32, f32)> = (0..3)
         .map(|c| {
-            let v: Vec<f32> = density.iter().skip(c).step_by(3).copied().collect();
-            let p = np_percentiles(&v, &[1.0, 99.0]).unwrap_or(vec![0.0, 0.0]);
-            (p[0], (p[1] - p[0]).max(1e-6))
+            let p = np_percentiles(&ch(&density, c), &[1.0, 99.0]).unwrap_or(vec![0.0, 0.0]);
+            (p[0], p[1] - p[0])
         })
         .collect();
+    let widest = bounds.iter().fold(1e-6, |w: f32, b| w.max(b.1));
+    let widen = (min_range / widest).max(1.0);
+    let ranges = [0, 1, 2].map(|c| (bounds[c].1 * widen).max(1e-6));
     let mut positive = vec![0f32; linear.len()];
     crate::par_zip(
         positive.as_chunks_mut::<3>().0,
         density.as_chunks::<3>().0,
         move |d, p| {
-            *d = std::array::from_fn(|c| ((p[c] - bounds[c].0) / bounds[c].1).clamp(0.0, 1.0));
+            *d = std::array::from_fn(|c| ((p[c] - bounds[c].0) / ranges[c]).clamp(0.0, 1.0));
         },
     );
     crate::convert::to_uint(&positive, dst);

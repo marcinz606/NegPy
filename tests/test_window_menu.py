@@ -20,9 +20,8 @@ def test_standard_items_and_keys(window):
     menu = WindowMenu(window)
 
     texts = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert texts[:5] == ["Minimize", "Zoom", "Enter Full Screen", "Close", "Bring All to Front"]
+    assert texts[:4] == ["Minimize", "Zoom", "Close", "Bring All to Front"]
     assert menu.act_minimize.shortcut() == QKeySequence(MENU_KEYS["minimize"])
-    assert menu.act_full_screen.shortcut() == QKeySequence(MENU_KEYS["full_screen"])
     assert menu.act_close.shortcut() == QKeySequence(MENU_KEYS["close"])
     assert {"minimize", "full_screen", "close", "hide", "hide_others", "quit"} <= set(MENU_KEYS)
 
@@ -58,39 +57,15 @@ def test_minimize_and_zoom_retire_in_full_screen(window):
     assert window.isFullScreen()
     assert not menu.act_minimize.isEnabled()
     assert not menu.act_zoom.isEnabled()
-    assert menu.act_full_screen.text() == "Exit Full Screen"
 
     window.showNormal()
     menu.refresh()
     assert not window.isFullScreen()
     assert menu.act_minimize.isEnabled()
     assert menu.act_zoom.isEnabled()
-    assert menu.act_full_screen.text() == "Enter Full Screen"
 
 
-def test_full_screen_toggles_main_window_and_preserves_maximized_state(window, monkeypatch):
-    window.show()
-    window.showMaximized()
-    menu = WindowMenu(window)
-
-    # Even when a floating utility window has focus, ⌃⌘F toggles the main window.
-    panel = QWidget()
-    panel.setWindowTitle("Controls")
-    panel.show()
-    monkeypatch.setattr("negpy.desktop.view.window_menu.QApplication.activeWindow", lambda: panel)
-    try:
-        menu.act_full_screen.trigger()
-        assert window.isFullScreen()
-        assert not panel.isFullScreen()
-
-        menu.act_full_screen.trigger()
-        assert not window.isFullScreen()
-        assert window.isMaximized()
-    finally:
-        panel.close()
-
-
-def test_full_screen_ignores_trigger_while_modal_dialog_is_open(window, monkeypatch):
+def test_minimize_and_zoom_ignore_a_trigger_while_a_modal_dialog_is_open(window, monkeypatch):
     window.show()
     menu = WindowMenu(window)
     modal = QWidget()
@@ -100,17 +75,13 @@ def test_full_screen_ignores_trigger_while_modal_dialog_is_open(window, monkeypa
     menu.refresh()
     assert not menu.act_minimize.isEnabled()
     assert not menu.act_zoom.isEnabled()
-    assert not menu.act_full_screen.isEnabled()
-    menu.act_full_screen.trigger()
     menu.act_minimize.trigger()
     menu.act_zoom.trigger()
-    assert not window.isFullScreen()
     assert not modal.isMaximized()
     assert not modal.isMinimized()
 
     # After the dropdown closes, shortcuts re-enable so key equivalents do not stay stuck off.
     menu._restore_shortcut_enabled()
-    assert menu.act_full_screen.isEnabled()
     assert menu.act_minimize.isEnabled()
 
 
@@ -123,7 +94,6 @@ def test_minimize_and_zoom_disable_when_window_is_minimized(window, monkeypatch)
     menu.refresh()
     assert not menu.act_minimize.isEnabled()
     assert not menu.act_zoom.isEnabled()
-    assert not menu.act_full_screen.isEnabled()
 
 
 def test_minimize_ignores_trigger_while_in_full_screen(window):

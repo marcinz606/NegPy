@@ -6,7 +6,9 @@ from negpy.domain.models import WorkspaceConfig
 
 
 def _controller(clipboard, rows=None):
-    state = SimpleNamespace(current_file_hash="h", clipboard=clipboard, clipboard_rows=rows, clipboard_whole_card=False)
+    state = SimpleNamespace(
+        current_file_hash="h", clipboard=clipboard, clipboard_rows=rows, clipboard_whole_card=False, clipboard_rotation_found=False
+    )
     return SimpleNamespace(session=MagicMock(state=state), set_status=MagicMock())
 
 

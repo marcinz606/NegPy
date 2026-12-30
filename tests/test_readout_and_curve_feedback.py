@@ -25,35 +25,6 @@ def test_histogram_marker_set_clear_and_paint() -> None:
     widget.grab()
 
 
-def test_print_histogram_shares_the_bottom_band() -> None:
-    """A mid-gray spike lands in the density histogram's band at mid-plot, not across the chart."""
-    from PyQt6.QtGui import QColor
-
-    widget = PhotometricCurveWidget()
-    widget.resize(200, 120)
-    widget.update_curve(ExposureConfig())
-    before = widget.grab().toImage()
-
-    bins = np.zeros((4, 256))
-    bins[3, 128] = 1000.0
-    bins[3, 0] = bins[3, 255] = 1.0
-    widget.set_output_histogram(bins)
-    after = widget.grab().toImage()
-
-    changed = [
-        (x, y)
-        for y in range(after.height())
-        for x in range(after.width())
-        if QColor(after.pixel(x, y)).rgb() != QColor(before.pixel(x, y)).rgb()
-    ]
-    assert changed
-    h = widget.height()
-    assert min(y for _, y in changed) >= h - widget._DENSITY_HIST_FRAC * h - 2
-    peak_y = min(y for _, y in changed)
-    mid_x = widget._wx(float(widget._zone_x(128.5 / 256)), widget.width())
-    assert any(abs(x - mid_x) <= 2 for x, y in changed if y == peak_y)
-
-
 def test_channel_density_toggle_selects_the_row_count() -> None:
     from negpy.features.exposure.analysis import DENSITY_HIST_BINS
 
@@ -81,20 +52,20 @@ def test_curve_ghost_frozen_across_updates_and_cleared() -> None:
     widget.resize(200, 120)
     config = ExposureConfig()
     widget.update_curve(config)
-    original_pts = list(widget._curve_pts)
+    original_pts = widget._curve_pts.tolist()
 
     widget.set_active_param("toe")
-    assert widget._ghost_pts == original_pts
+    assert widget._ghost_pts.tolist() == original_pts
     assert widget._active_param == "toe"
 
     widget.update_curve(replace(config, toe=0.8, grade=80.0))
-    assert widget._curve_pts != original_pts
-    assert widget._ghost_pts == original_pts  # ghost stays frozen at drag start
+    assert widget._curve_pts.tolist() != original_pts
+    assert widget._ghost_pts.tolist() == original_pts  # ghost stays frozen at drag start
     widget.grab()  # exercises ghost + zone emphasis painting
 
     widget.set_active_param("")
     assert widget._active_param is None
-    assert widget._ghost_pts == []
+    assert not len(widget._ghost_pts)
     assert widget._ghost_pivot is None
 
 

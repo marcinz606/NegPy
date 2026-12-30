@@ -9,6 +9,7 @@ Il backend USB Plustek di NegPy usa il driver esterno [pyopticfilm](https://gith
   - **8200i SE** (`07B3:1825`, GL128)
   - **8100 V2** (`07B3:1824`, GL128)
   - **8300i SE** (`07B3:181F`, GL128)
+  - **135i** (`07B3:1436`, GL128)
   - **7600i v1** (`07B3:0C3B`, GL843; `bcdDevice` `0x0400`)
   - **7600i v2** (`07B3:0C3B`, GL845; `bcdDevice` `0x0605`)
   - **8200i** (`07B3:130D`, GL845)
@@ -21,13 +22,13 @@ Accendi lo scanner e collegalo, poi:
 
 1. Apri **Gestione dispositivi**
 2. Cerca Plustek tra i dispositivi di acquisizione immagini o USB
-3. Proprietà → Dettagli → ID hardware deve contenere `VID_07B3&PID_1825`, `PID_1824`, `PID_181F`, `PID_0C3B` o `PID_130D` per il tuo modello
+3. Proprietà → Dettagli → ID hardware deve contenere `VID_07B3&PID_1825`, `PID_1824`, `PID_181F`, `PID_1436`, `PID_0C3B` o `PID_130D` per il tuo modello
 
 ## 2. Associa WinUSB (Zadig)
 
 1. Scarica [Zadig](https://zadig.akeo.ie/)
 2. Seleziona **Options → List All Devices**
-3. Seleziona Plustek Film Scanner (`07B3:1825`, `07B3:1824`, `07B3:181F`, `07B3:0C3B` o `07B3:130D`)
+3. Seleziona Plustek Film Scanner (`07B3:1825`, `07B3:1824`, `07B3:181F`, `07B3:1436`, `07B3:0C3B` o `07B3:130D`)
 4. Sostituisci il driver con **WinUSB**. Funziona anche libusbK
 5. Conserva il programma di installazione del driver Plustek di serie. Ti servirà per ripristinare VueScan o il software del produttore in seguito
 

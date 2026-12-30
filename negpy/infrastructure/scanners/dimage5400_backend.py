@@ -24,12 +24,12 @@ from negpy.infrastructure.scanners.base import (
 )
 from negpy.infrastructure.scanners.params import FilmType, ScanMode, ScanParams, film_passes_infrared
 from negpy.infrastructure.scanners.result import ScanResult
-from negpy.kernel.system.i18n import tr
+from negpy.kernel.system.i18n import mark, tr
 from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
 
-_INSTALL_HINT = tr(
+_INSTALL_HINT = mark(
     "The dimage5400 driver is not installed. Install it with: uv sync --group dimage5400. On Linux "
     "the scanner needs a udev rule for 132b:0012 (5400 II) or 0686:400e (5400) (see docs/DIMAGE5400.md)."
 )
@@ -44,7 +44,7 @@ def _require_driver() -> None:
     try:
         import dimage5400.workflow  # noqa: F401
     except ImportError as exc:
-        raise ScannerUnavailable(_INSTALL_HINT) from exc
+        raise ScannerUnavailable(tr(_INSTALL_HINT)) from exc
 
 
 def _capabilities(slots: int, model: Any) -> ScannerCapabilities:
@@ -104,10 +104,14 @@ class Dimage5400Session:
         return self._backend._scan_with(self._scanner, params, progress, cancel)
 
     def eject(self) -> bool:
-        self._require_open()
-        with self._backend._mapped_errors():
-            self._scanner.eject()
-        return True
+        if self._closed:
+            return False
+        try:
+            with self._backend._mapped_errors():
+                self._scanner.eject()
+            return True
+        finally:
+            self.close()
 
     def close(self) -> None:
         if self._closed:

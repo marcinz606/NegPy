@@ -6,26 +6,23 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
 from negpy.desktop.view.sidebar.tone import _CH_LABEL, _CH_SUFFIX, channel_pages, channel_selector
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import (
     ICON_BUTTON_WIDTH,
     PAPER_STRIP_SWEEP,
     field_row,
     gradient_icon,
-    wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import per_channel_dye_separation
-from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, MEDIUM_NAMES, profiles_for_mode
+from negpy.features.proof.logic import ProofKind
 
-# Each PaperProfile.medium's (icon, header) in the Print stock list.
-_MEDIA = {
-    "digital": ("mdi6.monitor", tr("Digital")),
-    "paper": ("mdi6.file-image-outline", tr("Paper")),
-    "film": ("mdi6.filmstrip", tr("Print film")),
-}
+# Each PaperProfile.medium's icon in the Print stock list.
+_MEDIA_ICONS = {"digital": "ph.monitor", "paper": "np.file-image", "film": "np.film-strip-fill"}
 
 
 class PaperSidebar(BaseSidebar):
@@ -50,13 +47,13 @@ class PaperSidebar(BaseSidebar):
             for ch in _CH_SUFFIX
         )
         self.paper_black_btn = self._small_toggle(
-            "fa5s.circle",
+            "ph.circle-fill",
             "",
             conf.paper_black,
             tr("Paper Black: show the black of real paper, a little lighter than pure black."),
         )
         self.paper_dmin_btn = self._small_toggle(
-            "fa5s.file",
+            "ph.file",
             "",
             conf.paper_dmin,
             tr("Paper White: show the white of real paper, a little darker than pure white."),
@@ -78,8 +75,15 @@ class PaperSidebar(BaseSidebar):
         idx = self.paper_combo.findData(conf.paper_profile)
         if idx >= 0:
             self.paper_combo.setCurrentIndex(idx)
-        self.paper_strip_btn = self._tool_toggle("mdi.view-column-outline", "", self._paper_strip_tooltip())
-        self.paper_strip_btn.setIcon(gradient_icon("mdi.view-column-outline", PAPER_STRIP_SWEEP))
+        self.paper_strip_btn = self._tool_toggle(
+            "ph.columns",
+            "",
+            tooltip_with_shortcut(
+                tr("Paper Test Strip: compare the picture on every paper, and click the better one."),
+                "toggle_paper_strip",
+            ),
+        )
+        self.paper_strip_btn.setIcon(gradient_icon("ph.columns", PAPER_STRIP_SWEEP))
         self.paper_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.paper_strip_btn.setProperty("value_column", True)
         self.paper_strip_btn.clicked.connect(lambda checked: self.controller.toggle_paper_strip(force=checked))
@@ -139,22 +143,10 @@ class PaperSidebar(BaseSidebar):
         )
         return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows])
 
-    @staticmethod
-    def _paper_strip_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing the paper test strip…")
-        return tooltip_with_shortcut(
-            tr("Paper Test Strip: print the frame on every paper side by side, then keep the one you like."),
-            "toggle_paper_strip",
-        )
-
-    def _sync_paper_strip_btn(self, _up: bool = False) -> None:
-        # One shared slot, so the kind gates this or the other proofs light this button too.
-        mine = self.state.test_strip_kind == "paper"
-        pending = self.state.test_strip_pending and mine
-        self.paper_strip_btn.setChecked((self.state.test_strip or self.state.test_strip_pending) and mine)
-        self.paper_strip_btn.setEnabled(not pending and self._channel_index() == 0 and not self.state.flat_peek)
-        self.paper_strip_btn.setToolTip(wrap_tooltip(self._paper_strip_tooltip(printing=pending)))
+    def _sync_paper_strip_btn(self) -> None:
+        proof = self.state.proof
+        self.paper_strip_btn.setChecked(proof is not None and proof.kind is ProofKind.PAPER)
+        self.paper_strip_btn.setEnabled(self._channel_index() == 0 and not self.state.flat_peek)
 
     def _curve_field(self, base: str) -> str:
         idx = self._channel_index()
@@ -166,7 +158,7 @@ class PaperSidebar(BaseSidebar):
         entries: list[tuple[str, str | None, str]] = []
         for key, prof in profiles_for_mode(process_mode):
             if not entries or entries[-1][2] != prof.medium:
-                entries.append((_MEDIA[prof.medium][1], None, prof.medium))
+                entries.append((tr(MEDIUM_NAMES[prof.medium]), None, prof.medium))
             entries.append((tr(prof.label), key, prof.medium))
         current = [(self.paper_combo.itemText(i), self.paper_combo.itemData(i)) for i in range(self.paper_combo.count())]
         if [(label, key) for label, key, _ in entries] == current:
@@ -176,7 +168,7 @@ class PaperSidebar(BaseSidebar):
             if key is None:
                 self.paper_combo.add_header(label)
             else:
-                icon = qta.icon(_MEDIA[medium][0], color=THEME.text_primary, color_disabled=THEME.text_muted)
+                icon = qta.icon(small(_MEDIA_ICONS[medium]), color=THEME.text_primary, color_disabled=THEME.text_muted)
                 self.paper_combo.addItem(icon, label, key)
 
     def _on_paper_changed(self, _idx: int) -> None:
@@ -187,7 +179,7 @@ class PaperSidebar(BaseSidebar):
 
     def _connect_signals(self) -> None:
         # Session state, not config, so the button follows the controller rather than sync_ui.
-        self.controller.test_strip_changed.connect(self._sync_paper_strip_btn)
+        self.controller.proof_changed.connect(self._sync_paper_strip_btn)
         self.paper_combo.currentIndexChanged.connect(self._on_paper_changed)
         self.ch_btn.currentChanged.connect(lambda _i: self.sync_ui())
         self.dye_separation_slider.valueChanged.connect(lambda _v: self._sync_damping_rail())

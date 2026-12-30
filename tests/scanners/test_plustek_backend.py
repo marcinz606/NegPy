@@ -247,7 +247,7 @@ def _info_135i() -> UsbDeviceInfo:
     return UsbDeviceInfo(vendor_id=VID_PLUSTEK, product_id=PID_OPTICFILM_135I, bus=6, address=2)
 
 
-def test_135i_is_listed_without_gl128_session_features(monkeypatch):
+def test_locked_135i_is_listed_without_gl128_session_features(monkeypatch, _loader_locked):
     _patch_enum(monkeypatch, [_info_135i()])
     device = PlustekBackend().list_devices()[0]
     caps = device.capabilities
@@ -259,10 +259,14 @@ def test_135i_is_listed_without_gl128_session_features(monkeypatch):
     assert caps.multi_pass_dpi == ()
     assert caps.multi_exposure is False
     assert caps.button_scan is False
+    assert caps.adapter_frame_capacity is None
+    assert caps.adapter_frame_control is False
+    assert caps.can_eject is False
+    assert caps.frame_pitch_mm == 0.0
 
 
 @pytest.mark.parametrize("held", [False, True])
-def test_135i_scan_is_refused_before_any_device_move(monkeypatch, held):
+def test_locked_135i_scan_is_refused_before_any_device_move(monkeypatch, _loader_locked, held):
     from pyopticfilm.device.select import MODEL_135I
 
     info = _info_135i()
@@ -352,7 +356,7 @@ def test_refresh_devices_re_enumerates(monkeypatch):
 
 
 def test_eject_returns_false(monkeypatch):
-    _stub_pyusb(monkeypatch)
+    _patch_enum(monkeypatch)
     assert PlustekBackend().eject(_DEVICE_ID) is False
 
 
@@ -1217,6 +1221,20 @@ def test_session_close_is_idempotent(monkeypatch):
     session = backend.open_session(_DEVICE_ID)
     session.close()
     session.close()
+
+
+def test_session_eject_ends_the_session_and_is_idempotent(monkeypatch):
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", lambda *a, **k: scanner)
+    backend = PlustekBackend()
+    session = backend.open_session(_DEVICE_ID)
+    closed_before = scanner.close.call_count
+    assert session.eject() is False
+    assert scanner.close.call_count == closed_before + 1
+    assert session.eject() is False
+    assert scanner.close.call_count == closed_before + 1
+    backend.open_session(_DEVICE_ID).close()
 
 
 def test_backend_scan_refuses_while_session_held(monkeypatch):

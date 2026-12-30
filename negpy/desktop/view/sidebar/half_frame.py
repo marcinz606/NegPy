@@ -20,7 +20,7 @@ class HalfFrameSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         self.enable_btn = self._small_toggle(
-            "mdi.view-split-vertical",
+            "np.frame-split",
             tr("Half Frame Mode"),
             self.controller.half_frame_mode_for_roll(self.state.active_roll_id),
             "",
@@ -29,17 +29,17 @@ class HalfFrameSidebar(BaseSidebar):
         self.layout.addWidget(self.enable_btn)
 
         self.adjust_btn = self._labeled_action(
-            "mdi.tune-variant",
+            "np.sliders",
             tr("Adjust…"),
             wrap_tooltip(tr("Set this scan's crop and where it splits.")),
         )
         self.auto_btn = self._labeled_action(
-            "fa5s.layer-group",
+            "ph.stack",
             tr("Detect All"),
             wrap_tooltip(tr("Find the crop and the split again on every loaded scan.")),
         )
         self.unsplit_btn = self._labeled_action(
-            "fa5s.object-ungroup",
+            "np.frames-apart",
             tr("Unsplit"),
             wrap_tooltip(tr("Turn this diptych back into one plain scan, deleting both halves' edits")),
         )

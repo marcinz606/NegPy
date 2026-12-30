@@ -1,7 +1,9 @@
 import pytest
-from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QPushButton, QWidget
 
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
+from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.panel_tab import PanelTab
 
 
 @pytest.fixture
@@ -53,6 +55,36 @@ def test_pinned_button_is_never_spilled(qapp, tabs):
     tabs.set_pinned(9)
     visible = _resize(qapp, tabs, 120)
     assert 9 in visible and visible[-1] == 9
+
+
+@pytest.mark.parametrize("last, room, visible", [(90, 190, [0, 1, 3]), (90, 189, [0, 3]), (90, 120, [3]), (20, 120, [0, 1, 3])])
+def test_a_pinned_button_spills_only_as_many_as_it_needs(qapp, last, room, visible):
+    bar = OverflowBar(height=38, min_item=80)
+    for i, least in enumerate((50, 50, 50, last)):
+        bar.add_button(QWidget(), f"Tab {i}", least)
+    bar.show()
+    bar.set_pinned(3)
+
+    assert _resize(qapp, bar, room + OverflowBar.OVERFLOW_W) == visible
+    assert bar.buttons[3].width() >= last
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_tab_takes_room_from_the_others_when_its_count_grows(qapp, hidden):
+    bar = OverflowBar(height=38, min_item=80)
+    for name in ("Geometry", "Finish"):
+        bar.add_button(PanelTab("ph.crop", name), name, PanelTab.min_width([name], stacked=False))
+    bar.show()
+    _resize(qapp, bar, bar.sizeHint().width())
+    before = [tab.width() for tab in bar.buttons]
+
+    bar.setVisible(not hidden)
+    bar.buttons[1].set_edits(100)
+    bar.show()
+    qapp.processEvents()
+
+    after = [tab.width() for tab in bar.buttons]
+    assert after[1] > before[1] and sum(after) == sum(before)
 
 
 def test_a_fixed_width_tile_keeps_its_width_and_the_rest_share_the_room(qapp):
@@ -114,3 +146,28 @@ def test_tabs_too_wide_for_equal_shares_keep_their_own_minimum(qapp):
     assert len(_resize(qapp, bar, 270)) == 3
     assert [b.width() for b in bar.buttons] == [90, 90, 90]
     assert len(_resize(qapp, bar, 179)) == 2
+
+
+def test_inset_pads_both_ends_while_keeping_tiles_flush(qapp):
+    bar = OverflowBar(height=38, min_item=40, inset=10)
+    for i in range(4):
+        bar.add_button(QPushButton(), f"Tab {i}")
+    bar.show()
+
+    assert bar.sizeHint().width() == 4 * 40 + 20
+    assert len(_resize(qapp, bar, 200)) == 4
+    edges = [(b.geometry().x(), b.geometry().right() + 1) for b in bar.buttons]
+    assert edges[0][0] == 10 and edges[-1][1] == 190
+    assert all(left[1] == right[0] for left, right in zip(edges, edges[1:]))
+
+    visible = _resize(qapp, bar, 150)
+    assert len(visible) < 4 and bar.overflow_btn.isVisible()
+    assert bar.overflow_btn.geometry().right() + 1 == 140
+
+
+def test_a_bar_with_no_track_is_the_panel_ground_to_its_last_row(qapp):
+    """A line there would part the top tabs from their page, which lies on the same ground."""
+    bar = OverflowBar(height=58)
+    bar.resize(300, 58)
+    image = bar.grab().toImage()
+    assert {image.pixelColor(150, y).name() for y in range(image.height())} == {THEME.bg_panel.lower()}

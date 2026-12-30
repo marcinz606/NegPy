@@ -19,3 +19,24 @@ def test_the_average_flags_and_the_look_leave_it_alone():
 
     assert meter_inputs_key(replace(cfg, process=replace(cfg.process, use_luma_average=True, use_color_average=True))) == key
     assert meter_inputs_key(replace(cfg, exposure=replace(cfg.exposure, density=cfg.exposure.density + 0.3))) == key
+
+
+def _with(cfg, section, **changes):
+    return replace(cfg, **{section: replace(getattr(cfg, section), **changes)})
+
+
+def test_the_key_follows_the_bakes_ahead_of_the_meters():
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    flat = _with(cfg, "flatfield", apply=True, profile_id="a")
+    ir = _with(cfg, "retouch", ir_dust_remove=True)
+
+    keys = [cfg, flat, _with(flat, "flatfield", profile_id="b"), ir, _with(ir, "retouch", ice_threshold=0.3)]
+    assert len({meter_inputs_key(c) for c in keys}) == len(keys)
+
+
+def test_a_bake_that_is_off_leaves_the_key_alone():
+    """A roll average saved before the bakes were in the key then still matches its frames."""
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    off = _with(_with(cfg, "flatfield", apply=False, profile_id="a"), "retouch", ice_threshold=0.3, ice_fine=True)
+
+    assert meter_inputs_key(off) == meter_inputs_key(cfg)

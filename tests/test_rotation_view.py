@@ -15,9 +15,14 @@ from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
+from negpy.features.exposure.models import ExposureConfig
+from negpy.desktop.proof_session import ProofSession
+from negpy.features.proof.logic import ProofKind
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState, DesktopSessionManager, ToolMode
-from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_film_scale, print_view
+from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.styles.templates import bar_inks
+from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
 from negpy.desktop.view.canvas.gpu_widget import _UNIFORM_FLOATS, GPUCanvasWidget
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
@@ -249,7 +254,7 @@ def test_a_drag_back_to_its_start_asks_for_the_print(ctl):
         {"gpu_viewport_failed": True},
         {"compare_mode": True},
         {"compare_hold": True},
-        {"test_strip": True},
+        {"proof": ProofSession(ProofKind.TONE)},
         {"zones_overlay": True},
         {"export_size_view": True},
         {"flat_peek": True},
@@ -306,10 +311,34 @@ def test_a_dropped_print_leaves_what_it_measured(ctl):
     assert sent == [] and not ctl.state.ir_degenerate
 
 
-def test_closing_the_split_in_the_crop_tool_leaves_a_test_strip_on_its_way(ctl):
-    ctl.state.active_tool, ctl.state.compare_mode, ctl.state.test_strip_pending = ToolMode.CROP_MANUAL, True, True
-    ctl.close_compare()
-    assert ctl.state.test_strip_pending and ctl._film is not None
+@pytest.mark.parametrize(
+    "flags, other",
+    [
+        ({}, False),
+        ({"crop_preview_full": True, "rotation_view": True}, False),
+        ({"config_override": True, "compare": True}, False),
+        ({"config_override": True}, True),
+        ({"crop_preview_full": True}, True),
+    ],
+    ids=["the print", "the film", "the split", "the flat scan", "film base"],
+)
+def test_another_view_lands_only_while_its_render_runs(ctl, flags, other):
+    ctl._is_rendering = False
+    ctl.request_render()
+    ctl._emit_render_task(replace(ctl.tasks[-1], **flags))
+    assert ctl.other_view_lands() is other
+    ctl._is_rendering = False
+    assert not ctl.other_view_lands()
+
+
+@pytest.mark.parametrize("same", [True, False], ids=["shared texture", "its own texture"])
+def test_no_pick_reads_the_picture_on_screen_from_a_dropped_print(ctl, same):
+    film, printed = MagicMock(spec=GPUTexture), MagicMock(spec=GPUTexture)
+    ctl.state.last_metrics.update(base_positive=film, normalized_log=film, rotation_view=ctl.state.config.geometry)
+    ctl.hand_geometry, ctl._film = ctl.state.config.geometry, (None, None, 0.0)
+    metrics = {"base_positive": printed, "normalized_log": film if same else printed, "memo_key": "k"}
+    ctl._on_render_finished(None, metrics | {"source_hash": ctl.state.current_file_hash})
+    assert ("normalized_log" in ctl.state.last_metrics) is not same
 
 
 def test_a_failed_gpu_frame_counts_until_the_next_good_one(ctl):
@@ -548,7 +577,7 @@ def test_marks_that_appear_under_the_hand_get_their_metrics(ctl):
 
 def test_the_handle_of_the_crop_tool_holds_the_meter(ctl):
     """No slider is down. The film view is off here, so each step renders."""
-    ctl.state.active_tool, ctl.state.test_strip = ToolMode.CROP_MANUAL, True
+    ctl.state.active_tool, ctl.state.proof = ToolMode.CROP_MANUAL, ProofSession(ProofKind.TONE)
     _turn_to(ctl, 1.0)
     assert ctl.tasks[-1].hold_meter
 
@@ -596,7 +625,11 @@ def test_a_drag_on_a_copy_of_the_slider_is_a_drag(slider, place):
         layout = QHBoxLayout(row)
         row.show()
         bar = SimpleNamespace(
-            _tool_slider=None, _tool_slider_index=0, _tool_layout=layout, _find_widget=lambda path: source if path == "x" else None
+            _tool_slider=None,
+            _tool_slider_index=0,
+            _tool_layout=layout,
+            _inks=bar_inks(THEME.bg_panel),
+            _find_widget=lambda path: source if path == "x" else None,
         )
         ActionToolbar._swap_tool_slider(bar, "x")
         copy = bar._tool_slider
@@ -1190,7 +1223,7 @@ def test_the_leveling_grid_stays_in_the_box(qapp, tool):
 
 
 def test_only_the_print_is_on_the_canvas_after_the_release(qapp):
-    """No dimmed film, no box, and the leveling grid on the picture."""
+    """No dimmed film, no box of the crop, and the leveling grid on the picture."""
     canvas = _canvas(qapp)
     overlay = canvas.overlay
     canvas.state.grain_focuser = overlay._crop_preview_visible = True
@@ -1217,10 +1250,11 @@ def test_only_the_print_is_on_the_canvas_after_the_release(qapp):
     ):
         overlay.render(image)
         assert not boxes and not loupes, "the texture under the loupe is not the print yet"
+        assert len(trims) == 1
         canvas.show_film(film_view(cfg.geometry, (400, 600)))
         overlay.render(image)
         assert len(boxes) == len(loupes) == 1
-    assert not trims, "the film view shows what the crop trims"
+    assert len(trims) == 1, "the film view shows what the crop trims"
 
 
 def test_all_of_the_film_past_the_crop_is_dimmed(qapp):
@@ -1373,7 +1407,8 @@ def processor():
 )
 def test_the_film_on_screen_is_the_frame_that_the_edit_renders(qapp, processor, geometry):
     img = _smooth(200, 300) * 0.5 + 0.1
-    cfg = _cropped(**geometry)
+    # A soft grade: the screen resamples the print and the edit the film, and a hard one spreads the two.
+    cfg = replace(_cropped(**geometry), exposure=ExposureConfig(grade=140.0))
 
     def render(**kw):
         out, _metrics = processor.run_pipeline(img, cfg, "film", render_size_ref=300.0, crop_preview_full=True, **kw)
@@ -1461,7 +1496,8 @@ def test_a_control_that_reads_the_crop_is_the_same_in_the_box(qapp, processor, s
     for angle in (6.0, 12.0):
         plain, plain_box = shown(angle)
         print_, box = shown(angle, **value)
-        assert np.abs(box - print_).mean() < np.abs(plain - print_).mean() / 8
+        # The canvas turns the film by a softer filter than the print's, so what the control changes is compared.
+        assert np.abs((box - plain_box) - (print_ - plain)).mean() < np.abs(plain - print_).mean() / 8
         if section == "finish":
             assert np.abs(box - print_).max() < np.abs(plain_box - plain).max() * 1.6 + 1e-3, "no further off than without it"
 
@@ -1709,3 +1745,81 @@ def test_the_film_laid_out_as_its_print_is_the_print(qapp, processor, geometry, 
         np.testing.assert_allclose(seen[~picture], print_[~picture], atol=1e-3)
         assert np.abs(seen - print_)[picture].mean() < 0.006
         assert np.percentile(np.abs(seen - print_)[picture], 99) < 0.05
+
+
+@needs_gpu
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ({}, {"fine_rotation": 5.0}),
+        ({"crop_rect": (0.03, 0.04, 0.96, 0.95)}, {"fine_rotation": 4.0, "crop_rect": (0.09, 0.1, 0.9, 0.89)}),
+        ({"crop_rect": None}, {"fine_rotation": -4.0}),
+        ({"fine_rotation": 2.0, "rotation": 1, "converge_v": 6.0}, {"fine_rotation": -3.0}),
+        ({"flip_horizontal": True, "rotation": 3}, {"fine_rotation": 3.0, "converge_h": 5.0}),
+    ],
+    ids=["same crop", "smaller crop", "no crop", "quarter", "flip"],
+)
+def test_a_print_that_stands_in_for_the_next_one_has_its_picture_where_the_next_one_has_it(qapp, processor, before, after):
+    img = _smooth(200, 300) * 0.5 + 0.1
+    bounds = {"local_floors": (-2.0, -2.1, -2.2), "local_ceils": (-0.2, -0.3, -0.4)}
+    old, new = (_sub(_cropped(**geometry), "process", **bounds) for geometry in (before, {**before, **after}))
+    rendered, coming = _render(processor, img, old, film=False), _render(processor, img, new, film=False, hold=True)
+    view = print_as(film_view(old.geometry, img.shape), print_view(new, img.shape, 300.0))
+    shown = _draw(rendered, film=view)
+    assert shown.shape == coming.shape
+
+    h, w = coming.shape[:2]
+    (x1, y1, x2, y2), (v, u) = view.crop, np.mgrid[0:h, 0:w]
+    p = np.stack([x1 + (u + 0.5) / w * (x2 - x1), y1 + (v + 0.5) / h * (y2 - y1), np.ones((h, w))], -1) @ view.to_film.T
+    at = p[..., :2] / p[..., 2:]
+    has_pixels = np.minimum(at, 1.0 - at).min(-1) > 0.02
+    assert has_pixels.mean() > 0.8
+    off = np.abs(shown - coming)[has_pixels]
+    assert off.mean() < 0.004 and np.percentile(off, 99) < 0.03
+
+
+@pytest.mark.parametrize("quarter_turn", [False, True])
+def test_the_zoom_of_a_print_that_stands_in_is_the_one_of_the_next_print(qapp, quarter_turn):
+    old, new = _cropped(), _cropped(fine_rotation=5.0, crop_rect=(0.3, 0.3, 0.7, 0.6))
+    canvas, scales = _canvas(qapp), []
+    stands_in = print_as(film_view(old.geometry, (400, 600)), print_view(new, (400, 600), 600.0))
+    with patch("negpy.desktop.view.canvas.widget.GPUTexture", SimpleNamespace):
+        for texture, film in ((_texture(360, 200), stands_in), (_texture(600, 300), None)):
+            canvas.state.last_metrics["base_positive"] = texture
+            canvas.update_buffer(texture, "Adobe RGB", film=film)
+            if quarter_turn:
+                canvas.rotate_display(1)
+            scales.append((canvas._fit_scale(), _uniforms(canvas)[_TEXEL_SCALE]))
+    # The coming print has 600 pixels for 0.4 of the frame, and the one on screen 360 for 0.6.
+    ratio = (600 / 0.4) / (360 / 0.6)
+    assert scales[0] == pytest.approx([ratio * scale for scale in scales[1]], rel=0.01)
+
+
+@pytest.mark.parametrize("moved", ["quarter turn", "flip", "border", "carrier", "no picture", "source loads again"])
+def test_a_print_stands_in_only_where_its_pixels_can(moved):
+    cfg = _cropped(crop_rect=(0.2, 0.2, 0.202, 0.202)) if moved == "no picture" else _cropped()
+    win = _window(cfg, render_identity=("f", cfg))
+    win.canvas.gpu_widget = SimpleNamespace(displayed_angle=lambda: 0.0)
+    if moved != "no picture":
+        assert MainWindow._print_now(win).paper is not None
+    if moved == "quarter turn":
+        win.controller.film_geometry = lambda: replace(cfg.geometry, rotation=1)
+    if moved == "flip":
+        win.controller.film_geometry = lambda: replace(cfg.geometry, flip_horizontal=True)
+    if moved == "carrier":
+        win.state.config = _sub(cfg, "finish", carrier_width=1.0)
+    if moved == "border":
+        win.canvas.gpu_widget.displayed_angle = lambda: None
+    if moved == "source loads again":
+        win.state.last_metrics.pop("render_identity")
+    assert MainWindow._print_now(win) is None
+
+
+def test_a_canvas_with_no_picture_has_nothing_to_keep_ready(qapp, monkeypatch):
+    gpu, asked = _canvas(qapp).gpu_widget, []
+    monkeypatch.setattr(gpu.canvas, "request_draw", lambda *_: asked.append(True))
+    gpu.keep_ready()
+    assert not asked
+    monkeypatch.setattr(gpu, "current_texture_view", object())
+    gpu.keep_ready()
+    assert asked == [True]

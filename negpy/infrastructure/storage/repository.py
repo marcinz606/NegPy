@@ -8,6 +8,12 @@ from typing import Any, Callable, List, Optional
 import numpy as np
 from negpy.domain.models import ExportPreset, WorkspaceConfig
 from negpy.domain.interfaces import PENCIL_MARKS_KEY, IRepository
+from negpy.kernel.system.logging import get_logger
+
+logger = get_logger(__name__)
+
+# Parsed edits kept in memory. One with thousands of retouch points takes over a megabyte, so it is read again instead.
+_KEPT_EDITS, _KEPT_EDIT_CHARS = 512, 32_768
 
 
 class StorageRepository(IRepository):
@@ -26,6 +32,8 @@ class StorageRepository(IRepository):
         # History panel refreshes re-read every step; WorkspaceConfig is frozen, so a parse keyed
         # by its JSON text is safe to share and needs no invalidation.
         self._history_parse: dict[str, WorkspaceConfig] = {}
+        # The same for saved edits, by file hash: one change to a roll reads each frame's several times.
+        self._settings_parse: dict[str, tuple[str, WorkspaceConfig]] = {}
         # Hashes whose edit row was written ("*" for every row) and global keys whose value changed,
         # since the last take_*_writes(): what tells a reader that a frame other than its own moved.
         self._edit_writes: set[str] = set()
@@ -140,6 +148,15 @@ class StorageRepository(IRepository):
                 )
             """)
 
+            # Which way up Auto Orient found each photo: the stored rotation that shows it upright
+            # unmirrored, or NULL when it could not tell. A row also says the photo was looked at.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS upright_turns (
+                    file_hash TEXT PRIMARY KEY,
+                    rotation INTEGER
+                )
+            """)
+
             # One CLIP vector per frame, for "search by meaning" (semantic_model.py).
             # model_version keys it to the model it was computed with, so swapping
             # models leaves old vectors unread instead of scored against a new one.
@@ -234,6 +251,30 @@ class StorageRepository(IRepository):
                     out[str(file_hash)] = (str(capture), str(light), bool(linear_raw), str(origin))
         return out
 
+    def save_upright_turns(self, turns: dict[str, Optional[int]]) -> None:
+        """Store {file_hash: rotation, or None for a photo with no clear way up}. None never replaces a rotation."""
+        with self._connect(self.edits_db_path) as conn:
+            conn.executemany(
+                "INSERT INTO upright_turns (file_hash, rotation) VALUES (?, ?) "
+                "ON CONFLICT(file_hash) DO UPDATE SET rotation = COALESCE(excluded.rotation, rotation)",
+                list(turns.items()),
+            )
+
+    def load_upright_turns(self, file_hashes: list[str]) -> dict[str, Optional[int]]:
+        """{file_hash: rotation or None} for those of *file_hashes* that Auto Orient looked at."""
+        out: dict[str, Optional[int]] = {}
+        keys = list(dict.fromkeys(file_hashes))
+        with self._connect(self.edits_db_path) as conn:
+            for i in range(0, len(keys), 500):
+                chunk = keys[i : i + 500]
+                cursor = conn.execute(
+                    f"SELECT file_hash, rotation FROM upright_turns WHERE file_hash IN ({','.join('?' * len(chunk))}) "
+                    "AND typeof(rotation) IN ('integer', 'null')",
+                    chunk,
+                )
+                out.update((str(h), None if r is None else int(r)) for h, r in cursor.fetchall())
+        return out
+
     def take_edit_writes(self) -> set[str]:
         """Hashes whose edit was written since the last call, "*" when every edit may have changed."""
         writes, self._edit_writes = self._edit_writes, set()
@@ -260,10 +301,18 @@ class StorageRepository(IRepository):
                 (file_hash,),
             )
             row = cursor.fetchone()
-            if row:
-                data = json.loads(row[0])
-                return WorkspaceConfig.from_flat_dict(data)
-        return None
+        if not row:
+            return None
+        text = row[0]
+        kept = self._settings_parse.get(file_hash)
+        if kept is not None and kept[0] == text:
+            return kept[1]
+        config = WorkspaceConfig.from_flat_dict(json.loads(text))
+        if len(text) <= _KEPT_EDIT_CHARS:
+            if len(self._settings_parse) >= _KEPT_EDITS:
+                self._settings_parse.clear()
+            self._settings_parse[file_hash] = (text, config)
+        return config
 
     def path_for_file_hash(self, file_hash: str) -> Optional[str]:
         """The file this hash's edit was last saved against, or None."""
@@ -421,6 +470,7 @@ class StorageRepository(IRepository):
             conn.execute("UPDATE OR REPLACE work_prints SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE file_marks SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE scan_setups SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
+            conn.execute("UPDATE OR REPLACE upright_turns SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
         self._copy_pencil_mark(old_hash, new_hash, keep=False)
 
     def _copy_pencil_mark(self, old_hash: str, new_hash: str, keep: bool) -> None:
@@ -482,8 +532,29 @@ class StorageRepository(IRepository):
                 "SELECT ?, capture, light, linear_raw, origin, ? FROM scan_setups WHERE file_hash = ?",
                 (new_hash, file_path, old_hash),
             )
+            conn.execute(
+                "INSERT OR IGNORE INTO upright_turns (file_hash, rotation) SELECT ?, rotation FROM upright_turns WHERE file_hash = ?",
+                (new_hash, old_hash),
+            )
         self._copy_pencil_mark(old_hash, new_hash, keep=True)
         return True
+
+    def rewrite_edits(self, file_hash: str, transform: Callable[[WorkspaceConfig], WorkspaceConfig]) -> None:
+        """Pass the photo's saved edit, undo history and work prints through *transform*. An unreadable one stays as it is."""
+
+        def rewritten(settings: str) -> Optional[str]:
+            try:
+                return json.dumps(transform(WorkspaceConfig.from_flat_dict(json.loads(settings))).to_dict(), default=str)
+            except Exception:
+                logger.warning("Could not read an edit of %s", file_hash, exc_info=True)
+                return None
+
+        self._edit_writes.add(file_hash)
+        with self._connect(self.edits_db_path) as conn:
+            for table in ("file_settings", "edit_history", "work_prints"):
+                rows = conn.execute(f"SELECT rowid, settings_json FROM {table} WHERE file_hash = ?", (file_hash,)).fetchall()
+                edits = [(rewritten(settings), rowid) for rowid, settings in rows]
+                conn.executemany(f"UPDATE {table} SET settings_json = ? WHERE rowid = ?", [e for e in edits if e[0] is not None])
 
     def save_work_print(self, file_hash: str, name: str, settings: WorkspaceConfig) -> None:
         """Store (or replace) a named version of this frame's edit."""
@@ -752,11 +823,11 @@ class StorageRepository(IRepository):
 
     def clear_saved_edits(self) -> None:
         """Drop per-image looks: saved edits, their undo history, work prints, keep/reject
-        marks, pencil marks and scan setups. Rig calibration, export presets, and app preferences are
+        marks, pencil marks, scan setups and found rotations. Rig calibration, export presets, and app preferences are
         left intact — so a reloaded image starts from defaults without losing the
         user's tooling. Flat-field profiles live in the file store
         (APP_CONFIG.flatfield_dir), not here, so they are untouched too."""
-        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups"])
+        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups", "upright_turns"])
         if self.read_global_setting(PENCIL_MARKS_KEY):
             self.save_global_setting(PENCIL_MARKS_KEY, {})
 
@@ -767,6 +838,6 @@ class StorageRepository(IRepository):
         working against the emptied databases without re-init. File-store assets
         (flat-field profiles, sensor/crosstalk matrices) are on disk, not in these
         databases, so they survive — as with a fresh install."""
-        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups"])
+        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups", "upright_turns"])
         self._wipe(self.settings_db_path, ["global_settings"])
         self._global_json = None

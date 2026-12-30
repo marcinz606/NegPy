@@ -1,6 +1,6 @@
 """Measure a Crosstalk matrix from a color chart photographed on the roll, and save it as a profile."""
 
-from negpy.kernel.system.i18n import tr
+from negpy.kernel.system.i18n import tr, tr_plain
 from typing import Optional
 
 import numpy as np
@@ -301,7 +301,7 @@ class ChartCalibrationDialog(QDialog):
                 value7=shown.size - close - far,
                 value8=_DE_NOTICEABLE,
                 value9=far,
-                value10=tr(chart.patch_names[worst]),
+                value10=tr_plain(chart.patch_names[worst]),
                 value11=fit.after_color[worst],
             )
         )

@@ -4,13 +4,17 @@ from negpy.kernel.system.i18n import tr
 
 from PyQt6.QtCore import pyqtSignal
 
+from negpy.desktop.view.confirm import confirm_action
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import hint_label, section_subheader, wrap_tooltip
+from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.features.exposure.papers import resolve_paper
 from negpy.features.process.models import SCAN_SETUP_PAPERS, ProcessMode
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.rgbscan.models import is_rgb_triplet
+from negpy.kernel.system.text import count_of
 from negpy.services.assets import scan_setup as scan_setups
 
 _LIGHT_HINT = {
@@ -49,18 +53,18 @@ class ScanSetupSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         self.capture_btn = SegmentedChoice(
-            (("fa5s.camera", tr("Camera")), ("fa5s.camera-retro", tr("Film Scanner"))),
+            (("ph.camera", tr("Camera")), ("np.scanner", tr("Film Scanner"))),
             tr("What this frame was scanned with, which NegPy reads from the file until you pick one."),
             data=(scan_setups.CAMERA, scan_setups.SCANNER),
         )
         self.light_btn = SegmentedChoice(
-            (("mdi6.lightbulb-outline", tr("White Light")), ("mdi6.led-on", tr("Narrowband Light"))),
+            (("ph.lightbulb", tr("White Light")), ("np.led", tr("Narrowband Light"))),
             tr("The light behind the negative"),
             data=(scan_setups.WHITE, scan_setups.NARROWBAND),
         )
         self.wb_header = section_subheader(tr("White Balance"))
         self.linear_raw_btn = SegmentedChoice(
-            (("fa5s.palette", tr("Camera WB")), ("fa5s.sliders-h", tr("Linear RAW"))),
+            (("ph.palette", tr("Camera WB")), ("np.sliders", tr("Linear RAW"))),
             tr("Camera WB uses the camera's white balance, and Linear RAW decodes neutral, for narrowband light."),
             data=(False, True),
         )
@@ -74,17 +78,38 @@ class ScanSetupSidebar(BaseSidebar):
         self.layout.addWidget(self.linear_raw_btn)
         self.layout.addWidget(self.wb_hint)
         self.layout.addWidget(self.hint)
+        self.whole_roll_btn = self._labeled_action(
+            "np.film-strip", tr("Use on Whole Roll"), tr("Give every frame on the roll this frame's camera, light and White Balance.")
+        )
+        self.layout.addWidget(self.whole_roll_btn)
+        # ControlsPanel places it beside the fold that holds this panel.
+        self.summary = ElidedLabel()
+        self.summary.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
 
     def _connect_signals(self) -> None:
         self.capture_btn.currentChanged.connect(lambda _i: self._apply(capture=self.capture_btn.currentData()))
         self.capture_btn.currentChanged.connect(lambda _i: self.capture_picked.emit(self.capture_btn.currentData()))
         self.light_btn.currentChanged.connect(lambda _i: self._apply(light=self.light_btn.currentData()))
         self.linear_raw_btn.currentChanged.connect(lambda _i: self._apply(linear_raw=bool(self.linear_raw_btn.currentData())))
+        self.whole_roll_btn.clicked.connect(self._on_whole_roll)
 
     def _apply(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
         self.controller.apply_scan_setup(capture, light, linear_raw)
         # With no frame open nothing re-syncs the panel, and the cards follow the setup.
         self.controller.config_updated.emit()
+
+    def _on_whole_roll(self) -> None:
+        setup = frame_setup(self.controller.session)
+        if setup is not None and confirm_action(
+            self,
+            tr("Use on Whole Roll"),
+            tr("Set {value} to this frame's scanning setup?", value=count_of(len(self.state.uploaded_files), "frame")),
+            tr("Apply"),
+            tr("Every frame on the roll takes its camera, light and White Balance, also a frame you set by hand."),
+            destructive=False,
+        ):
+            self.controller.apply_scan_setup(setup.capture, setup.light, self.state.config.process.linear_raw, whole_roll=True)
+            self.controller.config_updated.emit()
 
     def sync_ui(self) -> None:
         setup = frame_setup(self.controller.session)
@@ -102,6 +127,13 @@ class ScanSetupSidebar(BaseSidebar):
         self.wb_header.setVisible(camera)
         self.linear_raw_btn.setVisible(camera)
         self._sync_wb_hint(camera)
+        self.whole_roll_btn.setEnabled(has_frame and bool(self.state.active_roll_id) and len(self.state.uploaded_files) > 1)
+        parts = [tr("Camera") if capture == scan_setups.CAMERA else tr("Film Scanner")]
+        if not bw:
+            parts.append(tr("White Light") if light == scan_setups.WHITE else tr("Narrowband Light"))
+        if camera and self.linear_raw_btn.isEnabled():
+            parts.append(tr("Linear RAW") if process.linear_raw else tr("Camera WB"))
+        self.summary.setText(" · ".join(parts))
 
         if not has_frame:
             rows = [_LIGHT_HINT[capture][light], tr("Sets up the next scan. Open a frame to set how it was scanned.")]

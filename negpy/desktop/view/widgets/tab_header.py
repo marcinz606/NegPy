@@ -12,10 +12,33 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from negpy.desktop.view.confirm import confirm_reset_tab
-from negpy.desktop.view.styles.templates import header_button, wrap_tooltip
+from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
+    HEADER_BUTTON_SIZE,
+    accessible_name_from_tooltip,
+    header_button,
+    hint_label,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, roll_revert_icon
+from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.kernel.system.text import count_of
+
+
+_HEIGHT = HEADER_BUTTON_SIZE + THEME.space_xs
+
+
+def tab_caption(text: str, *buttons: QWidget) -> QWidget:
+    """A tab header with nothing to count: a line about the tab, and buttons at the right end."""
+    strip = QWidget()
+    strip.setFixedHeight(_HEIGHT)
+    row = QHBoxLayout(strip)
+    row.setContentsMargins(CARD_RAIL, 0, THEME.space_sm, 0)
+    row.addWidget(hint_label(text), 1)
+    for button in buttons:
+        row.addWidget(button)
+    return strip
 
 
 class TabHeader(CollapsibleSection):
@@ -28,24 +51,31 @@ class TabHeader(CollapsibleSection):
         self.content_area.setVisible(False)
         # A flat strip on the panel ground (QSS [bar] rule), so it never reads as a card.
         self.toggle_button.setProperty("bar", "true")
-        self._header_row.setContentsMargins(0, THEME.space_sm, 0, THEME.space_sm)
+        self.toggle_button.setFixedHeight(_HEIGHT)
         self._header_row.setSpacing(THEME.space_lg)
-        # A state line, not a name: the tab bar above already says which tab this is.
-        self.title_label.setStyleSheet(f"font-size: {THEME.font_size_base}px; color: {THEME.text_secondary}; background: transparent;")
+        # A state line in place of the name: the tab bar above already says which tab this is.
+        self.title_label.hide()
+        self.state_label = ElidedLabel()
+        self.state_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
+        self._header_row.insertWidget(self._header_row.indexOf(self.title_label), self.state_label)
+        self._linked = linked
         self._sections: tuple = ()
 
         self.apply_btn = header_button(
-            qta.icon("fa5s.film" if linked else "fa5s.clone", color=THEME.text_hint, color_disabled=THEME.text_muted),
+            qta.icon("np.film-strip-bold" if linked else "ph.copy-simple-bold", color=THEME.text_hint, color_disabled=THEME.text_muted),
             tr("Give the roll every {title} card this frame changed", title=title)
             if linked
             else tr("Apply to Frames: copy every {title} setting to the selected frames or the whole roll…", title=title),
         )
         self.apply_btn.clicked.connect(self.apply_requested)
-        self.cards_btn = header_button(qta.icon("fa5s.angle-double-up", color=THEME.text_hint), "")
+        self.cards_btn = header_button(qta.icon("ph.caret-double-up-bold", color=THEME.text_hint), "")
         self.cards_btn.clicked.connect(self._toggle_cards)
-        self.roll_revert_btn.setIcon(roll_revert_icon(THEME.text_hint, cutout=THEME.bg_input))
-        for widget in (self.reset_btn, self.roll_revert_btn):
-            self._header_row.removeWidget(widget)
+        self.roll_revert_btn = header_button(
+            roll_revert_icon(THEME.text_hint, cutout=THEME.bg_panel), tr("Reset {title} to the roll's settings", title=title)
+        )
+        self.roll_revert_btn.setVisible(False)
+        self.roll_revert_btn.clicked.connect(self.roll_revert_requested)
+        self._header_row.removeWidget(self.reset_btn)
         self._lead_track = _Track()
         self._set_lead_visible(False)
         self._header_row.insertWidget(0, self._lead_track)
@@ -64,8 +94,8 @@ class TabHeader(CollapsibleSection):
 
     def add_mirror(self, source: QAbstractButton, icon: QIcon | None = None) -> QPushButton:
         """A lead button that clicks `source`, a card's own button, and follows its check,
-        its enabled state and whether the card hides it. `icon` replaces an icon drawn for a
-        labeled button, which is always lit."""
+        its enabled state and whether the card hides it. `icon` is the header's own drawing,
+        smaller and heavier than the one on `source`."""
         btn = self.add_lead_toggle(icon or source.icon(), source.toolTip())
         btn.plain_tooltip = getattr(source, "plain_tooltip", "")
         btn.setCheckable(source.isCheckable())
@@ -78,9 +108,9 @@ class TabHeader(CollapsibleSection):
         self._set_lead_visible(any(not b.isHidden() for b in self._lead_track.findChildren(QPushButton)))
 
     def _set_lead_visible(self, visible: bool) -> None:
-        """The lead track sits on the panel edge like the cards' frames; without it the state line takes the cards' inset."""
+        """The buttons reach out to the cards' edges; without lead buttons the state line lines up with the card titles."""
         self._lead_track.setVisible(visible)
-        self._header_row.setContentsMargins(0 if visible else THEME.space_xl, THEME.space_sm, 0, THEME.space_sm)
+        self._header_row.setContentsMargins(THEME.space_sm if visible else CARD_RAIL, 0, THEME.space_sm, 0)
 
     def bind(self, sections: Iterable[CollapsibleSection]) -> None:
         self._sections = tuple(sections)
@@ -91,13 +121,24 @@ class TabHeader(CollapsibleSection):
         edited = [s for s in live if s.modified_count]
         self.set_modified(sum(s.modified_count for s in edited))
         self.set_roll_revert(any(s.roll_revert_available for s in live))
-        self.title_label.setText(
-            tr("{value} of {value1} edited", value=len(edited), value1=count_of(len(live), "card")) if edited else tr("No cards edited")
-        )
-        self.title_label.setToolTip(
+        self.state_label.setText(self._state(live, len(edited)))
+        self.state_label.setToolTip(
             wrap_tooltip(tr("Edited cards: {cards}", cards=", ".join(s._title_text for s in edited))) if edited else ""
         )
         self._sync_cards_button()
+
+    def _state(self, live: list, edited: int) -> str:
+        """Whose values the tab shows where its cards can follow a roll, else how many cards are edited."""
+        if self._linked and any(s.roll_scope for s in live):
+            own = [s._title_text for s in live if s.roll_scope == "frame"]
+            return tr("This frame keeps its own: {cards}", cards=", ".join(own)) if own else tr("This frame follows the roll")
+        if not edited:
+            return tr("No cards edited")
+        return tr("{value} of {value1} edited", value=edited, value1=count_of(len(live), "card"))
+
+    def set_roll_revert(self, available: bool) -> None:
+        super().set_roll_revert(available)
+        self.roll_revert_btn.setVisible(available)
 
     def _live_sections(self) -> list:
         """A card the mode has retired (Filtration on a B&W frame) is not this tab's to
@@ -122,8 +163,10 @@ class TabHeader(CollapsibleSection):
 
     def _sync_cards_button(self) -> None:
         collapse = self._any_expanded()
-        self.cards_btn.setIcon(qta.icon("fa5s.angle-double-up" if collapse else "fa5s.angle-double-down", color=THEME.text_hint))
-        self.cards_btn.setToolTip(wrap_tooltip(tr("Collapse every card on this tab") if collapse else tr("Expand every card on this tab")))
+        tip = tr("Collapse every card on this tab") if collapse else tr("Expand every card on this tab")
+        self.cards_btn.setIcon(qta.icon("ph.caret-double-up-bold" if collapse else "ph.caret-double-down-bold", color=THEME.text_hint))
+        self.cards_btn.setToolTip(wrap_tooltip(tip))
+        self.cards_btn.setAccessibleName(accessible_name_from_tooltip(tip))
 
 
 class _MirrorSync(QObject):
@@ -151,7 +194,7 @@ class _MirrorSync(QObject):
 
 
 class _Track(QFrame):
-    """A group of header buttons on one boxed track, as the canvas bar groups its buttons."""
+    """A group of header buttons side by side."""
 
     def __init__(self, *buttons: QWidget):
         super().__init__()

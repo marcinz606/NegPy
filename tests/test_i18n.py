@@ -312,6 +312,8 @@ from negpy.kernel.system.i18n import configure, tr
 configure(sys.argv[1])
 from PyQt6.QtWidgets import QApplication, QDialog
 app = QApplication([])
+from negpy.desktop.view.styles.icons import load_icons
+load_icons()
 from unittest.mock import MagicMock
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.scan_setup import ScanSetupSidebar
@@ -355,6 +357,8 @@ from negpy.kernel.system.i18n import configure, install_qt_translations, tr
 configure('zh_CN')
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 app = QApplication([])
+from negpy.desktop.view.styles.icons import load_icons
+load_icons()
 install_qt_translations(app)
 from negpy.desktop.view.widgets.preferences_dialog import PreferencesDialog
 from negpy.desktop.view.widgets.roll_settings_dialog import RollSettingsDialog
@@ -372,7 +376,7 @@ assert REGISTRY['prev_file'].description == '上一个文件'
 assert 'Metadata' not in NON_METADATA_SECTIONS
 roll = RollSettingsDialog(None, WorkspaceConfig(), GearLibrary(), sel_count=1, roll_count=2)
 roll.developer_edit.textEdited.emit('D-76')
-assert roll._checks['Process'].isChecked()
+assert roll._checks['Development'].isChecked()
 roll.format_combo.setCurrentIndex(roll.format_combo.findData('Other'))
 assert roll.format_combo.currentText() == '其他'
 assert roll._meta.format == 'Other'
@@ -446,6 +450,8 @@ expected = json.loads(expected_json)
 configure(locale)
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 app = QApplication([])
+from negpy.desktop.view.styles.icons import load_icons
+load_icons()
 install_qt_translations(app)
 from negpy.desktop.view.widgets.preferences_dialog import PreferencesDialog
 from negpy.desktop.view.widgets.roll_settings_dialog import RollSettingsDialog
@@ -464,7 +470,7 @@ roll.format_combo.setCurrentIndex(roll.format_combo.findData('Other'))
 assert roll.format_combo.currentText() == expected['other']
 assert roll._meta.format == 'Other'
 roll.developer_edit.textEdited.emit('D-76')
-assert roll._checks['Process'].isChecked()
+assert roll._checks['Development'].isChecked()
 form = ExportSettingsForm()
 assert form.ratio_combo.currentData() == 'Original'
 assert form.ratio_combo.currentText() == expected['original']

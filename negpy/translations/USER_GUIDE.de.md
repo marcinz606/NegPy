@@ -2,15 +2,15 @@
 
 NegPy ist eine virtuelle Dunkelkammer, die Filmscans zu fertigen Bildern macht. Deine Originaldateien bleiben unverändert. NegPy speichert deine Bearbeitungen in einer lokalen Datenbank. Wähle die Sprache unter Einstellungen → Oberfläche → Sprache und starte NegPy neu. Die Option „Systemstandard“ folgt der Systemsprache und nutzt Englisch, wenn NegPy diese Sprache nicht kennt. Fehlt eine Übersetzung für einen Bereich, zeigt NegPy den englischen Text.
 
-<!-- panel:library src:2347a1c1 -->
+<!-- panel:library src:844134ee -->
 ### Bibliothek
 
-Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. Beim Import merkt sich NegPy den Ordner. NegPy verschiebt, benennt oder löscht deine Dateien nie.
+Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. NegPy verschiebt, benennt oder löscht deine Dateien nie.
 
 *   **+**: **Ordner als Rolle importieren…** macht aus einem Ordner eine Rolle und öffnet sie. **Unterordner als Rollen importieren…** macht aus jedem Unterordner mit Bildern eine Rolle. Auf die Bibliothek gezogene Ordner werden ebenfalls importiert.
-*   **Doppelklicke** auf eine Rolle (oder drücke Enter), um sie zu öffnen.
-*   **⋮** oder Rechtsklick auf eine Rolle: **Öffnen**, **Alle entladen…** (die geöffnete Rolle), **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** (mit ihren Bildern) und **Löschen…**. Entfernte Bilder wiederherstellen macht Aus Rolle entfernen rückgängig. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
-*   **Rollen filtern…** und **Sortieren** helfen dir beim Finden einer Rolle. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Aktualisieren überspringt deinen Export-Unterordner. Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
+*   **Klicke** auf eine Rolle, um über der Liste einige ihrer Fotos und ihre Angaben zu sehen. **Doppelklicke** darauf (oder drücke Enter), um sie zu öffnen.
+*   **⋮** oder Rechtsklick zeigt, was du mit einer Rolle gerade tun kannst: **Öffnen**, **Alle entladen…**, **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
+*   **Rollen filtern…** (`Ctrl+F`) findet Rollen nach Name, Ordner oder Film. **Sortieren** ordnet sie nach Name oder nach dem Datum, an dem du sie hinzugefügt hast. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
 
 Eine Rolle, deren Ordner oder Bilder außerhalb von NegPy verschoben wurden, zeigt **Ordner fehlt** oder **Dateien fehlen**. **Ordner suchen…** findet den neuen Ordner. Passt ein Ordnername zu deiner Ausrüstung ("penf" für "Pen F"), öffnen sich die Rolleneinstellungen schon ausgefüllt.
 
@@ -18,22 +18,22 @@ Eine Ordnerrolle enthält nur die Dateien ihres Ordners. Eine Datei, die du aus 
 
 Um die Bilder im Filmstreifen als Rolle zu speichern, nutze den Filmstreifen. **In Ordnerrolle speichern** macht aus Bildern, die alle aus einem Ordner stammen, die Rolle dieses Ordners. Seine anderen Dateien erscheinen als entfernt. **Als virtuelle Rolle speichern…** behält genau diese Bilder, aus beliebigen Ordnern. In Ordnerrolle speichern macht auch aus einer virtuellen Rolle eines Ordners die Rolle dieses Ordners. Die neue Rolle startet mit den Einstellungen, den Kartensperren und den nur in dieser Rolle gemachten Bearbeitungen der geöffneten Rolle. Ein Bild hat in jeder Rolle, die es enthält, dieselbe Bearbeitung. Rechtsklick → **In dieser Rolle unabhängig bearbeiten** gibt ihm in einer Rolle eine eigene Bearbeitung.
 
-<!-- panel:frames src:c1f54a29 -->
+<!-- panel:frames src:6fc745ad -->
 ### Filmstreifen
 
-Der **Filmstreifen** unter der Arbeitsfläche zeigt die geöffneten Bilder in einer Reihe. Ziehe seinen oberen Rand, um die Bilder zu vergrößern.
+Der **Filmstreifen** zeigt die geöffneten Bilder in einer Reihe. Ziehe seinen oberen Rand nach oben, um die Bilder zu vergrößern. Ein Doppelklick öffnet den Tab **Bild**.
 
 Die Zeile **Rolle** der Werkzeugleiste enthält:
 
 *   Den Namen der Rolle und die Anzahl der Bilder, der behaltenen und der verworfenen Bilder.
 *   Das **Filterfeld**: Gib einen Teil eines Dateinamens ein oder Begriffe wie `film:portra iso:>=400` (siehe unten). Die Suchschaltfläche oder **Enter** durchsucht die ganze Bibliothek.
 *   **Sortieren**: nach Name, Datum, Szene oder nach Rolle und Bildnummer.
-*   **Bogenfilter**: alle Bilder, nur behaltene, verworfene ausblenden oder nur unmarkierte. Die Schaltfläche ist hervorgehoben, solange ein Filter Bilder ausblendet.
+*   **Bogenfilter**: alle Bilder, nur behaltene, verworfene ausblenden, nur unmarkierte oder die Bilder, bei denen Auto-Aufrichten unsicher war. Die Schaltfläche ist hervorgehoben, solange ein Filter Bilder ausblendet.
 *   **Rolleneinstellungen** (das Etikett): Ausrüstung und Filmdetails für dieses Bild, die Auswahl oder die Rolle.
 *   **Anwenden**: kopiert gewählte Einstellungen dieses Bildes auf die Auswahl oder die Rolle.
-*   **⋮**: **Dateien hinzufügen…**, **Ordner hinzufügen…**, **In Ordnerrolle speichern**, **Als virtuelle Rolle speichern…**, **Vorschaubilder aktualisieren**, **Hot Folder** (lädt neue Dateien, die ein Scanner im Ordner des neuesten Bildes speichert), **Entladen…**, **Alle entladen…** (leert den Filmstreifen; die Rolle bleibt in der Bibliothek), **Bilder auf Standard zurücksetzen…**, **Entfernte Bilder wiederherstellen…** und **Hilfe zum Filmstreifen…**.
+*   **Bilder**: **Dateien hinzufügen…**, **Ordner hinzufügen…**, **In Ordnerrolle speichern**, **Als virtuelle Rolle speichern…**, **Vorschaubilder aktualisieren**, **Hot Folder** (lädt neue Dateien, die ein Scanner im Ordner des neuesten Bildes speichert), **Entladen…**, **Alle entladen…** (leert den Filmstreifen; die Rolle bleibt in der Bibliothek), **Bilder auf Standard zurücksetzen…**, **Entfernte Bilder wiederherstellen…** und **Hilfe zum Filmstreifen…**.
 
-Die Raster-Schaltfläche öffnet den **Leuchttisch** (`Shift+G`): die ganze Rolle in Zeilen, zum Sortieren. Ein Klick wählt ein Bild, ein Doppelklick oder `Enter` öffnet es. Die Werkzeugleiste wirkt auf die gewählten Bilder: **Behalten**, **Verwerfen**, Drehen und Spiegeln, **Auto-Zuschnitt** und **Export**. ⋯ enthält den Rest des Rechtsklick-Menüs. Der Regler **Bilder pro Zeile**, `+` und `-` oder `Ctrl` mit dem Mausrad ändern die Bildgröße. `Esc` geht zurück, ebenso ein Werkzeug oder eine Vorschau auf der Arbeitsfläche.
+Die Raster-Schaltfläche öffnet den **Leuchttisch** (`Shift+G`): die ganze Rolle in Zeilen, zum Sortieren. Ein Klick wählt ein Bild, ein Doppelklick oder `Enter` öffnet es im Tab **Bild**. Die Werkzeugleiste wirkt auf die gewählten Bilder: **Behalten**, **Verwerfen**, Drehen und Spiegeln, **Auto-Zuschnitt** und **Export**. Das Menü **Auswahl** enthält das ganze Rechtsklick-Menü. Der Regler **Bilder pro Zeile**, `+` und `-` oder `Ctrl` mit dem Mausrad ändern die Bildgröße. `Esc` geht zurück, ebenso ein Werkzeug oder eine Vorschau auf der Arbeitsfläche.
 
 #### Filtern
 
@@ -49,55 +49,56 @@ Ein einfaches Wort passt auf den Dateinamen. Begriffe der Form `field:value` pas
 | `scene:beach` | Bilder in einer Szene |
 | `keeper:` · `rejected:` · `edited:` | markierte oder bearbeitete Bilder |
 
-Begriffe lassen sich kombinieren: `film:portra iso:>=400 -rejected:`. Metadaten-Begriffe passen nur auf Bilder, deren Metadaten du ausgefüllt hast. **Suche nach Bedeutung** (aktiviere sie unter Einstellungen → Leistung) findet Bilder über eine Beschreibung, zum Beispiel "ein Hund am Strand".
+Begriffe lassen sich kombinieren: `film:portra iso:>=400 -rejected:`. Metadaten-Begriffe passen nur auf Bilder, deren Metadaten du ausgefüllt hast. **Suche nach Bedeutung** (aktiviere sie unter Einstellungen → ML-Modelle) findet Bilder über eine Beschreibung, zum Beispiel "ein Hund am Strand".
 
-<!-- panel:analysis src:f953c638 -->
+<!-- panel:analysis src:5a2295d5 -->
 ## 3. Analyse-Anzeige
 
 Diese Anzeige beschreibt das aktuelle Bild, während du bearbeitest.
 
 #### Diagramm
 
-*   **Kurve**: die Kurve des Papiers, vom Negativ (quer) zum Abzug (nach oben). Steiler bedeutet mehr Kontrast. **Negativ** und **Abzug** zeigen je das Histogramm einer Seite über ihrem Streifen; **Beides** zeigt beide.
+*   **Kurve**: die Kurve des Papiers, vom Negativ (quer) zum Abzug (nach oben). Steiler bedeutet mehr Kontrast. **Negativ** und **Abzug** zeigen je ein Histogramm; **Beides** zeigt beide. Fahre mit dem Mauszeiger darüber, um einen Ton bis zu seiner Zone zu verfolgen.
 *   **Waveform**: Helligkeit des Abzugs über die Bildbreite.
 *   **Parade**: Rot, Grün und Blau nebeneinander. Ein graues Motiv liegt in allen drei auf einer Höhe. **Parade-Überlagerung** legt die drei in einem Diagramm übereinander.
 *   **Vektorskop**: die Farben des Abzugs rund um einen Mittelpunkt. Eine Gruppe neben der Mitte ist ein Farbstich.
 
 **Log** zeigt kleine Bereiche, wie Beschneidung.
 
-**Analyse-Überlagerung**: das Diagramm auf dem Bild, solange die Karte geschlossen ist.
+**Analyse-Überlagerung** (die Schaltfläche mit dem kleinen Rahmen): das Diagramm auf dem Bild, solange die Karte geschlossen ist.
 
 #### Beschneidung
 
-Dreiecke in den oberen Ecken warnen, wenn Schatten reines Schwarz (links) oder Lichter reines Weiß (rechts) erreichen. **Beschneidungs-Überlagerung** (die Halbkreis-Schaltfläche) markiert diese Stellen im Bild. **Zonenhervorhebung** (die Marker-Schaltfläche) zeigt nur die Zone unter dem Cursor im Bild.
+Dreiecke warnen vor reinem Schwarz oder reinem Weiß im Abzug. **Beschneidungs-Überlagerung** (die Schaltfläche mit den Streifen) markiert diese Stellen im Bild. **Zonen-Hervorhebung** (die Marker-Schaltfläche) zeigt nur die Zone unter dem Mauszeiger im Bild.
 
 #### Zonen und Zonenplatzierung
 
-Der **Stufenkeil** druckt 21 Graustufen; weiße Marken umschließen die Stufen, die sich noch unterscheiden. Tonwerte außerhalb werden reines Schwarz oder Weiß und sind in der Negativ-Ansicht eingefärbt. Der **Zonenstreifen** zeigt, wie viel vom Bild in jede Zone fällt, von 0 (Schwarz) über V (mittleres Grau) bis X (Weiß). Doppelklicke darauf (oder drücke `Shift+Z`) für die **Zonen-Überlagerung**, die das Bild nach Zonen einfärbt.
+Der **Stufenkeil** unter der Kurve druckt 21 Graustufen; weiße Marken umschließen die Stufen, die sich noch unterscheiden. Tonwerte außerhalb werden ohne Zeichnung abgezogen und sind im Diagramm eingefärbt. Der **Zonenstreifen** zeigt, wie viel vom Bild in jede Zone fällt, von 0 (Schwarz) bis X (Weiß). Doppelklicke darauf (oder drücke `Shift+Z`) für die **Zonen-Überlagerung**, die das Bild nach Zonen einfärbt.
 
-Klicke in der Ansicht Abzug oder Beides auf eine Zone im Streifen, dann auf eine Stelle im Bild. NegPy stellt den Abzug so ein, dass diese Stelle in dieser Zone abgezogen wird. Ein Pin setzt die Abzugsdichte, ein zweiter auch die ISO-R-Gradation. **Zonen platzieren** (oder Enter) übernimmt das Ergebnis, `Esc` bricht ab.
+Klicke auf eine Zone im Streifen, dann auf eine Stelle im Bild, und diese Stelle wird in dieser Zone abgezogen. Ein Pin setzt die Abzugsdichte, ein zweiter auch die ISO-R-Gradation. **Zonen platzieren** (oder Enter) übernimmt das Ergebnis, `Esc` bricht ab.
 
 #### Messwerte
 
-Die Falte **Messwerte** enthält Zahlen zum Scan. Ein bernsteinfarbener Wert ist eine Warnung. Bewege den Mauszeiger über eine Zeile für Details.
+Die Zeile unter dem Diagramm enthält die ersten **Messwerte**; ihr Pfeil öffnet die übrigen. Bernstein ist eine Warnung. Bewege den Mauszeiger darüber für Details.
 
 **Filmbasis** (das Fadenkreuz): Klicke auf den klaren Film zwischen den Bildern, um die Basis festzulegen, von der die Messwerte messen.
 
-*   **Negativ**: der Dichteumfang des Negativs (Δ).
-*   **Belichtung**: helles (positiv) oder dunkles (negativ) Bild, in Blenden.
+*   **Negativ**: flach, normal oder kontrastreich, mit seinem Dichteumfang (Δ).
+*   **Mitteltöne**: helles (positiv) oder dunkles (negativ) Bild, in Blenden.
+*   **Schwarz**, **Weiß**: Anteil des Negativs, der ohne Zeichnung abgezogen wird.
 *   **Beschneidung**: Anteil des Abzugs in reinem Schwarz, dann in reinem Weiß.
 *   **Scan-Beschneidung**: Anteil jedes Kanals am Maximum des Scanners. Keine Bearbeitung behebt das. Belichte den Scan niedriger.
 *   **Reparatur**: Anteil des Bildes, den die Staubentfernung neu geschrieben hat.
 *   **Gamut**: Anteil, den der Proof-Drucker nicht drucken kann, solange du einen Softproof nutzt.
 
-<!-- panel:basic src:5a8c1b09 -->
+<!-- panel:basic src:24d3a440 -->
 ### Einfach: die Regler, die die meisten Bilder brauchen
 
 Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eigenen Karte, eine Änderung erscheint also an beiden Stellen.
 
 *   **Auto**: NegPy stellt Helligkeit und Kontrast für jedes Bild ein (Auto-Dichte und Auto-Gradation zusammen).
 *   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe.
-*   **Probestreifen**: zeigt ein Raster von Versionen mit unterschiedlicher Helligkeit und unterschiedlichem Kontrast. Klicke auf die Version, die dir gefällt.
+*   **Probestreifen**: legt hellere, dunklere, weichere und härtere Versionen rund um dein Foto. Klicke auf die Version, die dir gefällt.
 *   **Auto-Zuschnitt**: findet die Kanten des Bildes und schneidet darauf zu.
 *   **Abzugsdichte**: wie hell oder dunkel der Abzug ist. Niedriger ist heller.
 *   **ISO-R-Gradation**: der Kontrast. Eine kleinere Zahl gibt mehr Kontrast.
@@ -108,7 +109,7 @@ Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eige
 
 Wenn sich dieser Tab öffnet, gehen die Karten Filterung, Ton und Papieransprache zurück auf **Global**. So ändern diese Regler das ganze Bild.
 
-<!-- panel:autocrop src:33ceed8a -->
+<!-- panel:autocrop src:ddc1a630 -->
 ### 4.1 Zuschnitt
 
 Wähle den Teil des Bildes, der bleibt, von Hand oder mit dem Auto-Zuschnitt.
@@ -120,25 +121,31 @@ Wähle den Teil des Bildes, der bleibt, von Hand oder mit dem Auto-Zuschnitt.
 *   **Modus** (Falte Auto-Zuschnitt-Einstellungen): **Nur Bild** schneidet auf das Bild zu. **Filmrand** behält den ganzen Film mit Rand und Perforation.
 *   **Zuschnitt-Versatz** und **Randbeschnitt** (Falte unter Modus): verschieben den Zuschnitt nach innen (positiv) oder außen (negativ) gegenüber dem gefundenen Rand und legen fest, wie weit er in den Filmrand schneidet (Nur Bild). 0% hält am Filmrand an, 100% am Bildrand. Über 100% schneidet ins Bild, um einen weißen Rand zu entfernen.
 *   **Erst ausrichten**: richtet das Bild an seinen Filmkanten aus, bevor der Auto-Zuschnitt es zuschneidet.
+*   **Nach Zuschnitt aufrichten**: dreht das Bild nach dem Auto-Zuschnitt aufrecht. Ein von Hand gedrehtes Bild bleibt unverändert.
 *   **Alle Bilder zuschneiden** (Nur Bild): schneidet alle Bilder zusammen zu. Klare Bilder helfen unklaren, und gezeichnete Zuschnitte bleiben.
 
 Der Auto-Zuschnitt braucht die Scannerlichtquelle oder den Halter als hellsten Teil des Scans. Er lässt ein Bild unverändert, wenn das Bild so hell ist wie die Lichtquelle oder das nächste Bild einen großen Teil einer Seite füllt. Schneide ein solches Bild von Hand zu oder nutze **Filmrand** und schneide nach innen.
 
-<!-- panel:geometry src:d2d44e95 -->
+<!-- panel:geometry src:00371d01 -->
 ### 4.2 Geraderichten
 
 Drehe das Bild und richte es gerade aus.
 
-*   **Drehen** und **Spiegeln**: drehen das Bild um eine Vierteldrehung oder spiegeln es. Die Werkzeugleiste hat dieselben Schaltflächen.
+*   **Drehen** und **Spiegeln**: drehen das Bild um eine Vierteldrehung oder spiegeln es. Die Werkzeugleiste hat **Drehen**, das Menü **⋯** hat beides.
+*   **Auto-Aufrichten**: dreht das Bild oder alle ausgewählten Bilder in Vierteldrehungen aufrecht. Ein Bild ohne klares Oben bleibt, wie es ist; **Auto-Aufrichten unsicher** im Bogenfilter zeigt nur diese Bilder. **Rolle aufrichten** (Karte Einrichtung im Rollen-Tab) dreht jedes Bild.
 *   **Ausrichten**: Zeichne eine Linie entlang des Horizonts oder einer senkrechten Kante. Das Bild dreht sich, bis die Linie gerade ist.
 *   **An Film ausrichten** (auch in der Leiste des Tabs Geometrie): richtet das Bild an den Kanten des Films aus. Der Bildinhalt zählt dabei nicht. Ein schief fotografiertes Bild bleibt also schief.
 *   **Feindrehung**: dreht das Bild in kleinen Schritten. Positiv ist im Uhrzeigersinn. Ein gezeichneter Zuschnitt schrumpft, damit er im Scan bleibt, auch bei Neigung und Schwenkung. Er wächst wieder, wenn du zurückdrehst, bis du NegPy schließt.
 *   **Neigung** und **Schwenkung** (Falte): richten ein Gebäude aus, das von unten fotografiert wurde (Neigung), oder eine Wand, die von der Seite fotografiert wurde (Schwenkung). **Linien zeichnen** setzt beide aus Linien entlang der vier Filmkanten.
 *   **Leere Ecken zuschneiden**: schneidet die leeren Ecken ab, die Drehung, Neigung und Schwenkung hinterlassen.
 
-Schneide vor einer starken Neigung oder Schwenkung zu. Sonst kann der Filmrand ins Bild kommen und den Abzug abdunkeln. Objektivverzeichnung korrigierst du unter **Optik** ([§10.6](#106-optics)).
+NegPy dreht außerdem jedes neue Foto einmal aufrecht, wenn du es zum ersten Mal lädst. NegPy merkt sich das Ergebnis und verwendet es bei jedem Öffnen und Exportieren. Das zählt nicht als Bearbeitung, das Foto folgt also weiter deinen Vorgaben. Ein Foto, das du bearbeitet oder gedreht hast, bleibt, wie es ist. Zum Abschalten schalte **Neue Fotos aufrichten** in Einstellungen → ML-Modelle aus.
 
-<!-- panel:tone src:c29af454 -->
+Auto-Aufrichten braucht ein kleines Modell (43 MB). NegPy bietet den Download an, wenn es das Modell zum ersten Mal braucht. Unter Einstellungen → ML-Modelle gibt es auch das Modell **Lite**: Der Download ist kleiner (10 MB) und es ist auf den meisten Computern schneller, ist sich aber bei ein paar mehr Fotos nicht sicher.
+
+Schneide vor einer starken Neigung oder Schwenkung zu. Sonst kann der Filmrand ins Bild kommen und den Abzug abdunkeln. Objektivverzeichnung korrigierst du unter **Optik** ([§10.7](#107-optics)).
+
+<!-- panel:tone src:fe45925b -->
 ### 5.1 Tonwerte: Helligkeit und Kontrast
 
 Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
@@ -149,18 +156,17 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
     *   **Zielwerte festlegen…**: die Helligkeit und den Kontrast, die Auto anstrebt.
     *   **Auto-Dichte/Gradation fixieren**: behält die automatischen Werte dieses Bildes und schaltet Auto dafür aus.
     *   **Schwarz halten**: Wenn du die Schatten aufhellst, bleiben die tiefsten Schwarztöne schwarz.
-*   **Probestreifen** (`Shift+T`): ein Raster von Versionen mit unterschiedlicher Helligkeit und unterschiedlichem Kontrast. Klicke auf die, die dir gefällt. `Esc` schließt es.
+*   **Probestreifen** (`Shift+T`): Versionen rund um dein Foto, nach unten dunkler und nach rechts kontrastreicher. Klicke auf eine, um dorthin zu gehen, und drücke dann **Behalten**.
 *   **Schattendichte** / **Lichterdichte** (Falte unter Abzugsdichte): dunkeln nur die Schatten oder nur die Lichter ab oder hellen sie auf.
 *   **Schattengradation** / **Lichtergradation** (Falte unter ISO-R-Gradation): Kontrast nur in den Schatten oder nur in den Lichtern.
+*   **Weißpunkt** / **Schwarzpunkt**: wie früh die hellen Bereiche Weiß und die dunklen Bereiche Schwarz erreichen. Höher macht dieses Ende heller, niedriger macht es dunkler.
 *   **Druckhilfen** (Falte):
     *   **Vorbelichtung**: bringt Details in den hellsten Bereichen zurück.
     *   **Diffusion**: ein weiches Glühen. Dunkle Bereiche breiten sich in helle aus.
     *   **Kontrastmaske**: öffnet große dunkle Bereiche, hält große helle zurück und erhält feine Details. In der Dunkelkammer entsteht dieser Effekt mit einer weichen, unscharfen Maske auf dem Negativ. Beim digitalen Abzug erreichen Fujifilm-Frontier-Scanner mit HyperTone einen ähnlichen Effekt. Bereiche weit vom mittleren Grau ändern sich am meisten, daher ändert sich ein kontrastarmes Bild wenig.
-*   **Global / R / G / B**: R, G oder B wendet die Gradationen nur auf eine Farbe an, für einen Farbstich, der in Schatten und Lichtern unterschiedlich ist.
+*   **Global / R / G / B**: R, G oder B wendet die Gradationen und die Punkte nur auf eine Farbe an, für einen Farbstich, der in Schatten und Lichtern unterschiedlich ist.
 
-**Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
-
-<!-- panel:color src:23d03265 -->
+<!-- panel:color src:cab0204d -->
 ### 5.2 Filterung: Farbabgleich
 
 Korrigiert die Farbe des Abzugs, wie die Farbfilter eines Vergrößerers in der Dunkelkammer. **Global / Schatten / Lichter** wendet die Farbregler auf das ganze Bild an oder vor allem auf seine dunklen oder hellen Teile.
@@ -168,17 +174,17 @@ Korrigiert die Farbe des Abzugs, wie die Farbfilter eines Vergrößerers in der 
 *   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe so, dass es grau wird.
 *   **Temperatur**: macht das Bild wärmer oder kühler.
 *   **Cyan / Magenta / Gelb**: verschieben die Farbe zwischen Cyan und Rot, Magenta und Grün oder Gelb und Blau.
-*   **Ring-around** (`Shift+F`): zeigt das Bild als Raster leicht unterschiedlicher Farben. Klicke auf die Version, die richtig aussieht. `Esc` schließt es.
+*   **Ring-around** (`Shift+F`): legt sechs leicht unterschiedliche Farben rund um dein Foto. Klicke auf die Version, die richtig aussieht, und drücke dann **Behalten**. Es kann das ganze Foto ändern oder vor allem Schatten oder Lichter.
 *   **Farbstichentfernung**: entfernt einen Farbstich, der in den dunklen und hellen Teilen des Bildes unterschiedlich ist. Der Start liegt bei 0,5 (halb) bei Farbnegativen und bei 0 bei Dias. Blätter, Himmel und Wasser gelten nicht als grau und behalten ihre Farbe.
 *   **Filter**: ein Farbfilter, wie er bei Schwarzweißfilm vor dem Kameraobjektiv sitzt. Er erscheint nur bei einem Farbnegativ oder Farbdia in S/W, und ersetzt die Regler darüber. Jeder Filter dunkelt die Farben ab, die seiner eigenen gegenüberliegen. Gelb #8, Tiefgelb #15, Orange #21 und Rot #25 machen einen blauen Himmel Schritt für Schritt dunkler. Rot macht außerdem Blätter dunkel und Haut blass. Gelbgrün #11 und Grün #58 machen Blätter heller und Haut dunkler. Keiner gibt den Look eines normalen Schwarzweißfilms.
 
-<!-- panel:paper src:1e3bc30a -->
+<!-- panel:paper src:2c033dcc -->
 ### 5.3 Papierverhalten: das Papier
 
 Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Schwarz bis Weiß umsetzt.
 
 *   **Papier**: das Abzugspapier. Ein echtes Papier legt Kontrastkurve und Farben nach den Daten seines Herstellers fest. **Digital (Adobe RGB)**, der Standard, ist ein ideales Papier. **Digital (Pakon)** hat die Farben eines Pakon-Laborscanners. **Digital (Frontier)** hat die Farben und die Kontrastkurve eines Fujifilm-Frontier-Laborscans. **Digital (Nikon Scan)** hat die von Nikon Scan, der Software der Nikon-Coolscan-Filmscanner.
-*   **Papier-Probestreifen** (die gestreifte Schaltfläche): zieht das Bild auf jedem Papier ab. Klicke auf ein Papier für die große Ansicht, wechsle mit den Pfeiltasten und drücke **Behalten**, um es zu nutzen.
+*   **Papier-Probestreifen** (die gestreifte Schaltfläche): zieht dein Foto auf jedem Papier ab, in den Gruppen der Liste „Papier“. Klicke auf ein Papier, um es zu verwenden, und drücke dann **Behalten**. Ein Doppelklick macht beides.
 *   **Farbstofftrennung**: Farbstärke im Abzug. 1 ist unverändert. **Trennungsdämpfung** legt mehr von der Änderung auf matte Farben und weniger auf kräftige. **Chroma** im Tab Look ändert stattdessen alle Farben gleichmäßig.
 *   **Papierweiß**: zeigt das Weiß von echtem Papier, etwas dunkler als reines Weiß.
 *   **Papierschwarz**: zeigt das Schwarz von echtem Papier, etwas heller als reines Schwarz.
@@ -188,7 +194,7 @@ Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Sc
     *   **Schulter**: formt, wie die Lichter ins Weiß übergehen. Positiv macht den Übergang weicher, negativ macht ihn härter, wobei Details verloren gehen können. Weiß bleibt, wo es ist.
 *   **Global / R / G / B**: R, G oder B wendet die Kurvenregler auf eine Farbschicht an.
 
-<!-- panel:local src:e605f7d9 -->
+<!-- panel:local src:bc90ca3f -->
 ### 5.4 Abwedeln & Nachbelichten: Bereiche aufhellen oder abdunkeln
 
 Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (Nachbelichten). Ein Dia nutzt diese Karte nicht, aber seine Masken bleiben erhalten.
@@ -196,7 +202,7 @@ Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (
 *   **Zeichnen**: Klicke, um Punkte zu setzen. Schließe die Form mit Doppelklick, `Enter` oder einem Klick nahe am Startpunkt. Ziehe einen Punkt, um ihn zu verschieben. Klicke auf ein "+" an einer Kante, um einen Punkt hinzuzufügen. Klicke mit der rechten Maustaste auf einen Punkt, um ihn zu löschen.
 *   **Oval**: Ziehe ein Oval auf. Mit seinen Griffen verschiebst, streckst und drehst du es.
 *   **Abdeckkarte**: eine Nachbelichtung, die ausläuft, wie eine Karte, die über das Papier bewegt wird. Ziehe von der Kante mit voller Stärke (durchgezogene Linie) bis dorthin, wo sie endet (gestrichelte Linie).
-*   **Maskenliste**: Klicke auf eine Maske, um sie auszuwählen. Mit den Symbolen schaltest du sie ein oder aus, kehrst sie um (wirkt überall außer innerhalb), zeigst ihren Umriss oder löschst sie. Die Regler darunter ändern die ausgewählte Maske.
+*   **Maskenliste**: Klicke auf eine Maske, um sie auszuwählen. Mit den Symbolen schaltest du sie ein oder aus, kehrst sie um (wirkt überall außer innerhalb), zeigst ihren Umriss oder löschst sie. Die Regler für die ausgewählte Maske erscheinen unter der Liste.
 *   **Nachbelichten**: Positiv dunkelt den Bereich ab, negativ hellt ihn auf. Die Einheit sind Blenden: +1 verdoppelt das Licht.
 *   **Kantenweichheit**: wie weich die Kante ist.
 *   **Gradation**: Kontrast innerhalb der Maske. Negativ gibt mehr Kontrast.
@@ -206,7 +212,7 @@ Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (
 
 **Abzugsnotizen** (`Shift+N`) markieren die Masken mit ihren Nummern und Werten im Bild, wie Notizen eines Druckers im Labor.
 
-<!-- panel:lab src:e8e4a89c -->
+<!-- panel:lab src:766bce62 -->
 ### 6.1 Lab: Farbe und Detail
 
 Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
@@ -217,13 +223,14 @@ Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
 *   **Schärfen**: schärft Details ohne farbige Kanten. Die Falte enthält **Methode** (Unsharp Mask macht Kanten klarer, Dekonvolution macht die Unschärfe des Scanners rückgängig), **Radius** (die Größe des Details in exportierten Pixeln; beurteile ihn in der **Exportgröße** oder mit der **Kornschärfe-Lupe**) und **Maskierung** (schärft nur Kanten, damit Himmel und Haut glatt bleiben).
 *   **Auto-Maskierung** (der Zauberstab neben Methode, auch in der Kopfzeile des Tabs): stellt die Maskierung aus dem Korn jedes Bildes ein. Die Maskierung zeigt den verwendeten Wert, und ein Ziehen verschiebt ihn von dort nach oben oder unten. Ein Export misst das Korn in seiner eigenen Größe neu.
 *   **CLAHE**: lokaler Kontrast, um Details hervorzuheben. Hohe Werte können unnatürlich wirken.
+*   **Kornreduzierung**: glättet das Filmkorn und erhält Kanten. Sie misst das Korn jedes Scans, daher passt ein Wert zu jedem Film und Scanner. Eine kleine Vorschau zeigt die Wirkung nicht: Verwenden Sie **Exportgröße**, die **Kornschärfe-Lupe** oder die **HQ-Vorschau**. Bei 0 ist sie aus.
 *   **Glühen** (Falte Effekte): ein weiches Glühen um helle Bereiche, wie der Weichzeichner eines Minilab-Scanners.
 *   **Lichthof** (Falte Effekte): ein rotes Glühen um helle Bereiche, wie es manche Filme zeigen.
 
-<!-- panel:altproc src:1b810792 -->
+<!-- panel:altproc src:7e43d656 -->
 ### 6.2 Alternative Verfahren
 
-Historische Abzugsverfahren für S/W-Negative. Wähle **Ohne**, **Lith**, **Cyanotypie** oder **Sabattier-Effekt**. Es erscheinen nur die Regler dieses Verfahrens.
+Historische Abzugsverfahren für S/W-Negative. Bei anderem Film erscheint diese Karte nicht. Wähle **Ohne**, **Lith**, **Cyanotypie** oder **Sabattier-Effekt**. Es erscheinen nur die Regler dieses Verfahrens.
 
 #### Lith
 
@@ -269,14 +276,16 @@ Auf einem Lith-Abzug wirken nur Selen und Gold. Auf einer Cyanotypie wirkt kein 
 
 **Splittonung** (alle Abzüge): **Schattenstärke** und **Lichterstärke** geben den Schatten und den Lichtern Farbe. **Schattenfarbton** und **Lichterfarbton** wählen die Farbe und erscheinen, sobald die Stärke über 0 liegt.
 
-<!-- panel:retouch src:fb1b923b -->
+<!-- panel:retouch src:23ea2141 -->
 ### 7.1 Retusche: Staub, Haare, Kratzer
 
 Entfernt Staub, Haare und Kratzer. Jede Reparatur wird aus dem sauberen Film darum herum aufgebaut.
 
-*   **Überlagerung**: **Markiert** zeigt, was die Staubentfernung gefunden hat, **IR** den Infrarotkanal des Scans.
+*   **Überlagerung**: **Markiert** zeigt, was die Staubentfernung gefunden hat, stärker dort, wo ICE mehr geändert hat. **IR** zeigt den Infrarotkanal des Scans.
 *   **Optische Entfernung** (auch in der Leiste des Tabs Finish): findet Staub und Haare selbst. **Flecken-Schwelle** und **Haar-Schwelle**: niedriger findet mehr, kann aber echte Details entfernen; 1 ist aus. **Größe**: der größte Staub, der entfernt wird. Um einen Bereich zu schützen, ziehe mit der rechten Maustaste darüber oder klicke mit der rechten Maustaste auf eine Markierung. Die Cursor-Schaltfläche überspringt das Rechtsklick-Menü.
-*   **IR-Entfernung** (Scans mit Infrarotkanal, auch in der Leiste des Tabs Finish): findet Staub im Infrarot, wo ihn das Bild nicht zeigt. **IR-Schwelle**: niedriger findet mehr. S/W und Kodachrome werden übersprungen, weil ihr Bild auch im Infrarot sichtbar ist. Der Kanal stammt aus 4-Kanal-TIFF- und DNG-Scans oder aus einer `_IR.tif`-Datei neben dem Scan.
+*   **IR-Entfernung** (Scans mit Infrarotkanal, auch in der Leiste des Tabs Finish): findet Staub im Infrarot, wo ihn das Bild nicht zeigt. Bei neuen Coolscan-Scans ist sie zunächst an, außer bei Kodachrome. S/W wird übersprungen, weil sein Bild auch im Infrarot sichtbar ist. Der Kanal stammt aus 4-Kanal-TIFF- und DNG-Scans oder aus einer `_IR`-Datei neben dem Scan: einem TIFF oder dem RAW eines Kamerascans.
+*   **Methode** (16-Bit-Farbscans als TIFF): **ICE** reinigt wie Nikon Scan. Es ist für Coolscan gemacht, vergleiche es bei anderen Scannern also mit Standard. Prüfe Kodachrome, dort kann es feine Details löschen. **Standard** ist NegPys eigene Reparatur, die Kodachrome überspringt.
+*   **ICE-Schwellenwert**: niedriger entfernt schwächeren Staub, höher erhält mehr Korn. **Feines ICE** baut fast das ganze Foto neu auf. **IR-Schwellenwert** (Standard): niedriger findet mehr.
 *   **Heilen**: klicke auf eine Markierung oder male über ein Haar oder einen Kratzer, um es zu reparieren. NegPy baut den Bereich unter dem Pinsel aus passendem Film in der Nähe neu auf, mit Korn. Halte den Pinsel nah am Defekt.
 *   **Kratzer**: klicke Punkte entlang eines Kratzers oder Haars und drücke dann `Enter`.
 *   **Linie**: klicke einmal auf einen langen, geraden Kratzer. NegPy findet und repariert dann die ganze Linie. **Linienempfindlichkeit**: niedriger findet schwächere Linien.
@@ -293,12 +302,19 @@ Wie der Abzug präsentiert wird. Die übrigen Regler jedes Effekts erscheinen, s
 *   **Ausgefeilte Bildbühne**: **Breite** zeichnet einen rauen schwarzen Rahmen um das Bild, wie eine im Labor breiter gefeilte Negativbühne. **Rauheit**, **Streulicht** (ein graues Glühen außerhalb des Rahmens) und **Ecken** formen ihn.
 *   **Rand**: **Breite** legt ein Passepartout um den Abzug. **Unteres Gewicht** macht den unteren Rand breiter, wie bei einem Bilderrahmen. **Farbe**: **Papierweiß** passt zum Papier, **Benutzerdefiniert** nutzt eine Farbe, die du wählst.
 
-<!-- panel:presets src:eafbc437 -->
+<!-- panel:favourites src:fa8109e1 -->
+### Favoriten
+
+Die Regler, die du am meisten nutzt, an einem Ort. Es sind dieselben Regler wie auf ihren eigenen Karten.
+
+*   **Favoriten bearbeiten** (das Regler-Symbol im Kopf der Karte): schalte links Regler ein, ziehe sie rechts in die gewünschte Reihenfolge und klicke auf **Anwenden**.
+
+<!-- panel:presets src:dddcf470 -->
 ### Vorgaben
 
 Gespeicherte Einstellungen, die du auf andere Bilder anwenden kannst.
 
-*   **Anwenden** (oder Doppelklick auf eine Vorgabe): wendet die ausgewählte Vorgabe auf dieses Bild, die gewählten Bilder oder die ganze Rolle an. Ohne geöffnetes Bild setzt sie nur die Einstellungen, die in die nächste geöffnete Datei übernommen werden.
+*   **Anwenden…** (oder Doppelklick auf eine Vorgabe): wendet die ausgewählte Vorgabe auf dieses Bild, die gewählten Bilder oder die ganze Rolle an. Ohne geöffnetes Bild setzt sie nur die Einstellungen, die in die nächste geöffnete Datei übernommen werden.
 *   **Speichern…**: wähle, welche der aktuellen Einstellungen du als neue Vorgabe behältst. Eine Vorgabe kann die Einstellungen für Zuschnitt und Optik mit dem Flat-Field-Profil enthalten, aber nie Zuschnitt, Drehung oder Spiegelung eines einzelnen Bildes. Ohne geöffnetes Bild behältst du die Einstellungen, die in die nächste geöffnete Datei übernommen werden.
 *   **Stift** und **Papierkorb**: bearbeiten oder löschen die ausgewählte Vorgabe.
 
@@ -317,7 +333,7 @@ Ein **Arbeitsabzug** ist eine Version dieses Bildes, die du unter einem Namen be
 
 Jede Änderung, die du gemacht hast, die neueste oben (die letzten 100). **Jetzt** markiert den aktuellen Stand. Nach einem Rückgängig erscheinen spätere Schritte als **Rückgängig gemacht**, bis zu deiner nächsten Bearbeitung. Klicke auf einen Schritt, um dorthin zurückzugehen. **⋮** oder Rechtsklick → **Diese Version exportieren…** exportiert einen früheren Stand. **Mit diesem Schritt vergleichen** öffnet **Vorher / Nachher** mit diesem Schritt links, auf deinem aktuellen Zuschnitt. Drücke `\`, um den Vergleich zu schließen.
 
-<!-- panel:film src:b6b09553 -->
+<!-- panel:film src:5697c73c -->
 ### 10.1 Einrichtung
 
 Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche Karten und Regler erscheinen.
@@ -326,29 +342,55 @@ Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche K
 *   **Positiv** (nur Dia): für eine Datei, die schon ein Positiv ist, etwa ein gescannter Abzug oder der Export einer anderen App. NegPy überspringt dann Inversion und Messung. Ein Dia, das keine Kamera-RAW ist, etwa ein TIFF, JPEG, JXL, ein Scanner-DNG oder ein Pakon-, Noritsu-, Coolscan- oder Flextight-Scan, startet als Positiv. Eine HDR-Zusammenführung oder ein Stitch solcher Dateien startet auch als Positiv. Für einen verblassten Scan nutze die Karte Ausbleichrestaurierung.
 *   **S/W-Dia** (nur Dia): zeigt das Dia in Schwarzweiß, für S/W-Umkehrfilm wie Scala. Ein Farbdia bekommt dann den Filter.
 *   **Kodierung** (Positiv, TIFF): wie die Werte das Licht kodieren. **Auto** liest das ICC-Profil der Datei, sonst gilt linear über 8 Bit und sRGB bei 8 Bit. **Linear** ist die lineare Ausgabe eines Scanners, etwa Nikon Scan mit ausgeschaltetem Farbmanagement. **2.2** ist ein Gamma von 2,2 in Adobe-RGB-Primärfarben. Wähle Linear oder 2.2 passend zur Scansoftware.
+*   **Gescannt mit** (Klappbereich): womit du dieses Bild gescannt hast.
 *   **Kamera / Filmscanner**: womit dieses Bild gescannt wurde, aus der Datei gelesen, bis du eine Wahl triffst. Eine Wahl legt auch den Scanner im Scan-Reiter fest. Ist kein Bild geöffnet, richtet sie den nächsten Scan ein.
 *   **Weißlicht / Schmalbandlicht** (nicht für ein S/W-Negativ): das Licht hinter dem Negativ, etwa ein Leuchtkasten (weiß) oder ein Scanlight (schmalbandig). Eine Wahl ist auch das Licht für neue Dateien.
 *   **Weißabgleich** (Kamera): **Kamera-WB** nutzt den Weißabgleich der Kamera. **Linear-RAW** dekodiert neutral, für schmalbandiges Licht. Kamera und Licht stellen ihn ein.
+*   **Für ganze Rolle nutzen**: gibt jedem Bild der Rolle die Angaben dieses Bildes.
+*   **Rolle aufrichten**: dreht jedes Bild aufrecht (§4.2).
 
-Jedes Bild behält seine eigenen Angaben, sodass eine Rolle Bilder von Kamera und Filmscanner mischen kann. Eine Wahl ändert die ausgewählten Bilder und behält ein Papier, das du gewählt hast. Ein Scan oder eine Aufnahme legt jedes neue Bild fest. Die Liste darunter zeigt, was NegPy gelesen hat, und das Papier.
+Jedes Bild behält seine eigenen Angaben, sodass eine Rolle Bilder von Kamera und Filmscanner mischen kann. Eine Wahl ändert die ausgewählten Bilder und behält ein Papier, das du gewählt hast.
 
 Eine Kamera zeigt Raw-Dekodierung und Optik. Mit Schmalbandlicht zeigt sie auch Trichrom und Kalibrierung.
 
-<!-- panel:baseline src:6773897f -->
-### 10.2 Rollenanalyse
+<!-- panel:assembly src:399d592c -->
+### 10.2 Bildzusammenstellung
+
+Wie aus Dateien Bilder werden. Jede Rolle behält hier ihre eigenen Einstellungen.
+
+#### Trichrom
+
+Für eine Kamera mit Schmalbandlicht, die von jedem Bild drei Aufnahmen macht: Rot, Grün und Blau.
+
+*   **Trichrom-Modus**: fügt die drei Aufnahmen zu einem Farbbild zusammen. Aufnahmen werden nach Aufnahmezeit (oder Dateiname) gruppiert, also mache die drei Aufnahmen jedes Bildes direkt nacheinander. Aufnahmen, die sich nicht gruppieren lassen, bleiben einzeln.
+*   **Belichtungen zusammenführen (Trichrome)** (Symbol mit zusammenlaufenden Pfeilen oder Rechtsklick): wähle die drei Aufnahmen eines Bildes, um sie zusammenzuführen. NegPy erkennt, welche Aufnahme Rot, Grün und Blau ist.
+*   **Trichrome bearbeiten…**: wähle die drei Aufnahmen des aktuellen Bildes von Hand. **Kanäle ausrichten** richtet sie aus, um Farbsäume zu entfernen. **Trichrome aufteilen** (Symbol mit auseinanderlaufenden Pfeilen oder Rechtsklick) trennt sie wieder.
+*   **Bild als TIFF-Negativ zusammenführen…** (Rechtsklick): speichert ein Tripel oder einen Stitch als ein TIFF neben seiner ersten Quelldatei, mit seiner Bearbeitung. Eine Option verschiebt die Quelldateien in den Papierkorb.
+
+#### Halbformat
+
+**Halbformat-Modus** teilt jeden Scan für Halbformatkameras in zwei Bilder. Jede Hälfte hat ihre eigene Bearbeitung. Jede Rolle behält ihre eigene Einstellung. Ohne geöffnete Rolle gilt sie für Bilder ohne Rolle bis **Alle entladen**, und **Deine letzte Sitzung wieder öffnen** behält sie. Sie ist ausgegraut, solange ein Bild aus einer Rolle geladen ist, weil dieses Bild seiner eigenen Rolle folgt.
+
+*   **Anpassen…**: ziehe den weißen Kasten für den Zuschnitt und die orange Linie für die Teilung. **Teilungsrichtung** und **Schnittbreite** legen die Lücke fest, **Automatisch erkennen** findet sie neu, und **Anwenden** speichert für dieses Bild, die Auswahl oder alle Bilder.
+*   **Alle erkennen**: findet die Teilungen auf jedem Scan neu.
+*   **Teilung aufheben** (bei einem geteilten Bild): macht es wieder zu einem Bild und löscht die Bearbeitungen beider Hälften.
+
+Klicke mit der rechten Maustaste auf eine Hälfte für **Teilung für dieses Bild anpassen…** und **Teilung auf Rollenstandard zurücksetzen**. Wenn du Halbformat ausschaltest, bleiben bearbeitete Hälften als **Diptychon** nebeneinander. Schalte es wieder ein, um sie zu bearbeiten.
+
+<!-- panel:baseline src:ebbcb8c7 -->
+### 10.3 Rollenanalyse
 
 Misst die ganze Rolle einmal und teilt das Ergebnis, damit die Bilder eines Films gleich abgezogen werden. NegPy misst die Rolle und jede Szene selbst, sobald Bilder dazukommen, und erneut, wenn sich ein Zuschnitt oder eine Messeinstellung ändert. Kein Bild nutzt eine Basislinie, bis du einen Mittelwert einschaltest.
 
 *   **Mittelwert verwenden**: Ein Rechtsklick auf einen der drei schaltet alle Mittelwerte ein oder aus. **Luma** nutzt Schwarz- und Weißpunkt der Rolle, **Farbe** die Farbbalance der Rolle und **Farbstich** (Farbnegative) die Graubalance der Rolle für die Farbstichentfernung. Bei aktivem Farbstich behält ein Bild unter anderem Licht etwas von diesem Licht, wie bei einem Frontier-Abzug. Ein Magenta-Stich bleibt, ein warmer oder grüner Stich bleibt teilweise, und ein blauer Stich verschwindet. Mit Luma und Farbe wird die Rolle gleichmäßig abgezogen. Sind beide aus, wird jedes Bild einzeln gemessen.
-*   **Basislinie**: zeigt, woher die Basislinie stammt (Rolle, Szene oder Bild). Sie warnt, wenn keine vorhanden ist, wenn sie veraltet ist oder wenn die Farbe dieses Bildes stark vom Durchschnitt abweicht.
-*   **Neu analysieren**: misst jedes sichtbare Bild außerhalb einer Szene, speichert den Durchschnitt als Basislinie der Rolle und schaltet die Mittelwerte für die Rolle ein, sodass auch neue Bilder sie nutzen. Bilder, die stark von den anderen abweichen, behalten ihre eigene. Zuerst schneidet sie die Bilder zu, die auf den Auto-Zuschnitt warten.
-*   **Bild nutzen**: macht die eigene Messung dieses Bildes zur Basislinie der Rolle; Farbstich schaltet sich aus.
-*   **Von anderer Rolle** (Klappbereich): wähle die gespeicherte Basislinie einer anderen Rolle. Eine Rolle mit Häkchen hat eine.
-*   **Szenen**: Gruppen von Bildern mit eigener Basislinie, zum Beispiel ein Motiv unter einem Licht ([Szenen](#scenes)). **Analysieren** misst die Szene, **Auswählen** wählt ihre Bilder aus und **Löschen** entfernt die Gruppe.
-*   **Erkennen**: findet die Gruppen von Bildern unter anderem Licht als die Rolle, in beliebiger Bildreihenfolge, und zeigt sie auf dem Leuchttisch. Jede Gruppe wartet unter **Gefunden**. Um eine Gruppe zu ändern, ziehe Bilder auf eine andere Gruppe oder auf ein Bild ohne Szene, um sie auszuschließen. Rechtsklick › **Szene** macht dasselbe. Gib ihr einen Namen und **Übernehme** sie als Szene mit eigener Basislinie, oder **Verwirf** sie.
+*   **Basislinie** (Zeile unter den Mittelwerten): zeigt, woher die Basislinie stammt (Rolle, Szene oder Bild). Sie warnt, wenn keine vorhanden ist, wenn sie veraltet ist oder wenn die Farbe dieses Bildes stark vom Durchschnitt abweicht.
+*   **Rolle analysieren**: misst jedes sichtbare Bild außerhalb einer Szene, speichert den Durchschnitt als Basislinie der Rolle und schaltet die Mittelwerte für die Rolle ein, sodass auch neue Bilder sie nutzen. Zuerst schneidet es die Bilder zu, die auf den Auto-Zuschnitt warten. Bilder, die stark von den anderen abweichen, werden ausgelassen und behalten ihre eigene.
+*   **Anderer Basiswert** (Klappbereich): **Dieses Bild nutzen** macht die eigene Messung dieses Bildes zur Basislinie der Rolle; Farbstich schaltet sich aus. **Andere Rolle** übernimmt die gespeicherte Basislinie einer anderen Rolle.
+*   **Szenen**: Gruppen von Bildern mit eigener Basislinie ([Szenen](#scenes)). Klicke auf eine Szene, um ihre Bilder auszuwählen. Ihr Menü **⋮** enthält **Szene analysieren…**, **Szene umbenennen…** und **Szene löschen…**.
+*   **Erkennen**: findet die Gruppen von Bildern unter anderem Licht als die Rolle und zeigt sie auf dem Leuchttisch. Jede Gruppe wartet unter deinen Szenen. Um eine Gruppe zu ändern, ziehe Bilder auf eine andere Gruppe oder auf ein Bild ohne Szene, um sie auszuschließen. Rechtsklick › **Szene** macht dasselbe. Gib ihr einen Namen und **Übernehme** sie als Szene mit eigener Basislinie, oder **Verwirf** sie.
 
-<!-- panel:process src:2c179de9 -->
-### 10.3 Messung: Negativ → Positiv
+<!-- panel:process src:dbdec75e -->
+### 10.4 Messung: Negativ → Positiv
 
 Um ein Negativ in ein Positiv umzuwandeln, misst NegPy die dunkelsten und hellsten Stellen (Schwarz- und Weißpunkt) und die Farbe des Films. Diese Regler bestimmen, was NegPy misst.
 
@@ -360,12 +402,11 @@ Um ein Negativ in ein Positiv umzuwandeln, misst NegPy die dunkelsten und hellst
 *   **Luma-Bereichsbeschnitt** (Klappbereich): wie eng Schwarz und Weiß gesetzt werden. Positive Werte geben mehr Kontrast, für dichte oder verschleierte Negative. Negative Werte erhalten mehr Details in Schatten und Lichtern.
 *   **Farbbeschnitt** (Klappbereich): wie eng die Farbbalance gesetzt wird.
 *   **Dmin** / **Dmax** (Klappbereich Von Hand wählen): für ein Bild, das NegPy schlecht misst. Klicke **Dmin**, dann die Filmbasis oder den tiefsten Schatten, um den Schwarzpunkt zu setzen. Klicke **Dmax**, dann das hellste Licht, um den Weißpunkt zu setzen. Jedes **×** löscht seinen eigenen Punkt. Beide sind aus, solange das Bild auf dem Rollenmittelwert druckt.
-*   **Weißpunkt** / **Schwarzpunkt** (Klappbereich): verschieben den gemessenen Weiß- und Schwarzpunkt. Ein positiver Weißpunkt hellt den Abzug auf. Ein positiver Schwarzpunkt hebt die Schwarztöne an. **R / G / B** verschiebt nur eine Farbe.
 
 Ein **Dia** braucht keine Umkehrung: Die Tonwertregler formen das Bild direkt. Auto-Dichte und Auto-Gradation sind aus. Schalte sie für ein verblasstes Dia ein. Auf einem Dia legt Bereich zeichnen die Fläche fest, die Schätzen, Schleier entfernen, Farbstichentfernung, Auto-Dichte und Auto-Gradation messen. Zeichne ihn, bevor du auf Schätzen klickst. In Lightroom-Begriffen ist Belichtung die Abzugsdichte (niedriger ist heller), Kontrast die ISO-R-Gradation, und Schatten und Lichter sind die Dichte von Schatten und Lichtern.
 
 <!-- panel:fade src:df17e8d2 -->
-### 10.4 Ausbleichrestaurierung: ausgeblichene Dias
+### 10.5 Ausbleichrestaurierung: ausgeblichene Dias
 
 Gibt einem ausgeblichenen Dia seine Farbstoffschichten zurück. Die Karte erscheint nur bei Dias.
 
@@ -383,7 +424,7 @@ Die Gruppe Rolle am Ende der Karte wirkt auf jedes Bild der Rolle:
 *   **Crossover teilen**: misst den Crossover auf diesem Bild und gibt ihn jedem Bild, mit der Stärke dieses Bildes. Nimm ein Bild mit klaren Grautönen in hellen und dunklen Bereichen, zum Beispiel eine Straße und weiße Kleidung. Der Rollenhinweis kann eines vorschlagen.
 
 <!-- panel:demosaic src:b8aa5bcb -->
-### 10.5 Raw-Dekodierung
+### 10.6 Raw-Dekodierung
 
 Wie eine Kamera-RAW-Datei in Pixel umgewandelt wird. Wird bei einer Kamera angezeigt.
 
@@ -391,7 +432,7 @@ Wie eine Kamera-RAW-Datei in Pixel umgewandelt wird. Wird bei einer Kamera angez
 *   **Wiederherstellung** (Dias): rekonstruiert ausgebrannte Lichter in einer Kamera-RAW-Datei. **Mischen** passt zu Sonne und Himmel. **Rekonstruieren** ist stärker, kann aber die Farbe falsch treffen. Ein neues Bild vom Filmscanner beginnt mit ausgeschalteter Wiederherstellung. Unter Wiederherstellung erscheint eine Warnung, wenn das Bild ausgefressene Lichter hat, die rosa werden können.
 
 <!-- panel:optics src:33b2d330 -->
-### 10.6 Optik
+### 10.7 Optik
 
 Korrekturen für Objektiv und Licht, gleich für jedes Bild, das du mit diesem Aufbau scannst. Wird bei einer Kamera angezeigt.
 
@@ -411,7 +452,7 @@ Entfernt ungleichmäßiges Licht, zum Beispiel dunklere Ecken, mit einer Aufnahm
 Ein Bild behält sein eigenes Profil, solange es nicht seiner Rolle folgt. So kann jedes Licht und jedes Filmformat eines haben. Ein neues Kamerabild oder ein Kamerabild mit fehlendem Profil nimmt das Profil, das du zuletzt bei einem Kamerabild gewählt hast. Ein neues Bild vom Filmscanner beginnt ohne Optik-Korrekturen. Mit der Einstellung Filmscanner erscheint diese Karte nur bei einem Bild, das eine Korrektur hat.
 
 <!-- panel:sensor src:5722a58e -->
-### 10.7 Kalibrierung: Farben deines Scan-Aufbaus
+### 10.8 Kalibrierung: Farben deines Scan-Aufbaus
 
 Korrigiert Farbfehler, die von Lichtquelle, Kamera und Film kommen.
 
@@ -429,44 +470,22 @@ Korrigiert Farbfehler, die von Lichtquelle, Kamera und Film kommen.
 
 **Farbton-Trimmung** (Kamera mit schmalbandigem Licht): dreht alle Farben auf dem Farbkreis, für ein Licht, das Gelb orange oder Grün oliv färbt. Lass den Wert bei weißem Licht auf 0. Sie wirkt auch bei Dias, wo das Sensor-Farbvermischungsprofil nicht wirkt.
 
-<!-- panel:assembly src:96b2e550 -->
-### 10.8 Bildzusammenstellung
-
-Wie aus Dateien Bilder werden. Jede Rolle behält hier ihre eigenen Einstellungen.
-
-#### Trichrom
-
-Für eine Kamera mit Schmalbandlicht, die von jedem Bild drei Aufnahmen macht: Rot, Grün und Blau.
-
-*   **Trichrom-Modus**: fügt die drei Aufnahmen zu einem Farbbild zusammen. Aufnahmen werden nach Aufnahmezeit (oder Dateiname) gruppiert, also mache die drei Aufnahmen jedes Bildes direkt nacheinander. Aufnahmen, die sich nicht gruppieren lassen, bleiben einzeln.
-*   **Belichtungen zusammenführen (Trichrome)** (Gruppensymbol oder Rechtsklick): wähle die drei Aufnahmen eines Bildes, um sie zusammenzuführen. NegPy erkennt, welche Aufnahme Rot, Grün und Blau ist.
-*   **Trichrome bearbeiten…**: wähle die drei Aufnahmen des aktuellen Bildes von Hand. **Kanäle ausrichten** richtet sie aus, um Farbsäume zu entfernen. **Trichrome aufteilen** (Symbol zum Aufheben der Gruppe oder Rechtsklick) trennt sie wieder.
-*   **Bild als TIFF-Negativ zusammenführen…** (Rechtsklick): speichert ein Tripel oder einen Stitch als ein TIFF neben seiner ersten Quelldatei, mit seiner Bearbeitung. Eine Option verschiebt die Quelldateien in den Papierkorb.
-
-#### Halbformat
-
-**Halbformat-Modus** teilt jeden Scan für Halbformatkameras in zwei Bilder. Jede Hälfte hat ihre eigene Bearbeitung. Jede Rolle behält ihre eigene Einstellung. Ohne geöffnete Rolle gilt sie für Bilder ohne Rolle bis **Alle entladen**, und **Deine letzte Sitzung wieder öffnen** behält sie. Sie ist ausgegraut, solange ein Bild aus einer Rolle geladen ist, weil dieses Bild seiner eigenen Rolle folgt.
-
-*   **Anpassen…**: ziehe den weißen Kasten für den Zuschnitt und die orange Linie für die Teilung. **Teilungsrichtung** und **Schnittbreite** legen die Lücke fest, **Automatisch erkennen** findet sie neu, und **Anwenden** speichert für dieses Bild, die Auswahl oder alle Bilder.
-*   **Alle erkennen**: findet die Teilungen auf jedem Scan neu.
-*   **Teilung aufheben** (bei einem geteilten Bild): macht es wieder zu einem Bild und löscht die Bearbeitungen beider Hälften.
-
-Klicke mit der rechten Maustaste auf eine Hälfte für **Teilung für dieses Bild anpassen…** und **Teilung auf Rollenstandard zurücksetzen**. Wenn du Halbformat ausschaltest, bleiben bearbeitete Hälften als **Diptychon** nebeneinander. Schalte es wieder ein, um sie zu bearbeiten.
-
-<!-- panel:metadata_gear src:208e1498 -->
-### Analoge Ausrüstung
+<!-- panel:metadata_gear src:1940cf12 -->
+### Film und Ausrüstung
 
 *   **Kamera / Objektiv / Filmsorte**: wähle aus deiner eigenen Ausrüstung (Reiter **Meine Ausrüstung**). **Andere…** öffnet den vollständigen eingebauten Katalog.
-*   **Leeren**: leert alle drei.
-*   **Aus Ordnernamen ableiten**: füllt leere Felder (Kamera, Film, ISO, Datum) aus dem Ordnernamen.
+*   **Filmformat**: die Filmgröße, zum Beispiel `35mm`, `120` oder `4×5`. Eine Filmsorte füllt es aus.
 
-<!-- panel:metadata_capture src:59255ba5 -->
+<!-- panel:metadata_capture src:f0ad09b0 -->
 ### Aufnahme
 
+*   **Bild**: die Bildnummer. Dateinamen können sie nutzen (`{{ frame }}`). Ist sie leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` das Bild 12.
+*   **Nummerieren…**: nummeriert die gewählten Bilder oder die ganze Rolle in Filmreihenfolge. Lege Start, Schrittweite und Richtung fest. **Verworfene Bilder überspringen** lässt verworfene Bilder aus.
 *   **Datum**: wann du das Bild aufgenommen hast, als `1998`, `1998-07`, `1998-07-14` oder `1998-07-14 16:30`.
 *   **Ort**: die Pin-Schaltfläche öffnet eine Karte. Du kannst auch Koordinaten oder einen Kartenlink einfügen. Die Karte nutzt OpenStreetMap.
 *   **Zeitzone**: auf welche Zone die Uhr bei der Aufnahme eingestellt war. Leer übernimmt die Zone des Orts, die das Feld anzeigt. Gib eine Zone wie `Europe/Berlin` ein, um eine andere zu wählen. Der Export schreibt den UTC-Versatz für das Aufnahmedatum, damit Foto-Apps das Bild neben Fotos vom Handy einordnen.
-*   **Zeiten zuweisen…**: gibt den gewählten Bildern oder der ganzen Rolle einen Tag, eine Zeit in Filmreihenfolge, eine Zeitzone und einen Ort. Die Zeiten können von Fotos kommen, die du am selben Tag mit dem Handy aufgenommen hast.
+*   **Aufnahmezeiten zuweisen** (Uhr-Schaltfläche): gibt den gewählten Bildern oder der ganzen Rolle einen Tag, eine Zeit in Filmreihenfolge, eine Zeitzone und einen Ort. Die Zeiten können von Fotos kommen, die du am selben Tag mit dem Handy aufgenommen hast.
+*   **Belichtung**: Verschlusszeit, Blende, ISO und Belichtungskorrektur, falls du sie kennst, zum Beispiel `1/125s f/2.8 ISO 400 -1/3ev`. Eine Korrektur steht in Blendenstufen vor `ev`, und Summen wie `1+2/3ev` werden addiert.
 
 <!-- panel:assign_capture_times src:6ee5fcea -->
 ### Aufnahmezeiten zuweisen
@@ -489,36 +508,33 @@ Gibt jedem Bild Tag, Zeit, Zeitzone und Ort, damit Foto-Apps die Bilder neben de
 
 Eine rote Meldung sperrt **Anwenden**: Setze den fehlenden Tag, oder prüfe die Fotos und die Richtung. Rückgängig nimmt ein **Anwenden** in einem Schritt zurück.
 
-<!-- panel:metadata_process src:9dd71862 -->
+<!-- panel:metadata_process src:06f674a3 -->
 ### Entwicklung
 
 Wie der Film entwickelt wurde.
 
 *   **Gespeicherte Entwicklung**: ein Rezept aus Meine Ausrüstung, das die Felder darunter füllt. Wenn du in ein Feld tippst, wird es getrennt.
-*   **Filmformat**: die Filmgröße, zum Beispiel `35mm`, `120` oder `4×5`.
 *   **Entwickler** und **Verdünnung**: zum Beispiel `D-76` und `1+1`.
 *   **Push / Pull**: von `Push +3` bis `Pull -3`.
-*   **Zeit** und **Temperatur (°C)**: die Zeit als `9:30` oder in Minuten.
-*   **Leeren**: leert die Entwicklungsfelder.
+*   **Zeit** und **Temperatur**: die Zeit als `9:30` oder in Minuten, die Temperatur in °C.
 
-<!-- panel:metadata_scanning src:cd8a45a5 -->
+<!-- panel:metadata_scanning src:071b09be -->
 ### Scannen
 
 *   **Gespeicherter Aufbau**: ein Scan-Aufbau aus Meine Ausrüstung.
 *   **Scannen**: wie du gescannt hast, oder Notizen.
-*   **Rolle / Bild**: der Rollenname und die Bildnummer. Dateinamen können sie nutzen (`{{ roll }}`, `{{ frame }}`). Ein Scan mit Kamera oder Filmscanner kann sie ausfüllen. Sind sie leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` die Rolle `Roll001` und das Bild 12. Hat der Dateiname eine andere Form, nutzt `{{ roll }}` den Namen der Rolle in der Bibliothek.
-*   **Nummerieren…**: nummeriert die gewählten Bilder oder die ganze Rolle in Filmreihenfolge. Lege Start, Schrittweite und Richtung fest. **Verworfene Bilder überspringen** lässt verworfene Bilder aus.
-*   **Leeren**: leert den Aufbau und die Notiz.
+*   **Rolle**: der Rollenname. Dateinamen können ihn nutzen (`{{ roll }}`). Ein Scan mit Kamera oder Filmscanner kann ihn ausfüllen. Ist er leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` die Rolle `Roll001`. Hat der Dateiname eine andere Form, nutzt `{{ roll }}` den Namen der Rolle in der Bibliothek.
 
-<!-- panel:metadata_exposure src:9c0029fe -->
-### Belichtung
-
-Verschlusszeit, Blende, ISO und Belichtungskorrektur der Kamera (EV) der Originalaufnahme, falls du sie kennst. Klicke auf das Schloss, um freien Text wie `1/125s f/2.8 ISO 400 -1/3ev` einzugeben. Eine Korrektur steht in Blendenstufen vor `ev`, und Summen wie `1+2/3ev` werden addiert.
-
-<!-- panel:metadata_preview src:3cf26bec -->
+<!-- panel:metadata_preview src:298d661c -->
 ### Metadaten-Vorschau
 
-Zeigt, was in die exportierte Datei geschrieben wird. Die Schild-Schaltfläche **Originalmetadaten schützen** exportiert stattdessen die unveränderten Metadaten der Quelldatei. **Beschreibung…** wählt die Felder, aus denen die Bildbeschreibung besteht (zunächst Kamera, Objektiv, Film und ISO).
+Die Karte ganz oben fasst zusammen, was in die exportierte Datei kommt, und nennt, was nicht gesetzt ist.
+
+*   **Alle Felder**: zeigt jedes Feld, das der Export schreibt.
+*   **Auf Rolle anwenden**: gibt der ganzen Rolle die Werte dieses Bildes für Ausrüstung, Entwicklung und Scannen. Die Schaltfläche erscheint nur, solange sie von der Rolle abweichen. Datum, Ort und Belichtung bleiben beim Bild.
+*   **Aus Ordnernamen ableiten** (Menü ⋮): füllt leere Felder (Kamera, Film, ISO, Datum) aus dem Ordnernamen.
+*   **Beschreibung…** (Menü ⋮): wählt die Felder, aus denen die Bildbeschreibung besteht (zunächst Kamera, Objektiv, Film und ISO).
+*   **Original-Metadaten schützen** (Menü ⋮): exportiert stattdessen die unveränderten Metadaten der Quelldatei.
 
 Kamera, Objektiv und Film kommen in die Standard-EXIF-Felder, dein Scanner in die eigenen XMP-Felder von NegPy. Eine in der Kamera vergebene Sternebewertung wird übernommen.
 
@@ -557,10 +573,10 @@ Zusätzliche Dateien neben dem Abzug. Jede hat links einen Schalter und rechts e
 *   **Auto-Dichte / Gradation**: **Beim Export festschreiben** fixiert die automatische Helligkeit und den Kontrast jedes exportierten Bildes, damit sie sich später nicht ändern. **In Rolle festschreiben** tut das jetzt für jedes sichtbare Bild.
 *   **Bearbeitungs-Sidecar-Dateien**: **Beim Export speichern** schreibt neben jede Quelle eine `.negpy`-Datei mit der Bearbeitung. **Sidecar-Dateien exportieren** schreibt sie für alle sichtbaren Bilder. Rechtsklick auf ein Bild → **Bearbeitung aus Sidecar-Datei laden…** liest eine zurück.
 
-<!-- panel:contact_sheet src:dc749a90 -->
+<!-- panel:contact_sheet src:cd323556 -->
 ### Kontaktbogen
 
-Auf dem Tab **Datei**, neben **Ausgabeziel**. Ein Kontaktbogen zeigt die ganze Rolle als Filmstreifen auf einem Blatt Papier, wie ein Kontaktabzug in der Dunkelkammer.
+Im Menü am Pfeil der Schaltfläche **Export**. Ein Kontaktbogen zeigt die ganze Rolle als Filmstreifen auf einem Blatt Papier, wie ein Kontaktabzug in der Dunkelkammer.
 
 *   **Kontaktbogen…**: öffnet den Bogen. Ziehe an einer Kante des Papiers, um die Größe zu ändern.
 *   **Filmformat**: 35mm, 35mm Half Frame oder 120 (bei 120 mit **Bildgröße**).
@@ -579,14 +595,14 @@ Auf dem Tab **Datei**, neben **Ausgabeziel**. Ein Kontaktbogen zeigt die ganze R
 
 Die Bögen werden als `contact_sheet.jpg` gespeichert (`contact_sheet_1of2.jpg` und folgende bei einer langen Rolle).
 
-<!-- panel:soft_proof src:30d8d5c3 -->
+<!-- panel:soft_proof src:fee28ad5 -->
 ### Softproof
 
 Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker und Papier aussieht. Er ändert nur die Vorschau, nie den Export. Papier zeigt keine so leuchtenden Farben wie ein Bildschirm, darum wirkt ein korrekter Proof matter.
 
-*   **Proof am Bildschirm** (`Shift+P`): schaltet den Proof ein oder aus. Solange er an ist, zeigt die Bildinfo über dem Foto **Softproof** und das Profil.
+*   **Proof am Bildschirm** (`Shift+P`): schaltet den Proof ein oder aus. Solange er an ist, zeigt die Bildinfo unter dem Foto **Softproof** und das Profil.
 *   **Vorgabe**: ein gespeichertes Setup aus Drucker und Papier.
-*   **Profil**: das Drucker- oder Papierprofil. Es folgt dem Exportprofil, bis du eines wählst. Ein Graustufenprofil macht die Vorschau grau, darum zeigt ein Farbbild dann über dem Foto eine gelbe Warnung.
+*   **Profil**: das Drucker- oder Papierprofil. Es folgt dem Exportprofil, bis du eines wählst. Ein Graustufenprofil macht die Vorschau grau, darum zeigt ein Farbbild dann unter dem Foto eine gelbe Warnung.
 *   **Umsetzung**: **Relativ farbmetrisch** behält druckbare Farben genau und beschneidet den Rest. **Wahrnehmung** staucht alle Farben und passt zu sehr bunten Bildern. **Sättigung** ist für Diagramme und Grafiken.
 *   **Schwarzpunktkompensation**: bildet den dunkelsten Ton auf das Schwarz des Papiers ab.
 *   **Papierweiß simulieren** und **Tintenschwarz simulieren**: zeigen das echte Weiß und Schwarz des Papiers.
@@ -594,12 +610,13 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 *   **Proof-Diagramme**: die Histogramme, Analysediagramme und die Zonen-Überlagerung zeigen den Abzug als Softproof. Beschneidung und Beschneidungs-Überlagerung zählen die Tonwerte am Schwarz und Weiß des Papiers.
 *   **Anzeige**: das Profil deines Monitors, automatisch erkannt.
 
-<!-- panel:scan_source src:939ed7bb -->
+<!-- panel:scan_source src:dbdb5ef5 -->
 ### Scanner
 
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
+*   **Scan**: startet den Scan und wird währenddessen zu **Stopp**. Der Text daneben oder darunter zeigt, was der Scan macht, und dann seinen Fortschritt. Bei einer Kamera nennt er auch, was noch fehlt.
 
-<!-- panel:scan_device src:f3e6524c -->
+<!-- panel:scan_device src:d184bd18 -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
@@ -610,7 +627,7 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 
 NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor einer langen Rolle den automatischen Ruhezustand aus.
 
-**Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
+**Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Der 135i scannt die Bilder in seinem Halter. Zieh den Halter nach dem Auswerfen heraus und setz ihn vor dem nächsten Scan neu ein. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
 <!-- panel:scan_quality src:19166f73 -->
 ### Film & Qualität
@@ -653,7 +670,7 @@ Scannt mit einer Kamera auf einem Reprostativ, per USB im Modus **PC Remote** ve
 *   **Film** (mit einem Lento Dock): was das Dock beim Klick auf Scan tut. **Nächstes Bild** transportiert den Film nach jedem Scan um ein Bild. **Ganzer Streifen** scannt jedes Bild und wirft den Streifen dann aus; Stopp beendet den Lauf. Neu aufnehmen bewegt den Film nie. **Auswerfen** transportiert den Streifen heraus. Die Taste S des Docks wirkt wie Scan.
 *   **Flat Field aufnehmen**: nimmt nach dem Auswerfen eines ganzen Streifens das leere Dock auf und speichert es als Flat-Field-Profil der Rolle.
 
-<!-- panel:scan_light src:9970a886 -->
+<!-- panel:scan_light src:3499cd53 -->
 ### Vorgabe
 
 Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwerte und die Kamerabelichtung für eine Filmart.
@@ -666,9 +683,9 @@ Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwe
 *   **Aufnahmemodus**: **Trichrom** macht eine Belichtung pro Farbe und fügt sie zusammen. **Einzelbelichtung** macht eine Belichtung mit allen drei Farben an. **Mischen** hält die Kamera in Bulb offen und schaltet Rot, Grün und Blau nacheinander ein, für eine Datei. Ein Trichrom- oder Misch-Preset kann zwischen beiden wechseln.
 *   **Auslösung** (Mischen): was den Verschluss offen hält. **USB** nutzt die Bulb-Steuerung der Kamera. **Kabel** nutzt ein Fernauslöserkabel in der 3,5-mm-Buchse des Scanlight, für Belichtungen bis 2,55 s.
 *   **Sensorprofil** (Misch-Vorgabe ohne eigenes Profil): das Sensor-Farbvermischungsprofil für ihre Scans. Scannen wartet auf eines. Die Schaltfläche mit den Röhrchen erstellt eines.
-*   **Sensor-Farbvermischungsprofil erstellen** (Einzelbelichtung oder Mischen): speichert zusätzlich ein Sensor-Farbvermischungsprofil, das die Scans dieser Vorgabe nutzen (siehe Kalibrierung, §10.7).
+*   **Sensor-Farbvermischungsprofil erstellen** (Einzelbelichtung oder Mischen): speichert zusätzlich ein Sensor-Farbvermischungsprofil, das die Scans dieser Vorgabe nutzen (siehe Kalibrierung, §10.8).
 *   **ISO**, **Verschlusszeit**, **Blende**: die Belichtung der Vorgabe. Eine Änderung gilt, bis du die Vorgabe erneut wählst. Die Messtaste misst.
-*   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die Staubentfernung hinzu, gespeichert als `_IR`-Datei. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
+*   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die IR-Entfernung hinzu, gespeichert als `_IR`-Datei, die der Filmstreifen ausblendet. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
 *   **Kanalverzögerung**: eine Pause zwischen den Belichtungen eines Scans oder einer Kalibrierung, auch vor der Infrarotbelichtung, für Kameras, die sie brauchen.
 
 <!-- panel:scan_output src:f8215929 -->
@@ -682,13 +699,18 @@ Gilt für beide Scanner.
 *   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
-<!-- panel:scan_strip src:135ca0e1 -->
+<!-- panel:scan_strip src:582c41f0 -->
 ### Streifenvorschau
 
-Zeigt den ganzen Streifen, um die Bilder vor dem Scan zu platzieren und zu wählen. **Bildausschnitt anwenden** behält den Bildausschnitt, und **Scan** scannt. **Vorschau stoppen** beendet eine Vorschau vorzeitig.
+Zeigt den ganzen Streifen, um die Bilder vor dem Scan zu platzieren und zu wählen. Klicke auf ein Bild, um es rechts groß zu öffnen.
 
-*   **Zuschnitt**: Ziehe auf einem Bild. **Zuschnitte leeren** entfernt alle Zuschnitte.
-*   **Versatz**: verschiebt jedes Bild entlang des Films, damit es zu den Bildern passt. Der weiße Rahmen zeigt das Bild, das NegPy gefunden hat.
+*   **Alle**, **Keine** und die Nummer unter jedem Bild wählen die Bilder für den Scan. Ein ausgeschaltetes Bild ist dunkel.
+*   **Zuschnitt**: Ziehe auf dem großen Bild. **Zuschnitt löschen** entfernt den Zuschnitt dieses Bildes, **Zuschnitte löschen** entfernt alle.
+*   **Versatz** (Bild): verschiebt nur dieses Bild. Klicke auf den Wert, um einen einzugeben. Der weiße Rahmen zeigt das Bild, das NegPy gefunden hat.
+*   **Bildvorschau** (Auge, Streifeneinzug): scannt die Vorschau dieses Bildes erneut.
+*   **Versatz** (Ganzer Streifen): verschiebt jedes Bild entlang des Films, damit es zu den Bildern passt. Eine gelbe Zeile meldet, wenn er in ein Bild schneidet.
 *   **Drift**: ein Versatz, der von Bild zu Bild wächst.
-*   Der Regler unter jeder Kachel verschiebt nur dieses Bild.
-*   **Größe** legt die Kachelgröße fest. **Alle**, **Keine** und der Schalter jedes Bildes wählen Bilder. **Vorschau-Bild** scannt ein Bild erneut.
+*   **Alle in der Vorschau** (Streifeneinzug) oder **Bilder erkennen** scannt die Vorschauen. **Vorschau stoppen** oder `Esc` beendet das vorzeitig und behält die gefundenen Bilder.
+*   **Größe** legt die Kachelgröße fest.
+*   **Tasten**: Im Streifen wechseln die Pfeiltasten das Bild, und die `Leertaste` schaltet es ein oder aus. Im großen Bild verschieben die Pfeiltasten den Zuschnitt, mit `Umschalt` ändern sie seine Größe, und `Entf` entfernt ihn.
+*   **Bildausschnitt anwenden** behält den Bildausschnitt, und **Scan** startet auch den Scan. **Abbrechen** fragt, bevor deine Änderungen verloren gehen.

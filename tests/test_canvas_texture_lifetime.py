@@ -1,10 +1,14 @@
 """The canvas samples the render worker's texture, so the worker must not free it under a draw."""
 
+import gc
 import threading
+import weakref
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from PyQt6 import sip
+from PyQt6.QtWidgets import QWidget
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
@@ -228,3 +232,23 @@ def test_a_packed_frame_is_not_destroyed_during_a_readback():
 
     assert destroyed_while_mapped == [False]
     buffer.destroy.assert_called_once()
+
+
+@pytest.mark.skipif(not GPUDevice.get().is_available, reason="GPU not available")
+def test_a_closed_canvas_is_freed_with_its_bitmaps(qapp):
+    """Without waiting for the garbage collector, which may run on another thread."""
+    gpu, host = GPUDevice.get(), QWidget()
+    widget = GPUCanvasWidget(host)
+    widget.initialize_gpu(gpu.device, gpu.adapter)
+    left = weakref.ref(widget)
+    gc.collect()
+    gc.disable()
+    try:
+        widget.canvas.close()
+        qapp.processEvents()
+        sip.delete(host)
+        del widget, host
+        qapp.processEvents()
+        assert left() is None
+    finally:
+        gc.enable()

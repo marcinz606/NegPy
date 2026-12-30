@@ -152,18 +152,26 @@ _EXT = {
     ExportFormat.WEBP: "webp",
 }
 
+_UNSET_OUTPUT_PATHS = frozenset({"", "export", "/export"})
+
+
+def is_unset_output_path(path: str) -> bool:
+    """Whether the path names no folder: blank, or the "export" placeholder an old preset carries."""
+    return path.strip().lower() in _UNSET_OUTPUT_PATHS
+
 
 def resolve_output_dir(source_path: str, settings: ExportPreset) -> str:
     """Destination folder for one source file, per its output-mode rule. Linear Output
     calls this too, so every intent answers the destination question the same way.
-    Subfolder of Source is always under the file's own folder, whatever roll is open."""
+    Subfolder of Source is always under the file's own folder, whatever roll is open.
+    An Absolute path that names no folder falls back to the source folder."""
     source_dir = os.path.dirname(source_path)
     output_mode = settings.output_mode
     if output_mode == ExportPresetOutputMode.SUBFOLDER_OF_SOURCE:
         subfolder = settings.output_subfolder or ""
         return os.path.join(source_dir, subfolder) if subfolder else source_dir
     if output_mode == ExportPresetOutputMode.ABSOLUTE:
-        return settings.output_path or source_dir
+        return source_dir if is_unset_output_path(settings.output_path) else settings.output_path
     return source_dir
 
 
@@ -194,7 +202,7 @@ def _companion_source_paths(task: "ExportTask") -> tuple:
     info = task.file_info
     cfg = task.params
     triplets = tuple(part for pair in cfg.stitch.stitch_triplets for part in pair)
-    from negpy.infrastructure.loaders.constants import IR_SIDECAR_SUFFIXES, SUPPORTED_TIFF_EXTENSIONS
+    from negpy.infrastructure.loaders.constants import IR_SIDECAR_SUFFIXES, SUPPORTED_TIFF_EXTENSIONS, camera_ir_path
 
     stem = os.path.splitext(info["path"])[0]
     # Constructed names, so only ones that exist count: a target merely spelled like
@@ -214,6 +222,7 @@ def _companion_source_paths(task: "ExportTask") -> tuple:
             *cfg.stitch.stitch_paths,
             *triplets,
             *ir_sidecars,
+            *(camera_ir_path(part) for part in (info["path"], *cfg.stitch.stitch_paths)),
         )
         if p
     )
@@ -590,6 +599,7 @@ class ExportWorker(QObject):
                     step += 1
                     self.progress.emit(step, total, os.path.splitext(frame.name)[0])
                     next_path = job.frames[indices[n + 1]].asset.get("path") if n + 1 < len(indices) else None
+                    rotations: list[int] = []
                     tile = self._processor.render_display_array(
                         info["path"],
                         tile_params(frame.config),
@@ -604,12 +614,13 @@ class ExportWorker(QObject):
                         gutter_thickness=float(info.get("gutter_thickness") or 0.0),
                         split_axis=str(info.get("split_axis") or "x"),
                         keep_source=next_path == info.get("path"),
+                        on_rotation=rotations.append,
                     )
                     if tile is None:
                         # The frame prints blank so the numbering stays in step.
                         self.error.emit(tr("{name}: could not be rendered for the contact sheet", name=frame.name))
                         continue
-                    turns[index] = turns_for(frame, geometry, tile.shape[:2])
+                    turns[index] = turns_for(frame, geometry, tile.shape[:2], next(iter(rotations), None))
                     tiles[index] = tile
 
                 if self._cancel.is_set():

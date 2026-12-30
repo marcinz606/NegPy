@@ -1,4 +1,5 @@
-from PyQt6.QtCore import QPoint, QRect, Qt
+import pytest
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -21,8 +22,9 @@ from negpy.desktop.view.styles.templates import (
     themed_palette,
     tool_toggle,
 )
-from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
+from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, use_scheme
+from negpy.desktop.view.widgets import tooltip
+from negpy.desktop.view.widgets.segmented_choice import CompactToggle, SegmentedChoice, ToggleMenuButton
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.flat_rows import paint_fill
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -51,13 +53,73 @@ def _fill_at_rest_and_under_mouse(qapp, button) -> tuple[str, str]:
 
 def test_hover_on_a_toggle_that_is_off_draws_no_fill(qapp):
     """The fill means checked."""
-    for button in (tool_toggle("fa5s.circle", "Oval", ""), ToggleMenuButton("fa5s.magic", "", "")):
+    for button in (tool_toggle("ph.circle", "Oval", ""), ToggleMenuButton("ph.magic-wand", "", "")):
         rest, hover = _fill_at_rest_and_under_mouse(qapp, button)
         assert rest == hover, type(button).__name__
 
 
+def test_a_compact_toggle_matches_the_segments_beside_it(qapp):
+    """Off it is a bare segment, on the current one: the same track, and a chip of the same height."""
+    choice = SegmentedChoice((("ph.activity", "A"), ("ph.crosshair", "B")), "", icon_only=(0, 1), compact=True)
+    choice.resize(choice.sizeHint().width(), choice.height())
+    toggle = CompactToggle("np.log", "Log Scale: shows small areas")
+    assert toggle.size() == QSize(choice.width() // 2, choice.height()) and toggle.accessibleName() == "Log Scale"
+
+    def column(widget, x) -> list[str]:
+        image = widget.grab().toImage()
+        return [image.pixelColor(x, y).name() for y in range(widget.height())]
+
+    # Between the chip's rounded corner and the icon, on the current segment and on the other one.
+    assert column(toggle, 28) == column(choice, choice.width() - 8)
+    assert column(toggle, 28)[4] == QColor(THEME.bg_input).name(), "the track of every other choice"
+    toggle.setChecked(True)
+    assert column(toggle, 8) == column(choice, 8)
+    assert QColor(THEME.bg_checked).name() in column(toggle, 8)
+    toggle.setEnabled(False)
+    choice.setEnabled(False)
+    assert column(toggle, 8) == column(choice, 8)
+
+
+def test_a_header_toggle_that_is_on_takes_the_chip(qapp):
+    section = CollapsibleSection("Analysis")
+    toggle = section.add_header_toggle("np.zebra", "Clipping Overlay")
+    toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    host, _image = _on_card(section)
+
+    def fill() -> str:
+        at = toggle.mapTo(host, QPoint(3, toggle.height() // 2))
+        return host.grab().toImage().pixelColor(at).name()
+
+    assert fill() == QColor(THEME.bg_card).name()
+    toggle.setChecked(True)
+    assert fill() == QColor(THEME.bg_checked).name()
+
+
+def test_a_channel_segment_is_its_letter_in_full_color_also_beside_the_current_one(qapp):
+    from negpy.desktop.view.sidebar.tone import _CH_COLORS, channel_selector
+
+    choice = channel_selector("Channel")
+    choice.resize(choice.sizeHint())
+    image = choice.grab().toImage()
+    for i, (name, color) in enumerate(zip(("Red", "Green", "Blue"), _CH_COLORS), start=1):
+        r = choice._segments()[i].toRect()
+        drawn = [image.pixelColor(x, y).name() for x in range(r.left() + 2, r.right() - 2) for y in range(4, r.height() - 4)]
+        assert max(_contrast(c, THEME.bg_input) for c in drawn) >= 0.95 * _contrast(color, THEME.bg_input), name
+        assert choice.tip_at(r.center())[0] == choice.choice_text(i) == name
+
+
+def test_a_compact_toggle_answers_a_press(qapp):
+    toggle = CompactToggle("np.log", "Log Scale: shows small areas")
+    rest = toggle.grab().toImage()
+    toggle.setDown(True)
+    assert toggle.grab().toImage() != rest
+    toggle.setDown(False)
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton)
+    assert toggle.isChecked()
+
+
 def test_hover_on_an_action_fills(qapp):
-    rest, hover = _fill_at_rest_and_under_mouse(qapp, labeled_action("fa5s.undo", "Reset", ""))
+    rest, hover = _fill_at_rest_and_under_mouse(qapp, labeled_action("ph.arrow-u-up-left", "Reset", ""))
     assert rest != hover, (rest, hover)
 
 
@@ -112,27 +174,69 @@ def test_the_current_dropdown_row_takes_the_chip_and_lightens_on_hover(qapp):
     assert fill(QStyle.StateFlag.State_Selected) == QColor(THEME.bg_checked_hover).name()
 
 
-def test_an_edited_card_takes_a_dim_scope_stripe(qapp):
-    for scope, token in (("frame", THEME.border_scope_frame), ("roll", THEME.border_checked_hover)):
+def _contrast(a: str, b: str) -> float:
+    def luma(name: str) -> float:
+        c = QColor(name)
+        lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (c.redF(), c.greenF(), c.blueF())]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    low, high = sorted((luma(a), luma(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.fixture
+def color_scheme():
+    yield use_scheme
+    use_scheme(DEFAULT_SCHEME)
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_text_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
+    color_scheme(scheme)
+    for ground in (THEME.bg_card, THEME.bg_panel, THEME.bg_input, THEME.bg_well):
+        for text in (THEME.text_hint, THEME.warn_amber, THEME.error_text):
+            assert _contrast(text, ground) >= 4.5, (text, ground)
+    for ground in (THEME.bg_panel, THEME.bg_card):
+        assert _contrast(THEME.border_focus, ground) >= 3, ground
+    for ground in (THEME.bg_panel, THEME.bg_card):
+        assert _contrast(THEME.text_unit, ground) >= 3, "the signs of a slider"
+    # A tooltip's box and the words in it.
+    assert _tip_box().name() == QColor(THEME.bg_selected).name()
+    assert _contrast(THEME.text_secondary, THEME.bg_selected) >= 4.5
+
+
+def _tip_box() -> QColor:
+    image = tooltip._draw(tooltip.Tip(body="Words"), 1.0).toImage()
+    return image.pixelColor(image.width() // 2, tooltip.SHADOW + 3)
+
+
+def test_an_edited_card_draws_no_stripe_on_its_header(qapp):
+    for scope in ("frame", "roll"):
         section = CollapsibleSection("Calibration")
         section.setStyleSheet(load_stylesheet())
         section.set_modified(1)
         section.set_scope_buttons(visible=True, scope=scope)
         header = section.toggle_button.grab().toImage()
 
-        assert header.pixelColor(1, header.height() // 2).name() == QColor(token).name(), scope
+        assert header.pixelColor(1, header.height() // 2).name() == QColor(THEME.bg_card).name(), scope
 
 
 def test_a_primary_button_is_a_dark_red_fill(qapp):
     host = QWidget()
     host.setStyleSheet(load_stylesheet())
-    button = labeled_action("fa5s.check", "Export", "", primary=True)
+    button = labeled_action("ph.check", "Export", "", primary=True)
     QHBoxLayout(host).addWidget(button)
     host.resize(240, 60)
     image = host.grab().toImage()
     probe = button.geometry().topLeft() + QPoint(4, button.height() // 2)
 
     assert image.pixelColor(probe).name() == QColor(THEME.bg_primary).name()
+
+
+def test_the_primary_action_stands_apart_from_a_chosen_item():
+    assert _contrast(THEME.bg_primary, THEME.bg_checked) >= 1.4
+    for fill in (THEME.bg_primary, THEME.bg_primary_hover):
+        assert _contrast(THEME.text_on_accent, fill) >= 4.5
 
 
 def test_a_progress_bar_fills_with_the_chip(qapp):
@@ -151,10 +255,10 @@ def test_a_button_sits_on_the_track_surface_in_a_subheader_too_and_a_flat_one_on
     host = QWidget()
     host.setObjectName("host")
     host.setStyleSheet(load_stylesheet() + f"#host {{ background: {THEME.bg_card}; }}")
-    boxed = labeled_action("fa5s.undo", "Reset", "")
-    subheader = icon_button("fa5s.trash-alt", "Clear")
+    boxed = labeled_action("ph.arrow-u-up-left", "Reset", "")
+    subheader = icon_button("ph.trash", "Clear")
     header_row(section_subheader("Clone"), subheader)
-    flat = icon_button("fa5s.undo", "Undo")
+    flat = icon_button("ph.arrow-u-up-left", "Undo")
     flat.setFlat(True)
     layout = QHBoxLayout(host)
     for w in (boxed, subheader, flat):
@@ -175,6 +279,7 @@ def test_selected_text_and_links_take_no_qt_blue(qapp):
     palette = themed_palette(QPalette())
 
     assert palette.color(QPalette.ColorRole.Highlight).name() == QColor(THEME.bg_checked_hover).name()
+    assert palette.color(QPalette.ColorRole.PlaceholderText).name() == QColor(THEME.text_hint).name()
     for role in (QPalette.ColorRole.Link, QPalette.ColorRole.LinkVisited, QPalette.ColorRole.HighlightedText):
         assert palette.color(role).name() == QColor(THEME.text_primary).name()
 
@@ -270,10 +375,69 @@ def test_a_running_scan_takes_the_chip_of_a_toggle_that_is_on(qapp):
     assert image.pixelColor(stop.geometry().left() + 4, stop.geometry().center().y()).name() == QColor(THEME.bg_checked).name()
 
 
+def test_boxed_checkable_tool_button_keeps_track_on_hover_and_takes_chip_when_checked(qapp):
+    from PyQt6.QtWidgets import QStyleOptionToolButton, QToolButton
+
+    btn = QToolButton()
+    btn.setCheckable(True)
+    btn.setProperty("boxed", True)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    host, image = _on_card(btn)
+    assert _edge_and_fill(image, btn) == (QColor(THEME.border_primary).name(), QColor(THEME.bg_input).name())
+
+    option = QStyleOptionToolButton()
+    btn.initStyleOption(option)
+    option.state |= QStyle.StateFlag.State_MouseOver
+    hovered = _paint(
+        btn.width(), btn.height(), lambda p: btn.style().drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option, p, btn)
+    )
+    assert hovered.pixelColor(3, btn.height() // 2).name() == QColor(THEME.bg_input).name()
+
+    btn.setChecked(True)
+    QTest.qWait(20)
+    assert _edge_and_fill(host.grab().toImage(), btn) == (QColor(THEME.border_checked).name(), QColor(THEME.bg_checked).name())
+
+
+def test_collapsible_headers_keep_hover_and_focus_and_inert_headers_take_no_focus(qapp):
+    from negpy.desktop.view.widgets.tab_header import TabHeader
+
+    section = CollapsibleSection("Tone", expanded=True, collapsible=True)
+    section.set_modified(1)
+    section.set_scope_buttons(visible=True, scope="frame")
+    host, _image = _on_card(section)
+    host.activateWindow()
+
+    # Expanded header still shows hover feedback.
+    option = QStyleOptionButton()
+    section.toggle_button.initStyleOption(option)
+    option.state |= QStyle.StateFlag.State_MouseOver
+    hovered = _paint(
+        section.toggle_button.width(),
+        section.toggle_button.height(),
+        lambda p: section.toggle_button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, p, section.toggle_button),
+    )
+    assert hovered.pixelColor(10, section.toggle_button.height() // 2).name() == QColor(THEME.bg_header).name()
+
+    # A focused header draws the ring all round.
+    section.toggle_button.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.qWait(20)
+    grabbed = section.toggle_button.grab().toImage()
+    assert grabbed.pixelColor(0, grabbed.height() // 2).name() == QColor(THEME.border_focus).name()
+    assert grabbed.pixelColor(grabbed.width() // 2, 0).name() == QColor(THEME.border_focus).name()
+
+    # Non-collapsible headers and TabHeaders are not tab stops or screen-reader buttons.
+    fixed = CollapsibleSection("Basic", collapsible=False)
+    tab_hdr = TabHeader("Exposure")
+    assert fixed.toggle_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert fixed.toggle_button.accessibleName() == ""
+    assert tab_hdr.toggle_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert tab_hdr.toggle_button.accessibleName() == ""
+
+
 def test_keyboard_focus_is_a_neutral_gray_edge(qapp):
     from negpy.desktop.view.widgets.step_combo import StepCombo
 
-    for widget in (labeled_action("fa5s.undo", "Reset", ""), StepCombo.of(["Print", "Flat"], "")):
+    for widget in (labeled_action("ph.arrow-u-up-left", "Reset", ""), StepCombo.of(["Print", "Flat"], "")):
         host, _image = _on_card(widget)
         host.activateWindow()
         widget.setFocus(Qt.FocusReason.TabFocusReason)

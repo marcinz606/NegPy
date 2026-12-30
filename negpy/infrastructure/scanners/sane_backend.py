@@ -20,6 +20,7 @@ from negpy.infrastructure.scanners.base import (
 from negpy.infrastructure.scanners.params import (
     CANONICAL_DPI_STOPS,
     ScanParams,
+    cap_window_extent,
     clamp_frame_offset_mm,
     dpi_stops_in_range,
     film_reads_positive,
@@ -960,10 +961,11 @@ class SaneSession:
 
         Capability-gated like SaneBackend.eject(): returns False as a clean
         no-op when the device has no usable 'eject' option. The handle is
-        closed either way — scanimage needs the single open slot.
+        closed either way — scanimage needs the single open slot. A closed
+        session returns False.
         """
         if self.closed:
-            raise RuntimeError(tr("Scanner session for {value} is closed", value=self.device_id))
+            return False
         option_map = self._dev.opt if hasattr(self._dev, "opt") else {}
         eject_option = _find_eject_option(option_map)
         has_eject = eject_option is not None and _option_is_usable(option_map[eject_option])
@@ -1383,9 +1385,7 @@ class SaneBackend:
             window = params.window
             extent_cap = _frame_extent_cap(option_map, offset_mm)
             if extent_cap is not None:
-                x1, y1, x2, y2 = window if window is not None else (0.0, 0.0, 1.0, 1.0)
-                y2 = min(y2, extent_cap)
-                window = (x1, min(y1, y2), x2, y2)
+                window = cap_window_extent(window, extent_cap)
             _apply_scan_window(dev, option_map, window)
 
             if progress:

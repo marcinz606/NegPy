@@ -40,6 +40,9 @@ struct TransferUniforms {
 @group(0) @binding(1) var output_tex: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var<uniform> params: TransferUniforms;
 
+// Mirrors MIN_DENSITY in negpy_core/src/transfer.rs: exactly white from here on, and far below it the light overflows.
+const MIN_DENSITY: f32 = -4.0;
+
 // width * log(1 + exp(x / width)), overflow-safe; mirrors softplus in negpy_core/src/transfer.rs.
 fn softplus(x: f32, width: f32) -> f32 {
     let t = x / width;
@@ -222,7 +225,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Baseline + display rendering last: the controls above shape the scene. A
         // positive source skips both (baseline_gain arrives as 1.0), matching
         // logic.py::apply_transfer_curve.
-        let scene = pow(10.0, -dens[ch]) * params.baseline_gain;
+        let scene = pow(10.0, -max(dens[ch], MIN_DENSITY)) * params.baseline_gain;
         if (params.zone_taper.y != 0.0) {
             lin[ch] = clamp(scene, 0.0, 1.0);
         } else {

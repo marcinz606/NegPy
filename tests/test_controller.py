@@ -1,3 +1,4 @@
+import itertools
 import os
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from negpy.desktop.controller import AppController, BackgroundBaseline
+from negpy.desktop.controller import AppController, BackgroundBaseline, _capture_import_key, _PendingCaptureImport
 from negpy.desktop.session import DesktopSessionManager, AppState, ToolMode
 from negpy.desktop.workers.export import ExportTask, resolve_export_target_path
 from negpy.services.rendering.image_processor import ArmedCrop, MeterBox
@@ -28,10 +29,13 @@ from negpy.domain.models import (
     ExportResolutionMode,
     WorkspaceConfig,
 )
+from negpy.features.geometry.models import GeometryConfig
 from negpy.features.process.models import DemosaicMode
 from negpy.infrastructure.scanners.params import ScanParams
+from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.services.assets import rolls
-from negpy.services.assets.thumbnails import asset_thumbnail_key
+from negpy.services.assets.thumbnail_fingerprint import QUICK, placed, placed_orientation, read_mark, write_mark
+from negpy.services.assets.thumbnails import asset_thumbnail_key, turn_placeholder
 from negpy.services.rendering.preview_manager import PreviewManager
 
 if not QApplication.instance():
@@ -123,8 +127,25 @@ class TestAppController(unittest.TestCase):
         shown = shown_values(cfg, meters)
         self.assertEqual(baked.exposure.density, shown["density"])
         self.assertEqual(baked.exposure.grade, shown["grade"])
-        self.assertEqual(baked.exposure.highlight_density, shown["highlight_density"])
+        self.assertEqual(baked.exposure.highlight_hold, shown["highlight_hold"])
         self.assertEqual(baked.exposure.shadow_density, shown["shadow_density"])
+
+    def test_baking_again_without_a_textured_highlight_drops_the_old_burn(self):
+        baked = self.controller._baked_exposure_config(self.controller.state.config, self._bake_meters())
+        self.assertGreater(baked.exposure.highlight_hold, 0.0)
+        auto = replace(baked, exposure=replace(baked.exposure, auto_normalize_contrast=True))
+        again = self.controller._baked_exposure_config(auto, {**self._bake_meters(), "highlight_point": None})
+        self.assertFalse(again.exposure.auto_normalize_contrast)
+        self.assertEqual(again.exposure.highlight_hold, 0.0)
+
+    def test_a_frame_moved_to_another_tone_version_is_metered_again_for_a_bake(self):
+        f = {"hash": "b", "path": "/tmp/b.jpg"}
+        cfg = self.controller.state.config
+        for kept, measured in ((1, 1), (2, 0), (None, 0)):
+            self.controller.state.auto_meters = {"b": {**self._bake_meters(), "tone_version": kept}}
+            with patch.object(self.controller, "_meter_file", return_value=self._bake_meters()) as meter:
+                self.controller._frame_meters(f, cfg)
+            self.assertEqual(meter.call_count, measured, kept)
 
     def test_baked_exposure_config_none_when_both_autos_off(self):
         cfg = replace(
@@ -250,7 +271,7 @@ class TestAppController(unittest.TestCase):
         shown = shown_values(cfg, meters)
         baked = self.controller._baked_exposure_config(cfg, meters)
         self.assertEqual(baked.exposure.grade, shown["grade"])
-        self.assertEqual(baked.exposure.highlight_density, shown["highlight_density"])
+        self.assertEqual(baked.exposure.highlight_hold, shown["highlight_hold"])
         self.assertEqual(baked.exposure.shadow_density, shown["shadow_density"])
         self.assertFalse(baked.exposure.auto_normalize_contrast)
         self.assertFalse(baked.exposure.auto_exposure)
@@ -1096,6 +1117,25 @@ class TestAppController(unittest.TestCase):
         self.assertIs(state.last_metrics["base_positive"], cached)
         metrics_available.assert_not_called()
 
+    def test_a_render_from_before_a_photo_is_loaded_is_not_shown(self):
+        """The load frees its texture. Back on the same photo, its key would fit again."""
+        self.controller.preview_load_requested.disconnect(self.controller.preview_load_worker.process)
+        self.controller.state.current_file_hash = "scan"
+        before = {"source_hash": "scan", "turn_gen": self.controller._geometry_turn_gen}
+        self.assertFalse(self.controller._renders_another_frame(before))
+        self.controller.load_file("scan.arw")
+        self.assertTrue(self.controller._renders_another_frame(before))
+
+    def test_a_dropped_print_leaves_the_name_of_the_one_on_screen(self):
+        """The photo is filed under it on the way out, and would open with an older picture."""
+        self.controller.state.current_file_hash = "scan"
+        for dropped, name in ((True, "on screen"), (False, "edit now")):
+            self.controller._last_render_identity = ("scan", "on screen", None)
+            bounds = SimpleNamespace(floors=(0.1, 0.1, 0.1), ceils=(0.9 + dropped, 0.9, 0.9))
+            with patch.object(self.controller, "_render_memo_key", return_value="edit now"):
+                self.controller._on_metrics_updated({"source_hash": "scan", "log_bounds": bounds, "dropped": dropped})
+            self.assertEqual(self.controller._last_render_identity[1], name)
+
     def test_preview_load_defers_neighbor_prefetch_until_render_finishes(self):
         self.controller._requested_file_path = "/tmp/a.dng"
         self.controller.request_render = MagicMock()
@@ -1369,6 +1409,29 @@ class TestAppController(unittest.TestCase):
         self.assertTrue(drag.interactive)
         self.assertTrue(drag.readback_metrics)
         self.assertFalse(override.readback_metrics)
+
+    def test_the_next_drag_frame_renders_while_the_panels_take_this_one(self):
+        order = []
+        self.controller.render_requested.connect(lambda task: order.append("render"))
+        self.controller.image_updated.connect(lambda: order.append("panels"))
+        state = self.controller.state
+        state.preview_raw = np.zeros((4, 4, 3), dtype=np.float32)
+        self.controller._update_thumbnail_from_state = MagicMock()
+
+        def finish(metrics, *, drag=True):
+            self.controller._is_rendering = True
+            self.controller.request_render(readback_metrics=not drag)
+            order.clear()
+            self.controller._on_render_finished(None, metrics)
+            self.assertIsNone(self.controller._pending_render_task)
+            self.assertTrue(self.controller._is_rendering)
+            return list(order)
+
+        self.assertEqual(finish({"interactive": True}), ["render", "panels"])
+        self.assertEqual(finish({}), ["panels", "render"])
+        self.assertEqual(finish({"interactive": True}, drag=False), ["panels", "render"])
+        state.compare_mode = True
+        self.assertEqual(finish({"interactive": True}), ["panels", "render"])
 
     def test_stale_prefetch_finish_starts_the_next_queued_prefetch(self):
         from negpy.desktop.workers.render import PreviewLoadTask
@@ -2455,7 +2518,7 @@ class TestAppController(unittest.TestCase):
         state = self.mock_session_manager.state
         state.uploaded_files = [{"name": "cut.dng", "path": "/tmp/cut.dng", "hash": "h1"}]
         key = asset_thumbnail_key(state.uploaded_files[0])
-        broken = MagicMock(spec=Image.Image)
+        broken = MagicMock(spec=Image.Image, info={})
         broken.convert.side_effect = OSError("broken data stream when reading image file")
         self.controller._apply_thumbnails({key: broken})
 
@@ -2892,6 +2955,7 @@ class TestAppController(unittest.TestCase):
         self.controller.request_render.assert_called_once_with()
 
     def test_the_measured_source_fact_is_stored_and_keeps_the_saved_mode(self):
+        from negpy.features.process.logic import FilmReading
         from negpy.features.process.models import ProcessMode
 
         self.controller.request_render = MagicMock()
@@ -2900,11 +2964,72 @@ class TestAppController(unittest.TestCase):
         state.config = replace(state.config, process=replace(state.config.process, process_mode=ProcessMode.BW))
         state.is_dirty = False
 
-        self.controller._on_preview_loaded("dummy.dng", object(), (10, 20), "", None, "", None, None, None, True)
+        self.controller._on_preview_loaded(
+            "dummy.dng", object(), (10, 20), "", None, "", None, None, None, FilmReading(ProcessMode.C41, True)
+        )
 
         self.assertIs(state.config.process.source_color, True)
         self.assertEqual(state.config.process.process_mode, ProcessMode.BW)
         self.assertTrue(state.is_dirty)
+
+    def _open_a_frame(self, steps: int = 0):
+        state = self.controller.state
+        state.uploaded_files = [{"name": "dummy.dng", "path": "dummy.dng", "hash": "h1"}]
+        state.selected_file_idx, state.current_file_hash, state.max_history_index = 0, "h1", steps
+
+    def _load_a_sure_slide(self, sure: bool = True, mode: str = "Transparency"):
+        from negpy.features.process.logic import FilmReading
+        from negpy.features.process.models import ProcessMode
+
+        self.controller.request_render = MagicMock()
+        self.controller.session.last_batch = None
+        self.controller._requested_file_path = "dummy.dng"
+        film = FilmReading(ProcessMode(mode), True, sure)
+        self.controller._on_preview_loaded("dummy.dng", object(), (10, 20), "", None, "", None, None, None, film)
+
+    def test_a_sure_reading_sets_the_film_mode_before_the_first_render(self):
+        from negpy.features.process.models import ProcessMode
+
+        state = self.controller.state
+        self._open_a_frame()
+        self._load_a_sure_slide(False)
+        self.assertEqual(state.config.process.process_mode, ProcessMode.C41)
+        seen = []
+        self.controller.preview_loaded.connect(lambda: seen.append(state.config.process.process_mode))
+        self._load_a_sure_slide()
+        self.assertEqual(seen, [ProcessMode.E6])
+        self.controller.request_render.assert_called_once_with()
+
+    def test_a_film_is_read_until_the_frame_has_an_edit_or_a_mode(self):
+        from negpy.features.process.models import ProcessMode
+
+        tasks = []
+        self.controller.preview_load_requested.connect(tasks.append)
+        state = self.controller.state
+        state.config = replace(state.config, process=replace(state.config.process, source_color=True))
+        for steps, asks in ((0, True), (1, False)):
+            self._open_a_frame(steps)
+            self.controller.load_file("dummy.dng")
+            self.assertEqual((tasks[-1].detect_film, tasks[-1].detect_source), (asks, False))
+        self._load_a_sure_slide()
+        self.assertEqual(state.config.process.process_mode, ProcessMode.C41)  # edited since the load began
+
+    def test_a_scan_that_was_told_its_film_is_not_read_again(self):
+        from negpy.features.process.models import ProcessMode
+
+        tasks = []
+        self.controller.preview_load_requested.connect(tasks.append)
+        self._open_a_frame()
+        self.controller.state.active_roll_id = "r1"
+        with patch.object(self.controller, "_open_frame_roll", return_value="r1"), patch("negpy.desktop.controller.rolls") as store:
+            store.film_read.return_value = None
+            self.controller.load_file("dummy.dng")
+            store.mark_film_read.assert_not_called()
+            self.assertTrue(tasks[-1].detect_film)
+            for told, marks in (({}, 0), ({"process_mode": ProcessMode.BW}, 1), ({"detect_mode": True}, 2)):
+                self.controller._pending_capture_imports[_capture_import_key("dummy.dng")] = _PendingCaptureImport(**told)
+                self.controller.load_file("dummy.dng")
+                self.assertEqual(store.mark_film_read.call_args_list, [call(self.controller.session.repo, "r1")] * marks)
 
     def test_the_decode_orientation_reaches_the_render_for_the_flat_field(self):
         import numpy as np
@@ -4541,6 +4666,22 @@ class TestPresetExportSelected(unittest.TestCase):
         self.assertIsNone(self.controller._active_batch)
         self.assertTrue(self.controller.measuring_baseline())
 
+    def test_background_run_goes_before_the_thumbnail_refresh(self):
+        """Both use norm_thread, and a new roll's thumbnails can take minutes."""
+        tasks = self._capture_background_runs()
+        self.controller._thumbnail_render_running = True
+
+        with (
+            patch.object(rolls, "roll_normalization", return_value=None),
+            patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel,
+        ):
+            self.controller._run_background_baseline()
+            self.controller._run_background_baseline()
+
+        self.assertEqual(len(tasks), 1)
+        cancel.assert_called_once_with(self.controller._thumbnail_render_generation)
+        self.controller._thumbnail_render_running = False
+
     def test_background_run_reports_progress_and_clears_it(self):
         self._capture_background_runs()
         texts, bars = [], []
@@ -5923,6 +6064,7 @@ class TestDiscoveryProgressPopup(unittest.TestCase):
     def test_thumbnail_queue_does_not_delay_a_new_folder_discovery(self):
         state = self.mock_session_manager.state
         state.uploaded_files = [{"name": "old.dng", "path": "/old.dng", "hash": "old"}]
+        self.mock_session_manager.stored_mode_and_orientation.return_value = ("", (0, False, False))
         self.controller.generate_missing_thumbnails()
         self.assertIsNone(self.controller._active_batch)
 
@@ -6525,6 +6667,29 @@ class TestNegativePeekColor(unittest.TestCase):
         np.testing.assert_allclose(painted, expected, atol=1e-5)
         # And it is not the un-matrixed buffer, which is what shipped the weak mask.
         self.assertFalse(np.allclose(painted, working_oetf_encode(source * lightbox_level(source, None)), atol=1e-3))
+
+    def test_the_peek_is_as_sharp_as_the_print(self):
+        """The bilinear warp of the detectors would make the peek look out of focus beside the print."""
+        import numpy as np
+
+        from negpy.features.geometry.logic import apply_fine_rotation, warp_window
+
+        state = self.controller.state
+        geometry = replace(state.config.geometry, fine_rotation=2.0)
+        state.config = replace(state.config, geometry=geometry)
+        source = np.random.default_rng(3).uniform(0.1, 0.6, (60, 80, 3)).astype(np.float32)
+        state.preview_raw = state.preview_embedded = source
+        sharp, soft = warp_window(source, geometry), apply_fine_rotation(source, 2.0)
+        self.assertGreater(sharp.std(), 1.1 * soft.std())
+        self.controller._paint_embedded_peek()
+        np.testing.assert_array_equal(state.peek_frame["base_positive"], sharp)
+        with (
+            patch("negpy.desktop.controller.camera_to_working_matrix", return_value=None),
+            patch("negpy.desktop.controller.lightbox_level", return_value=None),
+            patch("negpy.desktop.controller.working_oetf_encode", side_effect=lambda img: img),
+        ):
+            self.controller._paint_negative_peek()
+        np.testing.assert_array_equal(state.peek_frame["base_positive"], sharp)
 
     def test_the_peek_is_color_managed_but_never_proofed(self):
         metrics = self._paint(self.D3300)
@@ -7719,60 +7884,115 @@ class TestRotateThumbnails(unittest.TestCase):
 
         self.assertNotIn("hash1-v3", self.mock_session_manager.state.stale_thumbnails)
 
-    def test_rotate_before_decode_finishes_corrects_the_stale_delivery(self):
-        """A frame with no cached thumbnail yet is still being decoded by
-        generate_missing_thumbnails; that decode's own (orientation-blind) result,
-        landing after the rotate, must come out corrected rather than stale."""
+    def _unopened_frame(self, **geometry) -> str:
+        """The key of the one frame of the roll, with an edit that turns it by *geometry*."""
         asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
-        key = asset_thumbnail_key(asset)
         self.mock_session_manager.state.uploaded_files = [asset]
+        self.mock_session_manager.config_for_asset.return_value = replace(WorkspaceConfig(), geometry=GeometryConfig(**geometry))
         self.controller.asset_store.get_thumbnail.return_value = None  # still mid-decode
+        return asset_thumbnail_key(asset)
+
+    @staticmethod
+    def _decoded(mark=placed((0, False, False))):
+        """What the thumbnail worker sends: the picture as the file stands, green in its top right corner."""
+        img = Image.new("RGB", (4, 2), (0, 0, 0))
+        img.putpixel((3, 0), (0, 255, 0))
+        if mark is not None:
+            write_mark(img, mark)
+        return img
+
+    def test_a_thumbnail_decoded_during_a_turn_comes_out_turned(self):
+        """A frame with no cached thumbnail yet is still being decoded by generate_missing_thumbnails.
+        That decode knows nothing of the turn, so the strip turns it, on disk too."""
+        key = self._unopened_frame(rotation=1)
 
         self.controller.rotate_thumbnails([key], 1)
+        self.assertNotIn(key, self.mock_session_manager.state.thumbnails)
+        self.controller._apply_thumbnails({key: self._decoded()})
 
-        self.controller.asset_store.save_thumbnail.assert_not_called()
+        self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
+        self._assert_saved(key, (1, False, False))
+
+    def _assert_saved(self, key: str, orientation) -> None:
+        """The last copy on disk stands in *orientation* and says so."""
+        self.controller.asset_store.save_thumbnail.assert_called_once()
+        call = self.controller.asset_store.save_thumbnail.call_args
+        self.assertEqual((call.args[0], call.kwargs["fingerprint"]), (key, placed(orientation)))
+        upright = np.asarray(self._decoded())
+        np.testing.assert_array_equal(np.asarray(call.args[1]), apply_geometry_orientation(upright, *orientation))
+
+    def test_a_thumbnail_sent_again_is_turned_once(self):
+        key = self._unopened_frame(rotation=1)
+        self.controller.rotate_thumbnails([key], 1)
+
+        for _ in range(2):  # the second one after clear_thumbnail_cache, say
+            self.controller._apply_thumbnails({key: self._decoded()})
+            self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
+
+    def test_a_turn_outlives_a_roll_closed_before_the_thumbnail_was_made(self):
+        key = self._unopened_frame(rotation=1)
+        files = self.mock_session_manager.state.uploaded_files
+        self.controller.rotate_thumbnails([key], 1)
+
+        self.mock_session_manager.state.uploaded_files = []
+        self.controller._apply_thumbnails({key: self._decoded()})
         self.assertNotIn(key, self.mock_session_manager.state.thumbnails)
 
-        # The in-flight decode's own result lands afterward, in the old orientation.
-        stale = Image.new("RGB", (4, 2), (0, 0, 0))
-        stale.putpixel((3, 0), (0, 255, 0))
-        self.controller._apply_thumbnails({key: stale})
-
-        saved_key, saved_img = self.controller.asset_store.save_thumbnail.call_args.args
-        self.assertEqual(saved_key, key)
-        self.assertEqual(saved_img.size, (2, 4))
-        self.assertEqual(saved_img.getpixel((0, 0)), (0, 255, 0))
+        self.mock_session_manager.state.uploaded_files = files
+        self.controller._apply_thumbnails({key: self._decoded()})
         self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
 
-    def test_rotate_correction_is_not_replayed_a_second_time(self):
-        asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
-        key = asset_thumbnail_key(asset)
-        self.mock_session_manager.state.uploaded_files = [asset]
-        self.controller.asset_store.get_thumbnail.return_value = None
+    def test_a_thumbnail_turns_and_mirrors_as_the_print_does(self):
+        """Whichever way it was stored."""
+        ways = list(itertools.product(range(4), (False, True), (False, True)))
+        for stands, (rotation, flip_h, flip_v) in itertools.product(ways, ways):
+            with self.subTest(stands=stands, rotation=rotation, flip_h=flip_h, flip_v=flip_v):
+                key = self._unopened_frame(rotation=rotation, flip_horizontal=flip_h, flip_vertical=flip_v)
+                stored = turn_placeholder(self._decoded(), stands)
+                self.assertEqual(placed_orientation(read_mark(stored)), stands)
+                self.controller._apply_thumbnails({key: stored})
+
+                shown = np.rot90(np.asarray(self._decoded()), rotation)
+                shown = np.fliplr(shown) if flip_h else shown
+                shown = np.flipud(shown) if flip_v else shown
+                y, x = np.argwhere(shown[..., 1] == 255)[0]
+                icon = self.mock_session_manager.state.thumbnails[key]
+                self.assertEqual(icon.availableSizes()[0].height(), shown.shape[0])
+                self.assertEqual(self._icon_pixel(icon, int(x), int(y)), (0, 255, 0))
+
+    def test_a_placeholder_on_disk_turns_with_its_frame(self):
+        """The strip shows the same picture, unless the frame's print is there already: that one turns by itself."""
+        for rendered, corner in ((False, (0, 255, 0)), (True, (255, 0, 0))):
+            with self.subTest(rendered=rendered):
+                key = self._unopened_frame(rotation=1)
+                self.controller.asset_store.reset_mock()
+                self.controller.asset_store.get_thumbnail.return_value = self._decoded()
+                self.mock_session_manager.state.thumbnails[key] = self._corner_icon(corner=(255, 0, 0))
+                self.mock_session_manager.state.rendered_thumbnails = {key} if rendered else set()
+
+                self.controller.rotate_thumbnails([key], 1)
+
+                self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), corner)
+                self._assert_saved(key, (1, False, False))
+
+    def test_a_rendered_thumbnail_is_shown_as_it_is_stored(self):
+        """A rendered one, and one from before the mark, already stand as their frame does."""
+        for mark in ("a-render", QUICK, None):
+            with self.subTest(mark=mark):
+                key = self._unopened_frame(rotation=1)
+                self.controller._apply_thumbnails({key: self._decoded(mark)})
+                self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 3, 0), (0, 255, 0))
+
+    def test_a_thumbnail_read_from_disk_before_its_turn_is_read_again(self):
+        key = self._unopened_frame(rotation=1)
+        before = self._decoded("a-render")
+        self.controller.asset_store.get_thumbnail.return_value = before
 
         self.controller.rotate_thumbnails([key], 1)
-        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
-        self.controller.asset_store.save_thumbnail.reset_mock()
+        self.controller.asset_store.get_thumbnail.return_value = self.controller.asset_store.save_thumbnail.call_args.args[1]
+        self.controller._apply_thumbnails({key: before})
 
-        # A later, unrelated re-delivery for the same key (e.g. clear_thumbnail_cache)
-        # must not be turned again — the correction was a one-time catch-up.
-        self.controller._apply_thumbnails({key: Image.new("RGB", (2, 4), (0, 0, 0))})
-
-        self.controller.asset_store.save_thumbnail.assert_not_called()
-
-    def test_rotate_correction_is_dropped_once_the_frame_leaves_the_roll(self):
-        asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
-        key = asset_thumbnail_key(asset)
-        self.mock_session_manager.state.uploaded_files = [asset]
-        self.controller.asset_store.get_thumbnail.return_value = None
-
-        self.controller.rotate_thumbnails([key], 1)
-        self.mock_session_manager.state.uploaded_files = []  # removed before the decode lands
-
-        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
-
-        self.controller.asset_store.save_thumbnail.assert_not_called()
-        self.assertNotIn(key, self.controller._thumbnail_pending_correction)
+        self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
 
 
 class TestLibraryIndexing(unittest.TestCase):

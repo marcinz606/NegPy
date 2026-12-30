@@ -8,6 +8,7 @@ from PyQt6.QtGui import QCursor, QImage, QMouseEvent, QNativeGestureEvent, QPain
 from PyQt6.QtCore import QEvent, QRectF, QSize, pyqtSignal, Qt, QPointF
 from negpy.desktop.session import ToolMode, AppState
 from negpy.desktop.view.canvas.film_view import FilmView
+from negpy.desktop.view.canvas.picture_place import PicturePlace
 from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
 from negpy.desktop.view.canvas.hud import CanvasHud
 from negpy.desktop.view.canvas.analysis_plate import AnalysisPlate
@@ -79,7 +80,7 @@ def _cursor_for_tool(mode: ToolMode) -> QCursor | Qt.CursorShape:
 
             # Rotated 90°: the glyph's nib swings from bottom-left to top-left and the tail to
             # lower-right, so it reads like a normal pointer with the tip up-left.
-            pix = qta.icon("fa5s.pen-nib", color="white", rotated=90).pixmap(18, 18)
+            pix = qta.icon("np.pen-nib-fill", color="white", rotated=90).pixmap(18, 18)
             _scratch_pen_cursor = QCursor(pix, 2, 2)
         return _scratch_pen_cursor
     return _TOOL_CURSORS.get(mode, Qt.CursorShape.ArrowCursor)
@@ -138,8 +139,8 @@ class ImageCanvas(QWidget):
     dust_exclusion_painted = pyqtSignal(list)
     straighten_completed = pyqtSignal(float)
     keystone_line_marked = pyqtSignal(str, float, float, float, float)
-    test_strip_picked = pyqtSignal(int, int)
-    paper_strip_kept = pyqtSignal()
+    proof_picked = pyqtSignal(int)
+    proof_kept = pyqtSignal()
     zone_pin_moved = pyqtSignal(int, float, float, bool)
     zone_placement_confirmed = pyqtSignal()
     local_mask_selected = pyqtSignal(int)
@@ -213,8 +214,10 @@ class ImageCanvas(QWidget):
         self.overlay.heal_delete_requested.connect(self._delete_repair)
         self.overlay.straighten_completed.connect(self.straighten_completed.emit)
         self.overlay.keystone_line_marked.connect(self.keystone_line_marked.emit)
-        self.overlay.test_strip_picked.connect(self.test_strip_picked.emit)
-        self.overlay.paper_strip_kept.connect(self.paper_strip_kept.emit)
+        self.proof_view = self.overlay.proof_view
+        self.proof_view.picked.connect(self.proof_picked.emit)
+        self.proof_view.view_changed.connect(self._on_proof_view_changed)
+        self.proof_view.kept.connect(self.proof_kept.emit)
         self.overlay.zone_pin_moved.connect(self.zone_pin_moved.emit)
         self.overlay.zone_placement_confirmed.connect(self.zone_placement_confirmed.emit)
         self.overlay.local_mask_selected.connect(self.local_mask_selected.emit)
@@ -222,7 +225,7 @@ class ImageCanvas(QWidget):
         self.overlay.local_vertex_deleted.connect(self.local_vertex_deleted.emit)
         self.overlay.zoom_toggle_requested.connect(self.toggle_zoom_at)
 
-        # The window docks the strip above the canvas; parented here only until then.
+        # The window docks the info line below the canvas; parented here only until then.
         self.hud = CanvasHud(self)
         self.navigator = CanvasNavigator(self)
         self.navigator.center_requested.connect(self.center_on)
@@ -250,6 +253,12 @@ class ImageCanvas(QWidget):
         self.navigator.raise_()
         self.analysis_plate.raise_()
 
+    def _raise_overlay(self) -> None:
+        """The overlay above the picture, the floating widgets above both. Each raise repaints the canvas."""
+        if self.children()[-3:] != [self.overlay, self.navigator, self.analysis_plate]:
+            self.overlay.raise_()
+            self._raise_floating_widgets()
+
     def set_tool_mode(self, mode: ToolMode) -> None:
         if self._is_panning or self._space_pan_held:
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -274,6 +283,9 @@ class ImageCanvas(QWidget):
 
     def set_zoom(self, zoom: float) -> None:
         """Sets zoom level directly (from toolbar)."""
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(zoom)
+            return
         self.zoom_level = clamp_canvas_zoom_level(zoom)
         if self.zoom_level <= 1.0:
             self.pan_offset = QPointF(0, 0)
@@ -310,7 +322,7 @@ class ImageCanvas(QWidget):
         scale = 1.0
         if self.film is not None:
             fit_w, fit_h, _x, _y, pic_w, _h = self.film.placement
-            scale, img_w, img_h = pic_w / max(1, img_w), fit_w, fit_h
+            scale, img_w, img_h = pic_w * self.film.covers[0] / max(1, img_w), fit_w, fit_h
         return scale * min(max(1.0, vw - margin) / max(1, img_w), max(1.0, vh - margin) / max(1, img_h))
 
     def _source_scale(self) -> float:
@@ -323,8 +335,14 @@ class ImageCanvas(QWidget):
             return 1.0
         return long_edge / source_edge
 
+    def _on_proof_view_changed(self) -> None:
+        self._sync_navigator()
+        self.zoom_changed.emit(self.zoom_level if self.proof_view.isHidden() else self.proof_view.zoom)
+
     def current_zoom_percent(self) -> int:
         """True pixel zoom percentage (100 = 1 source pixel : 1 device pixel)."""
+        if not self.proof_view.isHidden():
+            return int(round(self.proof_view.zoom * self.proof_view.fit_scale() * 100.0))
         fs = self._fit_scale() or 1.0
         return int(round(self.zoom_level * fs * self._source_scale() * 100.0))
 
@@ -350,6 +368,9 @@ class ImageCanvas(QWidget):
 
     def zoom_to_percent(self, percent: float) -> None:
         """Set the true pixel zoom to ``percent`` (100 = 1 source pixel : 1 device pixel)."""
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(percent / 100.0 / self.proof_view.fit_scale())
+            return
         zoom = self._zoom_level_for_percent(percent)
         if zoom is None:
             self.set_zoom(1.0)
@@ -373,6 +394,9 @@ class ImageCanvas(QWidget):
         view = self.overlay._view_rect
         if view.isEmpty():
             return
+        if self.film is not None and self.state.active_tool != ToolMode.CROP_MANUAL:  # the map is still the print's
+            x1, y1, x2, y2 = self.film.crop if self.film.paper is None else self.film.bounds()
+            nx, ny = x1 + nx * (x2 - x1), y1 + ny * (y2 - y1)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         self.pan_by_viewport_delta(cx - (view.x() + nx * view.width()), cy - (view.y() + ny * view.height()))
 
@@ -408,7 +432,7 @@ class ImageCanvas(QWidget):
             dims is not None
             and not visible.isEmpty()
             and (visible.width() < 0.995 or visible.height() < 0.995)
-            and not self.state.test_strip
+            and self.proof_view.isHidden()
             and not self.state.canvas_value("crop_preview_full")
         )
         if not shown:
@@ -599,6 +623,9 @@ class ImageCanvas(QWidget):
         """
         if not math.isfinite(scale_k) or scale_k <= 0.0 or abs(scale_k - 1.0) < 1e-6:
             return False
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(self.proof_view.zoom * scale_k, anchor)
+            return True
         zmin = APP_CONFIG.canvas_zoom_min
         zmax = APP_CONFIG.canvas_zoom_max
         old = self.zoom_level
@@ -716,6 +743,11 @@ class ImageCanvas(QWidget):
             event.accept()
             return
 
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(apply_wheel_zoom_notches(self.proof_view.zoom, u), event.position())
+            event.accept()
+            return
+
         zmin = APP_CONFIG.canvas_zoom_min
         zmax = APP_CONFIG.canvas_zoom_max
         old_zoom = self.zoom_level
@@ -790,12 +822,14 @@ class ImageCanvas(QWidget):
         monitor_icc_bytes: Optional[bytes] = None,
         proof: Optional[tuple] = None,
         film: Optional[FilmView] = None,
+        place: Optional[PicturePlace] = None,
     ) -> None:
         """
         Switches between CPU and GPU rendering paths.
 
         ``monitor_icc_bytes`` and ``proof`` describe the working→display transform for
         this buffer; both paths apply the identical LUT, the GPU one in its shader.
+        ``place`` is where a soft picture goes until the sharp one lands.
         """
         self._last_buffer = buffer
         self._last_content_rect = content_rect
@@ -803,8 +837,9 @@ class ImageCanvas(QWidget):
         on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture)
         # The host path shows the frame as it is.
         film = film if on_gpu else None
-        film_swapped = (film is None) != (self.film is None)
+        swapped = self._swaps_layout(film)
         self._set_film(film)
+        self.gpu_widget.place = self.overlay.place = place if on_gpu else None
         if on_gpu:
             # A shown canvas paints its last bitmap first, which must not be another photo's.
             photo = self.state.current_file_hash
@@ -817,7 +852,7 @@ class ImageCanvas(QWidget):
             else:
                 self.gpu_widget.update_texture(buffer, content_rect)
             # The overlay paints at once, and a requested draw comes later: marks of one view over the picture of another.
-            if stale_bitmap or film_swapped:
+            if stale_bitmap or swapped:
                 self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
@@ -831,8 +866,7 @@ class ImageCanvas(QWidget):
             self._drop_preserved_edit(keep=buffer)
             self._sync_gpu_compare()
             self.overlay.show()
-            self.overlay.raise_()
-            self.overlay.update()
+            self.overlay.update_with_picture()
         else:
             self.gpu_widget.display_rotation = 0
             self.gpu_widget.display_flip_h = False
@@ -853,8 +887,7 @@ class ImageCanvas(QWidget):
             self.overlay.update_buffer(buffer, color_space, content_rect, monitor_icc_bytes=monitor_icc_bytes, proof=proof)
             self._drop_preserved_edit()
             self.overlay.show()
-            self.overlay.raise_()
-        self._raise_floating_widgets()
+        self._raise_overlay()
         self._sync_navigator()
         # The image resolution can change between renders, for example on toggling HQ, which
         # shifts the fit scale. Refresh the true-zoom readout for the new buffer.
@@ -867,11 +900,16 @@ class ImageCanvas(QWidget):
     def _set_film(self, film: Optional[FilmView]) -> None:
         self.gpu_widget.film = self.overlay.film = film
 
+    def _swaps_layout(self, film: Optional[FilmView]) -> bool:
+        """Whether `film` changes more than the turn of the picture on screen, and its marks have no place there."""
+        held = self.film
+        return film is not held and (film is None or held is None or not film.laid_out_as(held))
+
     def show_film(self, film: FilmView) -> None:
         """Move the whole film on screen, without a new render."""
-        cropped = self.film is not None and (self.film.paper is None) != (film.paper is None)
+        swapped = self.film is not None and self._swaps_layout(film)
         self.gpu_widget.show_film(film)
-        if cropped:
+        if swapped:
             self.gpu_widget._draw_now()  # as in update_buffer
         self.overlay.show_film(film)
 
@@ -922,7 +960,7 @@ class ImageCanvas(QWidget):
 
     def _sync_gpu_compare(self, *, redraw: bool = True) -> None:
         before = self.state.compare_before
-        aligned = self.overlay.content_aligned() and not self.state.test_strip
+        aligned = self.overlay.content_aligned()
         if not isinstance(before, GPUTexture):
             self._gpu_hold_drawn = False
         latched = self.hold_latched()
@@ -1013,7 +1051,7 @@ class ImageCanvas(QWidget):
     def show_canvas_menu(self, pos: QPointF, global_pos) -> None:
         """The canvas menu at ``pos`` (widget coordinates). Also called by the overlay, which
         holds the menu back until a right press turns out not to be an exclusion drag."""
-        if self.state.selected_file_idx < 0 or self._controller is None or self.state.test_strip:
+        if self.state.selected_file_idx < 0 or self._controller is None:
             return
 
         # While a heal tool is live the menu serves that tool: the general settings menu would

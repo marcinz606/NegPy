@@ -3,6 +3,7 @@ import os
 import tempfile
 from dataclasses import dataclass, fields, replace
 
+import pytest
 from PIL import Image
 
 from negpy.domain.models import WorkspaceConfig
@@ -46,6 +47,11 @@ class TestThumbnailFingerprint:
         edited = replace(config, exposure=replace(config.exposure, density=config.exposure.density + 0.1))
         assert _fp(edited) != _fp(config)
 
+    def test_who_turned_a_frame_does_not_change_it(self) -> None:
+        turned = replace(WorkspaceConfig(), geometry=replace(WorkspaceConfig().geometry, rotation=1))
+        by_hand = replace(turned, geometry=replace(turned.geometry, rotated_by_hand=True))
+        assert _fp(turned) == _fp(by_hand)
+
     def test_metadata_and_export_do_not_change_it(self) -> None:
         config = WorkspaceConfig()
         meta_field = next(iter(config.metadata.__dataclass_fields__))
@@ -88,6 +94,7 @@ class TestThumbnailFingerprint:
                 sharpen_radius=config.lab.sharpen_radius + 1,
                 sharpen_masking=config.lab.sharpen_masking + 0.1,
                 chroma_denoise=config.lab.chroma_denoise + 1,
+                grain_reduction=0.5,
             ),
             retouch=replace(config.retouch, dust_remove=not config.retouch.dust_remove, manual_heal_strokes=[((0.5, 0.5),)]),
         )
@@ -158,12 +165,43 @@ class TestThumbnailFingerprint:
         assert tf.decode_comment(None) is None
         assert tf.decode_comment(b"made by some other tool") is None
         assert tf.decode_comment(b"\xff\xfe") is None
+        assert tf.placed_orientation("abc") is None and tf.placed_orientation(None) is None
+
+    @pytest.mark.parametrize("rotation", range(4))
+    @pytest.mark.parametrize("flips", [(False, False), (True, False), (False, True), (True, True)])
+    def test_a_placed_thumbnail_says_how_it_stands(self, rotation: int, flips: tuple[bool, bool]) -> None:
+        img = Image.new("RGB", (8, 8))
+        for orientation in ((2, True, False), (rotation, *flips)):  # a mark replaces the one before
+            tf.write_mark(img, tf.placed(orientation))
+            assert tf.placed_orientation(tf.read_mark(img)) == orientation
+        assert tf.placed_orientation(f"abc@{rotation}00") is None
+
+    def test_a_placed_thumbnail_is_a_plain_quick_one_to_a_version_without_auto_orient(self) -> None:
+        assert tf.encode_comment(tf.placed((1, True, False))) == b"negpy-quick-2" == tf.encode_comment(tf.QUICK)
+
+    def test_a_quick_thumbnail_of_the_first_builds_of_auto_orient_is_made_again(self) -> None:
+        assert tf.decode_comment(b"negpy-placed-100") == tf.OLD_QUICK
 
     def test_only_a_real_match_is_current(self) -> None:
         assert tf.is_current("abc", "abc")
         assert not tf.is_current("abc", "abd")
+        assert tf.is_current("abc", "abc@100") and tf.is_current("abc@000", "abc@100") and not tf.is_current("abc@100", "abd@100")
         assert not tf.is_current(None, "abc")
         assert not tf.is_current(tf.QUICK, tf.QUICK)
+        assert not tf.is_current(tf.OLD_QUICK, tf.OLD_QUICK)
+        mark = tf.placed((1, False, False))
+        assert not tf.is_current(mark, mark)
+
+    def test_both_quick_marks_are_read_back(self) -> None:
+        for mark in (tf.QUICK, tf.OLD_QUICK):
+            assert tf.decode_comment(tf.encode_comment(mark)) == mark
+            assert tf.is_quick(mark)
+        assert not tf.is_quick("abc")
+        assert not tf.is_quick(None)
+
+    def test_an_older_version_reads_no_fingerprint_from_a_quick_thumbnail(self) -> None:
+        """It compares any mark it does not know with the frame's settings, and would call the frame out of date."""
+        assert not tf.encode_comment(tf.QUICK).startswith(b"negpy-thumb:")
 
 
 class TestAssetStoreFingerprint:
@@ -208,6 +246,12 @@ def _current_defaults() -> dict[str, dict[str, str]]:
         for f in fields(config)
         if f.name not in tf.NON_PIXEL_SECTIONS and f.name not in tf._BELOW_THUMBNAIL_SECTIONS
     }
+
+
+def test_a_value_serializes_as_json_writes_it() -> None:
+    """Stored thumbnails hold a hash of these texts: one that changes turns them all stale."""
+    values = [0, 1, True, None, "", "1.0", (), [1.0], {"b": 1, "a": 2}, SharpenMethod.USM, 0.0, -0.0, 1.0, 0.1 + 0.2, 1e-7, 1e16, 5e-324]
+    assert [tf._serialize(v) for v in values] == [json.dumps(v, sort_keys=True, default=str) for v in values]
 
 
 def test_a_changed_default_bumps_the_render_version() -> None:

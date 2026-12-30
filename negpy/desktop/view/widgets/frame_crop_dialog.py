@@ -224,12 +224,12 @@ class FrameCropDialog(QDialog):
 
         footer = QHBoxLayout()
         footer.setSpacing(THEME.space_md)
-        self.view_btn = labeled_toggle("fa5s.eye", tr("Preview Crop"), False, tr("Show only the cropped picture, as you want it printed"))
+        self.view_btn = labeled_toggle("ph.eye", tr("Preview Crop"), False, tr("Show only the cropped picture, as you want it printed"))
         # Room for the bold label of a checked toggle.
         self.view_btn.ensurePolished()
         self.view_btn.setMinimumWidth(self.view_btn.sizeHint().width() + THEME.space_2xl)
         self.view_btn.toggled.connect(self.canvas.set_cropped_view)
-        self.clear_btn = labeled_action("fa5s.times", tr("Clear Crop"), tr("Remove the crop lines from this frame"))
+        self.clear_btn = labeled_action("ph.x", tr("Clear Crop"), tr("Remove the crop lines from this frame"))
         self.clear_btn.clicked.connect(lambda: self.canvas.set_crop(None))
         footer.addWidget(self.view_btn)
         footer.addWidget(self.clear_btn)

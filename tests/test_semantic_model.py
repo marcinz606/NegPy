@@ -4,6 +4,8 @@ network."""
 
 import io
 import os
+import subprocess
+import sys
 import urllib.request
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +14,7 @@ import pytest
 from PIL import Image
 
 from negpy.services.assets import semantic_model as sm
+from negpy.services.assets.model_download import ModelDownloadError
 
 
 @pytest.fixture(autouse=True)
@@ -81,7 +84,7 @@ def test_download_cancelled_midway_leaves_no_ready_files():
 
     with (
         patch.object(urllib.request, "urlopen", side_effect=fake_urlopen),
-        pytest.raises(sm.ClipDownloadError),
+        pytest.raises(ModelDownloadError),
     ):
         sm.download_clip_model(is_cancelled=lambda: True)
 
@@ -183,3 +186,12 @@ def test_embed_text_uses_the_tokenizer_and_text_session():
     tokenizer.encode.assert_called_once_with("a cat", sm.TEXT_CONTEXT_LENGTH)
     assert out.shape == (sm.EMBEDDING_DIM,)
     assert abs(float(np.linalg.norm(out)) - 1.0) < 1e-5
+
+
+def test_onnx_runtime_usage_reports_are_off_before_it_loads():
+    code = "import os, sys; from negpy.services.assets import semantic_model; print(os.environ.get('ORT_DISABLE_TELEMETRY'), 'onnxruntime' in sys.modules)"
+    env = {name: value for name, value in os.environ.items() if name != "ORT_DISABLE_TELEMETRY"}
+
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+
+    assert done.stdout.split() == ["1", "False"]

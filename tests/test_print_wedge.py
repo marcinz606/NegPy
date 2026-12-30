@@ -36,7 +36,7 @@ def test_untoned_wedge_is_the_gray_curve() -> None:
 
 def test_cyanotype_prints_a_blue_wedge() -> None:
     cfg = _bw(alt_process=AltProcess.CYANOTYPE)
-    mid = print_wedge(cfg, _curve(cfg))[5:15]
+    mid = print_wedge(cfg, _curve(cfg))[4:14]
     assert np.all(mid[:, 2] > mid[:, 0])
 
 

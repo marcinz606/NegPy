@@ -1,7 +1,7 @@
 """The whole film while Fine Rotation turns it: the canvas zooms out until the turned film fits, and the crop
 box stands upright inside it. The texture holds the film before the turn, and the shader turns it."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Optional, Tuple
 
 import negpy_core
@@ -33,12 +33,19 @@ def _box(points: np.ndarray) -> NormRect:
     return float(x1), float(y1), float(x2), float(y2)
 
 
+def _inside(points: np.ndarray) -> np.ndarray:
+    return np.all((points >= -1e-6) & (points <= 1.0 + 1e-6), axis=1)
+
+
 def _corners(rect: NormRect) -> np.ndarray:
     x1, y1, x2, y2 = rect
     return np.array([(x1, y1), (x2, y1), (x2, y2), (x1, y2)], dtype=float)
 
 
 _WHOLE: NormRect = (0.0, 0.0, 1.0, 1.0)
+
+# Of a picture, how much can show the edge pixels of an earlier print until its own render lands.
+_MOST_LACKING = 0.15
 
 # A counterclockwise quarter turn and the two flips of the 0..1 square, as np.rot90, np.fliplr and np.flipud.
 _QUARTER = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
@@ -70,6 +77,8 @@ class FilmView:
     paper: Optional[Tuple[float, float, float]] = None
     # The crop as the crop tool draws it, or None without one.
     rect: Optional[NormRect] = None
+    # Of the frame's width and height, what the texture covers: less than 1 when an earlier print stands in for the film.
+    covers: Tuple[float, float] = (1.0, 1.0)
     # (stops, size, roundness) of the edit's vignette. The film is rendered without it, and the canvas draws it on the crop.
     vignette: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
@@ -82,6 +91,13 @@ class FilmView:
         """The `print_layout` that `film_view` takes, of the crop as this view has it."""
         (fit_w, fit_h, x, y, w, h), (x1, y1, x2, y2) = self.placement, self.crop
         return (fit_w, fit_h), (x + x1 * w, y + y1 * h, (x2 - x1) * w, (y2 - y1) * h)
+
+    def same_as(self, other: Optional["FilmView"]) -> bool:
+        return other is not None and all(np.array_equal(getattr(self, f.name), getattr(other, f.name)) for f in fields(self))
+
+    def laid_out_as(self, other: "FilmView") -> bool:
+        """Whether the two differ in their turn only, so that marks for one can be drawn for the other."""
+        return self.paper == other.paper and self.covers == other.covers and np.array_equal(self.to_texture, other.to_texture)
 
     def outline(self) -> np.ndarray:
         """The film's corners, in the frame's 0..1 coordinates."""
@@ -123,7 +139,10 @@ class FilmView:
         return colors.reshape(part.shape)
 
     def turned(self, plane: np.ndarray) -> np.ndarray:
-        """A plane over the film, as it lies on the turned frame. Past the film it repeats the edge, as a print does."""
+        """A plane over the film, as it lies on the turned frame. Past the film it repeats the edge, as a print does.
+        An earlier print that stands in for the film stays as it is."""
+        if self.covers != (1.0, 1.0):
+            return plane
         h, w = plane.shape[:2]
         return self._laid_out(plane, (w, h), (0.0, 0.0, w, h))
 
@@ -173,6 +192,7 @@ class FilmView:
             rect=None if self.rect is None else _box(_map(m, _corners(self.rect))),
             to_film=m @ self.to_film @ np.linalg.inv(m),
             to_texture=self.to_texture @ np.linalg.inv(m),
+            covers=self.covers[::-1] if swaps else self.covers,
         )
 
     def rotated(self, turns: int) -> "FilmView":
@@ -212,6 +232,21 @@ def print_view(config: WorkspaceConfig, shape: Tuple[int, ...], long_edge: float
     color = PrintService.effective_border_color(config.finish, config.toning).lstrip("#")
     paper = (int(color[0:2], 16) / 255.0, int(color[2:4], 16) / 255.0, int(color[4:6], 16) / 255.0)
     return replace(view, placement=(paper_w, paper_h, left - x1 * w, top - y1 * h, w, h), paper=paper)
+
+
+def print_as(shown: FilmView, coming: FilmView) -> Optional[FilmView]:
+    """The print `coming` until it is rendered, from the pixels of the one rendered as `shown`, in place of the film.
+    None where these pixels lack much of it, because its crop is wider or in another place."""
+    x1, y1, x2, y2 = shown.crop
+    from_print = shown.to_film @ np.array([[x2 - x1, 0.0, x1], [0.0, y2 - y1, y1], [0.0, 0.0, 1.0]])
+    film = replace(coming, to_film=np.linalg.inv(from_print) @ coming.to_film, covers=(x2 - x1, y2 - y1))
+    if film.paper is not None:
+        x1, y1, x2, y2 = film.crop
+        x, y = np.meshgrid(np.linspace(x1, x2, 25), np.linspace(y1, y2, 25))
+        on_photo, on_print = (_inside(_map(m, np.column_stack([x.ravel(), y.ravel()]))) for m in (coming.to_film, film.to_film))
+        if np.mean(on_photo & ~on_print) > _MOST_LACKING:
+            return None
+    return film
 
 
 def print_film_scale(view: FilmView, print_layout: tuple) -> float:

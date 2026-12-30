@@ -5,6 +5,7 @@ working TRC."""
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.models import ExposureConfig
@@ -18,6 +19,35 @@ _POINTS = [(0, 0), (8, 8), (20, 30), (32, 32), (50, 50), (60, 10)]
 # default config — paper_dmin off, paper_black off, cast_removal_strength 0.5, sharpen 0.25,
 # dye_separation 1.0).
 _GOLDEN = {
+    "default": [
+        (0.051273, 0.984487, 0.979249),
+        (0.051931, 0.982035, 0.983118),
+        (0.306307, 0.296734, 0.294169),
+        (0.207685, 0.213285, 0.211885),
+        (0.051804, 0.050167, 0.979325),
+        (0.978032, 0.982809, 0.051478),
+    ],
+    "expo_dark": [
+        (0.399633, 0.991707, 0.991414),
+        (0.402050, 0.991571, 0.991631),
+        (0.794652, 0.787228, 0.785223),
+        (0.712878, 0.718000, 0.716732),
+        (0.401594, 0.395549, 0.991419),
+        (0.991345, 0.991614, 0.400396),
+    ],
+    "expo_cmy": [
+        (0.032490, 0.987142, 0.956243),
+        (0.032891, 0.985530, 0.966694),
+        (0.237873, 0.345985, 0.191964),
+        (0.158334, 0.252686, 0.133413),
+        (0.032811, 0.067468, 0.956446),
+        (0.965882, 0.986040, 0.025007),
+    ],
+}
+
+
+# The same frames as an edit from before the automatic tone was retuned prints them.
+_GOLDEN_TONE_1 = {
     "default": [
         (0.041789, 0.967266, 0.952123),
         (0.042292, 0.960008, 0.963172),
@@ -75,7 +105,8 @@ def _base_settings() -> WorkspaceConfig:
     )
 
 
-def test_full_engine_output_preserved_after_relocation():
+@pytest.mark.parametrize("tone_version, golden", [(1, _GOLDEN_TONE_1), (2, _GOLDEN)])
+def test_full_engine_output_preserved_after_relocation(tone_version, golden):
     base = _base_settings()
     configs = {
         "default": base,
@@ -85,7 +116,8 @@ def test_full_engine_output_preserved_after_relocation():
     img = _synthetic_image()
     eng = DarkroomEngine()
     for name, cfg in configs.items():
+        cfg = replace(cfg, exposure=replace(cfg.exposure, tone_version=tone_version))
         out = eng.process(img, cfg, f"relocation_{name}")
         got = np.array([out[y, x] for (y, x) in _POINTS], dtype=np.float32)
-        want = np.array(_GOLDEN[name], dtype=np.float32)
+        want = np.array(golden[name], dtype=np.float32)
         np.testing.assert_allclose(got, want, atol=1e-3, err_msg=f"config={name}")

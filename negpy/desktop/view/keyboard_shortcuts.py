@@ -4,7 +4,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent, QKeySequence, QShortcut
-from PyQt6.QtWidgets import QApplication, QDockWidget, QWidget
+from PyQt6.QtWidgets import QAbstractSpinBox, QApplication, QDockWidget, QLineEdit, QWidget
 
 from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.styles.templates import is_text_input_focused
@@ -20,6 +20,7 @@ from negpy.desktop.view.confirm import (
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_paste_dialog, open_sticky_dialog, open_sync_bounds_dialog
 from negpy.desktop.view.widgets.rgb_triplet_dialog import open_triplet_dialog
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.shortcut_registry import (
     REGISTRY,
     load_bindings,
@@ -130,9 +131,11 @@ def _reset_selected(window, controller) -> None:
         controller.request_render()
 
 
-def _step_file(controller, step: int) -> None:
-    """Previous/next file, or the neighbor paper while the paper strip is up."""
-    if not controller.step_paper_strip(step):
+def _step_file(window, controller, step: int) -> None:
+    """Previous/next file, or the version on that side while the proof view is open."""
+    if controller.state.proof is not None:
+        window.canvas.proof_view.move_frame(step, 0)
+    else:
         (controller.session.next_file if step > 0 else controller.session.prev_file)()
 
 
@@ -141,8 +144,35 @@ def _zoom_light_table(window, steps: int) -> None:
         window.file_browser.light_table_view.zoom(steps)
 
 
+def _leave_typing(window) -> bool:
+    """Give the keyboard back to the shortcuts, and end the search in a search or filter box. True when
+    that is all Esc does: in a number box it still cancels the tool too, because a slider keeps the
+    focus after Enter."""
+    popup = QApplication.activePopupWidget()
+    if popup is not None:
+        # Qt runs this shortcut while a box's list of suggestions is open. Esc closes the list first.
+        popup.close()
+        return True
+    focused = QApplication.focusWidget()
+    if focused is None or not is_text_input_focused():
+        return False
+    if isinstance(focused, SavedLineEdit):
+        focused.cancel_typing()
+    else:
+        focused.clearFocus()
+    if focused is window.file_browser.search_input:
+        window.leave_search()
+    elif focused is window.right_panel.library_tree.filter_input:
+        window.right_panel.library_tree.close_filter_bar()
+    elif isinstance(focused, QLineEdit) and focused.isClearButtonEnabled():
+        focused.clear()
+    # Enter keeps a crop and opens a Light Table frame only where the focus is.
+    (window.file_browser.light_table_view if window.light_table_active() else window.canvas.overlay).setFocus()
+    return not isinstance(focused, QAbstractSpinBox)
+
+
 def _context_cancel(controller, window) -> None:
-    """Esc ladder: whatever has taken the canvas over goes first — a test strip, any peek,
+    """Esc ladder: whatever has taken the canvas over goes first: the proof view, any peek,
     the before/after split — then the grain focuser loupe, then an armed zone, then
     in-progress tool geometry (polyline points, straighten line, zone pins), then the tool
     itself (Crop and Draw Region put back what they changed), or the Zone Overlay when no
@@ -150,14 +180,8 @@ def _context_cancel(controller, window) -> None:
     if window.light_table_active():
         window.set_light_table(False)
         return
-    if controller.state.test_strip and controller.state.test_strip_expanded is not None:
-        controller.show_paper_strip(None)
-        return
-    if controller.state.test_strip or controller.state.test_strip_pending:
-        controller.toggle_test_strip(force=False)
-        return
-    if controller.state.pick_better or controller.state.pick_better_pending:
-        controller.toggle_pick_better(force=False)
+    if controller.state.proof is not None:
+        controller.cancel_proof()
         return
     if controller.state.negative_peek:
         controller.toggle_negative_peek(force=False)
@@ -543,8 +567,8 @@ class ShortcutManager:
         self.apply_bindings(self.bindings)
 
     def _build_held_actions(self) -> dict[str, Callable[[int], None]]:
-        """Keys that act differently when held. Only the key does: a menu item has no release,
-        so menus and action_for() keep the plain toggle."""
+        """Keys that act differently when held, and Esc, which leaves a text box first. Only the key
+        does: a menu item has no release, so menus and action_for() keep the plain action."""
         controller = self.window.controller
         held = {
             action_id: self._spring_loaded(flag, toggle)
@@ -558,6 +582,7 @@ class ShortcutManager:
         held["toggle_compare"] = lambda key: self.key_hold.press(
             key, on_tap=controller.toggle_compare, on_hold=controller.begin_compare_hold, on_end=controller.end_compare_hold
         )
+        held["cancel_tool"] = lambda _key: _leave_typing(self.window) or _context_cancel(controller, self.window)
         return held
 
     def _spring_loaded(self, flag: str, toggle: Callable[..., None]) -> Callable[[int], None]:
@@ -605,8 +630,8 @@ class ShortcutManager:
         right = self.window.right_panel
 
         actions: dict[str, Callable[[], None]] = {
-            "prev_file": lambda: _step_file(controller, -1),
-            "next_file": lambda: _step_file(controller, 1),
+            "prev_file": lambda: _step_file(self.window, controller, -1),
+            "next_file": lambda: _step_file(self.window, controller, 1),
             "first_file": controller.session.first_file,
             "last_file": controller.session.last_file,
             "toggle_keep": lambda: controller.session.toggle_mark("keeper"),
@@ -639,9 +664,9 @@ class ShortcutManager:
             "cast_average_toggle": lambda: controls.process_sidebar.use_cast_avg_btn.toggle(),
             "fade_white_anchor_toggle": lambda: controls.fade_sidebar.fade_white_anchor_btn.toggle(),
             "metadata_preset_load": lambda: right.gear_panel.presets.apply_btn.click(),
-            "metadata_clear_gear": lambda: right.metadata_sidebar.gear_clear_btn.click(),
-            "metadata_clear_process": lambda: right.metadata_sidebar.process_clear_btn.click(),
-            "metadata_clear_scanning": lambda: right.metadata_sidebar.scan_clear_btn.click(),
+            "metadata_clear_gear": lambda: right.metadata_sidebar.clear_card("metadata_clear_gear"),
+            "metadata_clear_process": lambda: right.metadata_sidebar.clear_card("metadata_clear_process"),
+            "metadata_clear_scanning": lambda: right.metadata_sidebar.clear_card("metadata_clear_scanning"),
             "assign_sequential_frame": lambda: right.metadata_sidebar.frame_sequence_btn.click(),
             "assign_capture_times": lambda: right.metadata_sidebar.capture_times_btn.click(),
             "measure_chart": lambda: controls.sensor_sidebar.measure_chart_btn.click(),
@@ -698,12 +723,14 @@ class ShortcutManager:
             "pick_wb": lambda: controls.color_sidebar.pick_wb_btn.toggle(),
             "manual_crop": lambda: controls.autocrop_sidebar.manual_crop_btn.toggle(),
             "auto_skew": lambda: controls.geometry_sidebar.auto_skew_btn.click(),
+            "auto_orient": lambda: controls.geometry_sidebar.auto_orient_btn.click(),
             "straighten": lambda: controls.geometry_sidebar.straighten_btn.toggle(),
             "keystone_lines": lambda: controls.geometry_sidebar.keystone_lines_btn.toggle(),
             "crop_guide_next": lambda: controls.autocrop_sidebar.cycle_guide(),
             "crop_guide_orient": controller.cycle_crop_guide_orientation,
             "auto_crop": lambda: controls.autocrop_sidebar.auto_frame_btn.toggle(),
             "auto_crop_square": lambda: controls.autocrop_sidebar.square_btn.toggle(),
+            "auto_crop_orient": lambda: controls.autocrop_sidebar.orient_btn.toggle(),
             "crop_to_valid": lambda: controls.geometry_sidebar.crop_to_valid_btn.toggle(),
             "lens_distortion_from_metadata": lambda: controls.lens_sidebar.metadata_distortion_btn.click(),
             "lens_ca_from_metadata": lambda: controls.lens_sidebar.metadata_ca_btn.click(),
@@ -735,8 +762,10 @@ class ShortcutManager:
             "toggle_test_strip": controller.toggle_test_strip,
             "toggle_paper_strip": controller.toggle_paper_strip,
             "toggle_pick_better": controller.toggle_pick_better,
-            "finish_pick_better": controller.pick_better_finish,
-            "undo_pick_better": controller.pick_better_undo,
+            "pick_proof_version": self.window.canvas.proof_view.pick_framed,
+            "skip_pick_better": controller.skip_proof_round,
+            "finish_pick_better": controller.keep_proof,
+            "undo_pick_better": controller.undo_proof_pick,
             "toggle_ring_around": controller.toggle_ring_around,
             "toggle_grain_focuser": controller.toggle_grain_focuser,
             "toggle_lith": controller.toggle_lith,
@@ -757,13 +786,17 @@ class ShortcutManager:
                 not controller.session.state.sticky_settings_enabled
             ),
             "toggle_invert_zoom_scroll": lambda: controller.session.set_invert_zoom_scroll(not controller.session.state.invert_zoom_scroll),
+            "toggle_canvas_outline": lambda: controller.session.set_canvas_outline(not controller.session.state.canvas_outline),
+            "toggle_film_strip_scrollbar": lambda: controller.session.set_film_strip_scrollbar(
+                not controller.session.state.film_strip_scrollbar
+            ),
+            "toggle_analysis_below": lambda: controller.session.set_analysis_below(not controller.session.state.analysis_below),
             "toggle_shortcut_hints": lambda: controller.session.set_shortcut_hints(not controller.session.state.shortcut_hints),
             "toggle_film_strip": self.window.toggle_film_strip,
             "toggle_toolbar_mode": self.window.toolbar.toggle_mode,
             "toggle_right_panel": self.window.toggle_controls_dock,
             "reset_panel_layout": self.window.reset_panel_layout,
             "edit_toolbar": toolbar.open_toolbar_editor,
-            "tab_favourites": lambda: right.show_tab_by_key("favourites"),
             "tab_roll": lambda: right.show_tab_by_key("roll"),
             "tab_basic": lambda: right.show_tab_by_key("basic"),
             "tab_geometry": lambda: right.show_tab_by_key("geometry"),
@@ -808,12 +841,12 @@ class ShortcutManager:
             "analyze_all_scenes": controller.request_analyze_all_scenes,
             "detect_scenes": controller.request_detect_scenes,
             "roll_settings": lambda: self.window.file_browser.roll_settings_btn.click(),
-            "contact_sheet": lambda: right.export_sidebar.contact_sheet_btn.click(),
+            "contact_sheet": lambda: right.export_sidebar.contact_sheet_action.trigger(),
             "save_as_roll": lambda: self.window.file_browser.save_roll_action.trigger(),
             "save_to_folder_roll": lambda: self.window.file_browser.save_to_folder_roll(),
             "import_roll": lambda: self.window.right_panel.library_tree.prompt_import_folder(),
             "index_library": lambda: self.window.right_panel.library_tree.index_action.trigger(),
-            "metadata_infer_gear": lambda: right.metadata_sidebar.gear_infer_btn.click(),
+            "metadata_infer_gear": lambda: right.metadata_sidebar.caption.infer_btn.click(),
             "toggle_gear_catalog": lambda: right.gear_panel.items.show_catalog_btn.click(),
             "toggle_semantic_search": lambda: self.window.file_browser.semantic_action.trigger(),
             "toggle_positive_source": lambda: controls.process_sidebar.positive_source_btn.click(),
@@ -822,7 +855,7 @@ class ShortcutManager:
             "open_preferences": lambda: _open_preferences(self.window, controller),
             "save_work_print": self.window.right_panel.history_panel.save_work_print,
             "apply_work_print_metadata": lambda: self.window.right_panel.history_panel.apply_metadata_btn.click(),
-            "undo": controller.session.undo,
+            "undo": controller.undo,
             "redo": controller.session.redo,
             "show_shortcuts": lambda: _show_shortcuts(self.window),
             "show_tour": self.window.show_tutorial,
@@ -842,6 +875,7 @@ class ShortcutManager:
             "toggle_ir_removal": controls.retouch_sidebar.ir_dust_btn.click,
             "toggle_flat_field": controls.flatfield_sidebar.enable_btn.click,
             "batch_autocrop": controls.autocrop_sidebar.auto_crop_all_btn.click,
+            "batch_orient": controls.orient_roll_btn.click,
             "toggle_auto_density": controls.tone_sidebar.auto_density_action.trigger,
             "toggle_auto_grade": controls.tone_sidebar.auto_grade_action.trigger,
             "toggle_auto_masking": controls.lab_sidebar.auto_masking_btn.click,
@@ -889,6 +923,8 @@ class ShortcutManager:
         self.window.controls_panel.apply_shortcut_tooltips()
         self.window.right_panel.apply_shortcut_tooltips()
         self.window.toolbar.apply_shortcut_tooltips()
+        for arrow in (self.window.strip_arrow, self.window.panel_arrow):
+            arrow.apply_shortcut_tooltip()
         # The macOS menu bar carries key equivalents of its own; a rebind has to reach them
         # or the retired key keeps working from the menu.
         menus = getattr(self.window, "mac_menus", None)
@@ -900,8 +936,9 @@ class ShortcutManager:
         self.apply_bindings(bindings)
 
     def update_slider_steps(self, steps: dict[str, float]) -> None:
-        save_slider_steps(self.window.controller.session.repo, steps)
-        self.slider_steps = dict(steps)
+        repo = self.window.controller.session.repo
+        save_slider_steps(repo, steps)
+        self.slider_steps = load_slider_steps(repo)
 
     def open_editor(self, parent=None) -> bool:
         from negpy.desktop.view.widgets.shortcut_editor import ShortcutEditorDialog

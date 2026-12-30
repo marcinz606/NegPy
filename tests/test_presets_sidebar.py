@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog
 
+from negpy.features.exposure.models import TONE_VERSION
 from negpy.desktop.session import DesktopSessionManager
 from negpy.desktop.settings_catalog import all_rows
 from negpy.desktop.view.sidebar.presets import PresetsSidebar
@@ -29,6 +30,25 @@ def test_list_populates_with_summary_tooltip(qapp, tmp_path, monkeypatch):
     assert "Print Density" in sb.preset_list.item(0).toolTip()
 
 
+def test_preset_actions_wait_for_a_selected_preset(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
+    sb = _sidebar()
+    actions = (sb.apply_btn, sb.edit_btn, sb.delete_btn)
+    assert not sb.empty_hint.isHidden() and sb.preset_list.isHidden()
+
+    Presets.save_preset("Portra", {"density": 1.5})
+    sb.sync_ui()
+    assert sb.empty_hint.isHidden() and not sb.preset_list.isHidden()
+    assert not any(b.isEnabled() for b in actions) and sb.save_btn.isEnabled()
+
+    sb.preset_list.setCurrentRow(0)
+    assert all(b.isEnabled() for b in actions)
+
+    Presets.delete_preset("Portra")
+    sb.sync_ui()
+    assert not any(b.isEnabled() for b in actions)
+
+
 def test_edit_preset_renames_and_keeps_values(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
     Presets.save_preset("Old", {"density": 1.5})
@@ -43,7 +63,8 @@ def test_edit_preset_renames_and_keeps_values(qapp, tmp_path, monkeypatch):
         sb._on_edit_clicked()
 
     assert Presets.list_presets() == ["New"]
-    assert Presets.load_preset("New") == {"density": 1.5}
+    # Saved before tone versions, so it goes on printing as the first one.
+    assert Presets.load_preset("New") == {"density": 1.5, "tone_version": 1}
 
 
 def _session() -> DesktopSessionManager:
@@ -201,7 +222,7 @@ def test_save_with_no_frame_open_stores_the_panel_settings(qapp, tmp_path, monke
     monkeypatch.setattr(GranularSettingsDialog, "name", lambda dlg: "Carried")
     monkeypatch.setattr(GranularSettingsDialog, "selected", lambda dlg: [_density_row()])
     sb._on_save_clicked()
-    assert Presets.load_preset("Carried") == {"density": 1.7}
+    assert Presets.load_preset("Carried") == {"density": 1.7, "tone_version": TONE_VERSION}
     assert [sb.preset_list.item(i).text() for i in range(sb.preset_list.count())] == ["Carried"]
 
 

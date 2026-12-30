@@ -26,7 +26,7 @@ def _wedge(width: int = 400, step_d: float = 0.15) -> StepWedgeWidget:
     return widget
 
 
-def test_patch_bounds_tile_the_full_width_exactly() -> None:
+def test_patch_bounds_tile_without_gaps_inside_the_strip() -> None:
     widget = _wedge()
     bounds = widget._patch_bounds()
 
@@ -34,8 +34,8 @@ def test_patch_bounds_tile_the_full_width_exactly() -> None:
     # Integer-aligned and gapless: each patch starts where the previous one ended.
     for (_, a_end), (b_start, _) in zip(bounds, bounds[1:]):
         assert a_end == b_start
-    assert bounds[0][0] == 0
-    assert bounds[-1][1] == widget.width()
+    assert bounds[0][0] == round(widget._plot_to_x(-0.025))
+    assert bounds[-1][1] == round(widget._plot_to_x(1.025)) < widget.width()
 
 
 def test_patch_bounds_tile_a_width_that_does_not_divide_evenly() -> None:
@@ -44,7 +44,7 @@ def test_patch_bounds_tile_a_width_that_does_not_divide_evenly() -> None:
 
     assert len(bounds) == WEDGE_STEPS
     assert all(end - start >= 1 for start, end in bounds)
-    assert sum(end - start for start, end in bounds) == 41
+    assert all(a[1] == b[0] for a, b in zip(bounds, bounds[1:]))
 
 
 def test_the_patches_use_the_canvas_display_transform() -> None:
@@ -107,7 +107,7 @@ def test_every_label_box_lies_inside_the_strip() -> None:
 
 def test_the_tooltip_reads_the_step_and_its_density() -> None:
     widget = _wedge(step_d=0.15)
-    event = SimpleNamespace(position=lambda: SimpleNamespace(x=lambda: widget.width() * 2.5 / WEDGE_STEPS))
+    event = SimpleNamespace(position=lambda: SimpleNamespace(x=lambda: widget._plot_to_x(2 / (WEDGE_STEPS - 1))))
     with patch.object(StepWedgeWidget, "setToolTip") as set_tip:
         with patch("PyQt6.QtWidgets.QWidget.mouseMoveEvent"):
             widget.mouseMoveEvent(event)
@@ -118,6 +118,7 @@ def _panel_stub(flat_peek: bool) -> MagicMock:
     panel = MagicMock()
     panel._clip_fracs = (None, None)
     panel._gamut_fraction.return_value = None
+    panel._lost_shares.return_value = None
     panel.controller.state.flat_peek = flat_peek
     panel.controller.state.negative_peek = False
     panel.controller.session.state = AppState(config=WorkspaceConfig())

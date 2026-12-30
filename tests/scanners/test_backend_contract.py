@@ -229,3 +229,21 @@ def test_session_close_is_idempotent(name: str, make_backend: _Factory) -> None:
     session = backend.open_session(device_id)
     session.close()
     session.close()
+
+
+def test_session_eject_ends_the_session(name: str, make_backend: _Factory) -> None:
+    backend, device_id = make_backend(with_eject=False)
+    session = backend.open_session(device_id)
+    assert session.eject() is False
+    with pytest.raises(RuntimeError):
+        session.scan(_PARAMS, lambda *_: None, threading.Event())
+    backend.open_session(device_id).close()
+
+
+def test_session_eject_is_idempotent(name: str, make_backend: _Factory) -> None:
+    backend, device_id = make_backend(with_eject=False)
+    session = backend.open_session(device_id)
+    session.eject()
+    session.eject()
+    session.close()
+    session.close()

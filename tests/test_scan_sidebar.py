@@ -265,6 +265,16 @@ def test_plustek_backend_hides_sane_window_control() -> None:
     assert sidebar.scan_window_status.isVisibleTo(sidebar) is False
 
 
+def test_plustek_strip_device_gets_the_strip_preview_control() -> None:
+    loader_caps = replace(MINIMAL_CAPS, adapter_frame_capacity=6, adapter_frame_control=True, can_eject=True, frame_pitch_mm=37.9)
+    device = replace(MINIMAL_DEVICE, capabilities=loader_caps)
+    sidebar, _ = _sidebar(device, settings={"backend": "plustek"})
+    assert sidebar.scan_window_widget.isVisibleTo(sidebar) is True
+    assert sidebar.scan_window_row_label.text() == "Batch"
+    assert sidebar.scan_window_btn.text() == " Preview Strip…"
+    assert sidebar.prescan_widget.isVisibleTo(sidebar) is False
+
+
 def test_sane_backend_keeps_single_holder_window_control(monkeypatch) -> None:
     sidebar, _ = _sidebar(MINIMAL_DEVICE, settings={"backend": "plustek"})
     monkeypatch.setattr(sidebar, "_current_backend_id", lambda: "sane")
@@ -523,7 +533,7 @@ def test_sane_backend_scan_window_opens_the_quick_preview_dialog(monkeypatch) ->
         def exec(self) -> bool:
             return True
 
-        def window(self):
+        def scan_rect(self):
             return rect
 
         def scan_requested(self) -> bool:
@@ -580,6 +590,16 @@ def test_an_unreadable_frame_list_refuses_the_scan() -> None:
 
     sidebar.frame_spec_edit.setText("2-4")
     assert sidebar.scan_btn.isEnabled() is True
+
+
+def test_canceled_typing_puts_the_stored_frames_back() -> None:
+    sidebar, _ = _sidebar(FULL_DEVICE)
+    sidebar.frame_spec_edit.setText("2-4")
+    sidebar._update_settings_from_ui()
+    sidebar.frame_spec_edit.setText("1")
+    sidebar.frame_spec_edit.cancel_typing()
+    assert sidebar.frame_spec_edit.text() == "2-4"
+    assert sidebar.settings.selected_frames == (2, 3, 4)
 
 
 def test_scan_on_capacity_device_routes_to_batch() -> None:
@@ -1442,9 +1462,9 @@ def test_a_film_poll_of_another_device_or_without_a_state_changes_nothing() -> N
 
 def test_the_film_poll_waits_for_the_last_answer() -> None:
     sidebar, controller = _sidebar(FULL_DEVICE)
-    # The right panel shows the footer and the cards, never the sidebar itself
+    # The right panel shows the action row and the cards, never the sidebar itself
     host = QWidget()
-    sidebar.footer.setParent(host)
+    sidebar.action_row.setParent(host)
     host.show()
 
     sidebar._poll_media()

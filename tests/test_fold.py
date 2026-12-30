@@ -23,7 +23,7 @@ def _card(repo, *widgets):
     layout = QVBoxLayout(body)
     for w in widgets:
         layout.addWidget(w)
-    return make_section(repo, "Tone", "tone", body, "fa5s.adjust", default_expanded=True)
+    return make_section(repo, "Tone", "tone", body, "ph.circle-half", default_expanded=True)
 
 
 def _grade_card(repo):
@@ -70,6 +70,25 @@ def test_a_fold_counts_the_edited_controls_behind_it():
     assert fold.button.edits() == 0
 
 
+def test_only_a_closed_fold_shows_its_count_and_has_room_for_it(qapp):
+    button = FoldButton("Printing aids")
+    size = button.sizeHint()
+
+    def image(edits, is_open):
+        button.setChecked(is_open)
+        button.set_marks(edits, False)
+        return button.grab().toImage()
+
+    def count_ink(width, height):
+        button.resize(width, height)
+        one, most = image(1, False), image(99, False)
+        return {(x, y) for x in range(width) for y in range(height) if one.pixel(x, y) != most.pixel(x, y)}
+
+    ink, roomy = count_ink(size.width(), size.height()), count_ink(size.width() + 20, size.height() + 20)
+    assert ink and len(ink) == len(roomy)
+    assert image(1, True) == image(99, True)
+
+
 def test_a_fold_built_around_an_edited_control_counts_it():
     glow = CompactSlider("Glow", 0, 1, 0, value=0.5)
     _header, fold = group_fold("test_built_edited", "Effects", glow)
@@ -98,6 +117,20 @@ def test_the_parent_label_gives_the_gutter_up_so_the_tracks_line_up():
     assert grade.label.minimumWidth() + FoldButton.GUTTER + THEME.space_md == shadows.label.minimumWidth()
 
 
+def test_a_gated_rail_leaves_its_parent_in_line(qapp):
+    repo, _ = _repo()
+    grade, density = CompactSlider("ISO-R Grade", 50, 180, 115), CompactSlider("Print Density", 0, 2, 1)
+    fold = rail_fold("tone_grade", grade, CompactSlider("Shadows Grade", -50, 50, 0))
+    section = _card(repo, density, grade, fold)
+    section.resize(480, 300)
+    section.show()
+    fold.content.setVisible(False)
+    qapp.processEvents()
+
+    assert not fold.button.isVisible()
+    assert grade.slider.x() == density.slider.x()
+
+
 def test_a_field_row_opens_with_the_chevron_and_stays_aligned():
     repo, _ = _repo()
     mode = StepCombo()
@@ -108,7 +141,7 @@ def test_a_field_row_opens_with_the_chevron_and_stays_aligned():
     layout = QVBoxLayout(body)
     layout.addLayout(row)
     layout.addWidget(fold)
-    make_section(repo, "Crop", "autocrop", body, "fa5s.crop", default_expanded=True)
+    make_section(repo, "Crop", "autocrop", body, "ph.crop", default_expanded=True)
 
     assert row.itemAt(0).widget() is fold.button
     assert isinstance(row.itemAt(1).widget(), FieldLabel)
@@ -123,7 +156,7 @@ def test_a_group_fold_header_folds_its_items():
     layout = QVBoxLayout(body)
     layout.addLayout(header)
     layout.addWidget(fold)
-    section = make_section(repo, "Lab", "lab", body, "fa5s.flask", default_expanded=True)
+    section = make_section(repo, "Lab", "lab", body, "ph.flask", default_expanded=True)
     section.show()
 
     assert fold.button.text() == "EFFECTS" and not glow.isVisible()
@@ -157,7 +190,7 @@ def _mouse(widget, kind, x, buttons=None):
     QApplication.sendEvent(widget, QMouseEvent(kind, pos, widget.mapToGlobal(pos), left, held, Qt.KeyboardModifier.NoModifier))
 
 
-def test_a_click_on_the_parents_name_leaves_the_fold_and_a_drag_still_scrubs():
+def test_a_click_or_a_drag_on_the_parents_name_leaves_the_fold_and_the_value():
     """A click on the name is half of the reset double-click; only the chevron toggles."""
     from PyQt6.QtCore import QEvent
 
@@ -166,15 +199,11 @@ def test_a_click_on_the_parents_name_leaves_the_fold_and_a_drag_still_scrubs():
     section.show()
     before = grade.value()
 
-    _mouse(grade.label, QEvent.Type.MouseButtonPress, 10)
-    _mouse(grade.label, QEvent.Type.MouseMove, 12)
-    _mouse(grade.label, QEvent.Type.MouseButtonRelease, 12)
-    assert not fold.is_open() and grade.value() == before, "a click within the drag distance is a click"
-
-    _mouse(grade.label, QEvent.Type.MouseButtonPress, 10)
-    _mouse(grade.label, QEvent.Type.MouseMove, 60)
-    _mouse(grade.label, QEvent.Type.MouseButtonRelease, 60)
-    assert not fold.is_open() and grade.value() != before, "a drag scrubs and leaves the fold alone"
+    for end in (12, 60):
+        _mouse(grade.label, QEvent.Type.MouseButtonPress, 10)
+        _mouse(grade.label, QEvent.Type.MouseMove, end)
+        _mouse(grade.label, QEvent.Type.MouseButtonRelease, end)
+        assert not fold.is_open() and grade.value() == before
 
 
 def test_a_click_on_a_field_rows_name_leaves_the_fold():
@@ -187,7 +216,7 @@ def test_a_click_on_a_field_rows_name_leaves_the_fold():
     layout = QVBoxLayout(body)
     layout.addLayout(row)
     layout.addWidget(fold)
-    make_section(repo, "Crop", "autocrop", body, "fa5s.crop", default_expanded=True)
+    make_section(repo, "Crop", "autocrop", body, "ph.crop", default_expanded=True)
 
     _mouse(row.itemAt(1).widget(), QEvent.Type.MouseButtonRelease, 5)
     assert not fold.is_open()
@@ -201,7 +230,7 @@ def test_a_fold_can_start_open_until_the_user_closes_it():
     layout = QVBoxLayout(body)
     layout.addLayout(header)
     layout.addWidget(fold)
-    make_section(repo, "Paper", "paper", body, "fa5s.scroll", default_expanded=True)
+    make_section(repo, "Paper", "paper", body, "np.scroll", default_expanded=True)
     assert fold.is_open()
 
     fold.button.click()
@@ -241,10 +270,44 @@ def test_the_analysis_stats_report_a_warning(qapp):
 def test_a_clearable_tools_visible_clear_marks_the_closed_fold():
     from negpy.desktop.view.styles.templates import clearable_tool_toggle
 
-    btn = clearable_tool_toggle("fa5s.crosshairs", "Dmin", "tip", "clear")
+    btn = clearable_tool_toggle("ph.crosshair-simple", "Dmin", "tip", "clear")
     _row, fold = group_fold("test_picks", "Pick by Hand", btn)
     assert not fold.button.edits()
     btn.clear_btn.setVisible(True)
     assert fold.button.edits() == 1
     btn.clear_btn.setVisible(False)
     assert not fold.button.edits()
+
+
+def test_fold_button_meets_hit_floor_draws_focus_and_announces_marks(qapp):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtTest import QTest
+
+    glow = CompactSlider("Glow", 0, 1, 0)
+    _row, fold = group_fold("test_a11y", "Effects", glow)
+    btn = fold.button
+    assert btn.sizeHint().width() >= 20 and btn.sizeHint().height() >= 20
+    assert btn.accessibleName() == "Effects"
+
+    fold.set_warning(True)
+    assert btn.accessibleName() == "Effects · ⚠"
+
+    glow.setValue(0.5)
+    assert btn.accessibleName() == "Effects · 1"
+    fold.set_open(True)
+    assert btn.accessibleName() == "Effects"
+
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.addWidget(btn)
+    host.resize(200, 50)
+    host.show()
+    QTest.qWait(20)
+    host.activateWindow()
+    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.qWait(20)
+    img = host.grab().toImage()
+    g = btn.geometry()
+    border_colors = {img.pixelColor(x, g.top()).name() for x in range(g.left() + 4, g.right() - 4)}
+    assert QColor(THEME.border_focus).name() in border_colors

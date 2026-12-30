@@ -53,7 +53,7 @@ def paint_pill(p: QPainter, right: int, center_y: float, text: str, font: QFont,
 
 
 def paint_more(p: QPainter, row: QRect) -> None:
-    qta.icon("mdi6.dots-vertical", color=THEME.text_hint).paint(p, more_rect(row))
+    qta.icon("np.dots-vertical", color=THEME.text_hint).paint(p, more_rect(row))
 
 
 def two_line_rects(rect: QRect, x: int, right: int, name: QFontMetrics, detail: QFontMetrics) -> tuple[QRect, QRect]:

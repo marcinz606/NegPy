@@ -53,6 +53,12 @@ make translations
 This updates every registered JSON catalog, preserves exact-key translations,
 removes obsolete keys and copies the English guide to
 `negpy/translations/USER_GUIDE.en.md`. Review the diff before and after extraction.
+`digital.<locale>.json` and `USER_GUIDE.digital.<locale>.md` hold the Digital control names
+and are filled by hand, English first: `tests/test_digital_names.py` lists what is missing.
+Their `src:` hash is that of the English Digital panel.
+No test sees a changed text of `digital.en.json`: change it in the other seven as well.
+A text whose translation already uses the plain word stays out of that language's files,
+and the test lists it in `_ENGLISH_ONLY`.
 A changed English key becomes a new entry: use its previous translation as context,
 but check the changed meaning before reusing it.
 

@@ -151,6 +151,8 @@ class TestSession(_WithRepo):
             self.session.state.uploaded_files = [dict(self.raw), dict(other)]
             self.session.set_scan_setup([self.raw, other], linear)
             finish(controller, payload)
+            controller._queue_first_look.assert_called_once()  # Auto Orient has not seen the merged picture
+            controller._queue_first_look.reset_mock()
             composite = self.session.state.uploaded_files[0]
             self.assertEqual(len(self.session.state.uploaded_files), 1)
             self.assertEqual(self.session.scan_setup_for(composite), linear)

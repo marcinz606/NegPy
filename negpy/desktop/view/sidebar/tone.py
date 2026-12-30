@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout
 
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.auto_sliders import grade_softest_reached, shown_values, stored_value
+from negpy.desktop.settings_catalog import TONE_FIELDS
 from negpy.desktop.view.confirm import warn_targets_affect_unbaked
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
@@ -17,6 +18,8 @@ from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.hdr.models import hdr_active
 from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
+from negpy.features.exposure.shown_units import shown_scale
+from negpy.features.proof.logic import ProofKind
 
 _ISO_R_MIN = float(EXPOSURE_CONSTANTS["iso_r_min"])
 _ISO_R_MAX = float(EXPOSURE_CONSTANTS["iso_r_max"])
@@ -29,7 +32,7 @@ _CH_COLORS = (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_bl
 def channel_selector(tooltip: str) -> SegmentedChoice:
     """[Global/R/G/B]: Global edits the shared curve, a channel its per-layer trims."""
     return SegmentedChoice(
-        (("fa5s.globe", tr("Global")), *(("fa5s.circle", n, c) for n, c in zip((tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS))),
+        (("ph.globe", tr("Global")), *zip("RGB", (tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS)),
         tooltip,
         icon_only=(1, 2, 3),
     )
@@ -56,18 +59,22 @@ def channel_pages(chooser: SegmentedChoice, config: object, rows) -> tuple[Slide
 
 
 class ToneSidebar(BaseSidebar):
-    """Print/zone density, Grade, split Grade, Preflash, Diffusion and Contrast Mask, with a
-    [Global/R/G/B] channel selector scoping Grade and split Grade to per-layer trims
-    (crossover correction)."""
+    """Print/zone density, Grade, split Grade, White/Black Point, Preflash, Diffusion and Contrast
+    Mask, with a [Global/R/G/B] channel selector scoping Grade, split Grade and the points to
+    per-layer trims (crossover correction)."""
 
     def _init_ui(self) -> None:
         conf = self.state.config.exposure
         default = DEFAULT_WORKSPACE_CONFIG.exposure
 
-        self.density_slider = CompactSlider(tr("Print Density"), 0.0, 2.0, conf.density)
+        self.density_slider = CompactSlider(tr("Print Density"), -1.0, 3.0, conf.density, scale=shown_scale("density"))
         # Travel matches the kernel's grade clamp, so the slider never offers a grade it would clip.
-        self.grade_slider = CompactSlider(tr("ISO-R Grade"), _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R")
-        self.grade_trim_slider = CompactSlider(tr("Grade"), -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R")
+        self.grade_slider = CompactSlider(
+            tr("ISO-R Grade"), _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R", scale=shown_scale("grade")
+        )
+        self.grade_trim_slider = CompactSlider(
+            tr("Grade"), -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R", scale=shown_scale("grade_trim_red")
+        )
         self.grade_trim_slider.setToolTip(
             tr("Contrast of this color layer only, for a color cast that differs between shadows and highlights.")
         )
@@ -87,7 +94,7 @@ class ToneSidebar(BaseSidebar):
             for ch in _CH_SUFFIX
         )
         self.auto_btn = ToggleMenuButton(
-            "fa5s.magic",
+            "ph.magic-wand",
             "",
             tr("Auto: let NegPy set the brightness and contrast of each frame; right-click turns both on or off."),
             toggle_all=True,
@@ -120,8 +127,15 @@ class ToneSidebar(BaseSidebar):
         self.auto_bake_action.triggered.connect(self._bake_auto_density_grade)
         self.auto_density_action.setChecked(conf.auto_exposure)
         self.auto_grade_action.setChecked(conf.auto_normalize_contrast)
-        self.test_strip_btn = self._tool_toggle("mdi.view-grid-outline", "", self._test_strip_tooltip())
-        self.test_strip_btn.setIcon(gradient_icon("mdi.view-grid-outline", TEST_STRIP_SWEEP))
+        self.test_strip_btn = self._tool_toggle(
+            "ph.squares-four",
+            "",
+            tooltip_with_shortcut(
+                tr("Test Strip: compare brighter, darker, softer and harder versions of the picture, and click the better one."),
+                "toggle_test_strip",
+            ),
+        )
+        self.test_strip_btn.setIcon(gradient_icon("ph.squares-four", TEST_STRIP_SWEEP))
         self.test_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.test_strip_btn.clicked.connect(lambda checked: self.controller.toggle_test_strip(force=checked))
 
@@ -140,24 +154,76 @@ class ToneSidebar(BaseSidebar):
         self.auto_merged_hint.setVisible(False)
         self.layout.addWidget(self.auto_merged_hint)
 
-        self.shadow_density_slider = CompactSlider(tr("Shadows Density"), -1.0, 1.0, conf.shadow_density)
-        self.highlight_density_slider = CompactSlider(tr("Highlights Density"), -1.0, 1.0, conf.highlight_density)
+        self.shadow_density_slider = CompactSlider(
+            tr("Shadows Density"), -1.0, 1.0, conf.shadow_density, scale=shown_scale("shadow_density")
+        )
+        self.highlight_density_slider = CompactSlider(
+            tr("Highlights Density"), -1.0, 1.0, conf.highlight_density, scale=shown_scale("highlight_density")
+        )
         density_fold = rail_fold("tone_density", self.density_slider, self.shadow_density_slider, self.highlight_density_slider)
 
         self.shadow_grade_slider = CompactSlider(
-            tr("Shadows Grade"), -50.0, 50.0, default.shadow_grade, value=conf.shadow_grade, step=1.0, inverted=True, unit=" R"
+            tr("Shadows Grade"),
+            -50.0,
+            50.0,
+            default.shadow_grade,
+            value=conf.shadow_grade,
+            step=1.0,
+            inverted=True,
+            unit=" R",
+            scale=shown_scale("shadow_grade"),
         )
         self.highlight_grade_slider = CompactSlider(
-            tr("Highlights Grade"), -50.0, 50.0, default.highlight_grade, value=conf.highlight_grade, step=1.0, inverted=True, unit=" R"
+            tr("Highlights Grade"),
+            -50.0,
+            50.0,
+            default.highlight_grade,
+            value=conf.highlight_grade,
+            step=1.0,
+            inverted=True,
+            unit=" R",
+            scale=shown_scale("highlight_grade"),
         )
         self.split_grade_fold = rail_fold("tone_split_grade", self.grade_slider, self.shadow_grade_slider, self.highlight_grade_slider)
         self.split_grade_fold.attach(self.grade_trim_slider)
+        process, process_default = self.state.config.process, DEFAULT_WORKSPACE_CONFIG.process
+        self.white_point_slider = CompactSlider(
+            tr("White Point"),
+            -0.5,
+            0.5,
+            process_default.white_point_offset,
+            value=process.white_point_offset,
+            has_neutral=True,
+            scale=shown_scale("white_point_offset"),
+        )
+        self.black_point_slider = CompactSlider(
+            tr("Black Point"),
+            -0.5,
+            0.5,
+            process_default.black_point_offset,
+            value=process.black_point_offset,
+            has_neutral=True,
+            scale=shown_scale("black_point_offset"),
+        )
         self.layout.addLayout(
-            slider_rows(self.density_slider, density_fold, self.grade_slider, self.grade_trim_slider, self.split_grade_fold)
+            slider_rows(
+                self.density_slider,
+                density_fold,
+                self.grade_slider,
+                self.grade_trim_slider,
+                self.split_grade_fold,
+                self.white_point_slider,
+                self.black_point_slider,
+            )
         )
 
         self.contrast_mask_slider = CompactSlider(
-            tr("Contrast Mask"), 0.0, 1.0, default.contrast_mask_strength, value=conf.contrast_mask_strength
+            tr("Contrast Mask"),
+            0.0,
+            1.0,
+            default.contrast_mask_strength,
+            value=conf.contrast_mask_strength,
+            scale=shown_scale("contrast_mask_strength"),
         )
         self.contrast_mask_slider.setToolTip(
             tr(
@@ -165,8 +231,10 @@ class ToneSidebar(BaseSidebar):
             )
         )
         # Light given to the paper, not the shape of its curve, so it sits with the exposure controls.
-        self.preflash_slider = CompactSlider(tr("Preflash"), 0.0, 1.0, default.preflash, value=conf.preflash)
-        self.diffusion_slider = CompactSlider(tr("Diffusion"), 0.0, 1.0, default.diffusion, value=conf.diffusion)
+        self.preflash_slider = CompactSlider(tr("Preflash"), 0.0, 1.0, default.preflash, value=conf.preflash, scale=shown_scale("preflash"))
+        self.diffusion_slider = CompactSlider(
+            tr("Diffusion"), 0.0, 1.0, default.diffusion, value=conf.diffusion, scale=shown_scale("diffusion")
+        )
         self.diffusion_slider.setToolTip(tr("Diffusion: a soft glow that spreads dark areas into bright ones and softens edges, off at 0."))
         aids_header, self.aids_fold = group_fold(
             "tone_aids", tr("Printing Aids"), self.preflash_slider, self.diffusion_slider, self.contrast_mask_slider
@@ -233,40 +301,40 @@ class ToneSidebar(BaseSidebar):
             (tr("Shadows Grade"), self.shadow_grade_slider, self.shadow_grade_slider, "shadow_grade"),
             (tr("Highlights Grade"), self.highlight_grade_slider, self.highlight_grade_slider, "highlight_grade"),
         )
-        return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows])
+        points = (
+            (tr("White Point"), self.white_point_slider, self.white_point_slider, "white_point_offset", "white_point_trim"),
+            (tr("Black Point"), self.black_point_slider, self.black_point_slider, "black_point_offset", "black_point_trim"),
+        )
+        return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows]) + channel_pages(
+            self.ch_btn, self.state.config.process, points
+        )
 
     def _curve_field(self, base: str) -> str:
         idx = self._channel_index()
         return base if idx == 0 else f"{base}_trim_{_CH_SUFFIX[idx - 1]}"
 
-    @staticmethod
-    def _test_strip_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing the test strip…")
-        return tooltip_with_shortcut(
-            tr("Test Strip: show a grid of versions at different brightness and contrast, then click the one you like."),
-            "toggle_test_strip",
-        )
+    def _point_field(self, point: str) -> str:
+        idx = self._channel_index()
+        return f"{point}_offset" if idx == 0 else f"{point}_trim_{_CH_SUFFIX[idx - 1]}"
 
-    def _sync_test_strip_btn(self, _up: bool) -> None:
-        """ponytail: the whole strip is one job with no progress reporting — the button is
-        icon-only, so it goes dead with a 'printing' tooltip rather than changing its
-        label. Per-patch progress if 36 renders ever feels long."""
-        # One shared slot, so the kind gates this or the ring lights this button too.
-        mine = self.state.test_strip_kind == "tone"
-        pending = self.state.test_strip_pending and mine
-        self.test_strip_btn.setChecked((self.state.test_strip or self.state.test_strip_pending) and mine)
-        self.test_strip_btn.setEnabled(not pending)
-        self.test_strip_btn.setToolTip(wrap_tooltip(self._test_strip_tooltip(printing=pending)))
+    def _set_point(self, point: str, value: float, persist: bool) -> None:
+        self.update_config_section("process", render=True, persist=persist, readback_metrics=persist, **{self._point_field(point): value})
+
+    def _sync_test_strip_btn(self) -> None:
+        proof = self.state.proof
+        self.test_strip_btn.setChecked(proof is not None and proof.kind is ProofKind.TONE)
 
     def _connect_signals(self) -> None:
-        # The strip is session state, not config, and any render drops it, so the button has to
+        # The proof is session state, not config, and any render drops it, so the button has to
         # follow the controller rather than sync_ui.
-        self.controller.test_strip_changed.connect(self._sync_test_strip_btn)
+        self.controller.proof_changed.connect(self._sync_test_strip_btn)
         self.ch_btn.currentChanged.connect(lambda _i: self.sync_ui())
 
         # White Point/Black Point live on ProcessConfig, not ExposureConfig like the rest of
-        # this panel, so they write to a different config section than the loop below.
+        # this panel, so they write to a different config section than the loops below.
+        for slider, point in ((self.white_point_slider, "white_point"), (self.black_point_slider, "black_point")):
+            slider.valueChanged.connect(lambda v, p=point: self._set_point(p, v, persist=False))
+            slider.valueCommitted.connect(lambda v, p=point: self._set_point(p, v, persist=True))
 
         for field, slider in self._driven_sliders().items():
             slider.valueChanged.connect(lambda v, f=field: self._set_driven(f, v, persist=False))
@@ -353,7 +421,7 @@ class ToneSidebar(BaseSidebar):
             default = NEUTRAL[field]
             if field in shown:
                 neutral = replace(config, exposure=replace(config.exposure, **{field: NEUTRAL[field]}))
-                default = shown_values(neutral, meters)[field]
+                default = shown_values(neutral, meters, (field,))[field]
             slider.blockSignals(True)
             slider.set_default(default)
             slider.setValue(shown.get(field, getattr(config.exposure, field)))
@@ -412,8 +480,16 @@ class ToneSidebar(BaseSidebar):
                 self.grade_trim_slider.setValue(getattr(conf, f"grade_trim_{ch}"))
                 self.shadow_grade_slider.setValue(getattr(conf, f"shadow_grade_trim_{ch}"))
                 self.highlight_grade_slider.setValue(getattr(conf, f"highlight_grade_trim_{ch}"))
+            self.white_point_slider.label.setText(tr("White Point") + suffix)
+            self.black_point_slider.label.setText(tr("Black Point") + suffix)
+            self.white_point_slider.setValue(getattr(proc, self._point_field("white_point")))
+            self.black_point_slider.setValue(getattr(proc, self._point_field("black_point")))
+            # The points move the flat master, so Flat Scan leaves them and their channel selector live.
+            print_live = not self.flat_blocked("exposure", *TONE_FIELDS)
             for w in self._global_only:
-                w.setEnabled(global_mode)
+                w.setEnabled(global_mode and print_live)
+            for w in (self.grade_slider, self.grade_trim_slider, self.split_grade_fold.content, self.aids_fold.content):
+                w.setEnabled(print_live)
             # WorkspaceConfig holds both off on a merge; greyed so the reason can show.
             merged = hdr_active(self.state.config.hdr)
             for action in (self.auto_density_action, self.auto_grade_action, self.auto_both_action):
@@ -423,7 +499,9 @@ class ToneSidebar(BaseSidebar):
             self.auto_merged_hint.setVisible(merged)
 
             for i, fields in enumerate(self._channel_fields, start=1):
-                self.ch_btn.set_edited(i, sum(getattr(conf, f) != 0.0 for f in fields))
+                trims = [getattr(conf, f) for f in fields]
+                trims += [getattr(proc, f"{point}_point_trim_{_CH_SUFFIX[i - 1]}") for point in ("white", "black")]
+                self.ch_btn.set_edited(i, sum(v != 0.0 for v in trims))
             self._sync_driven()
             self.contrast_mask_slider.setValue(conf.contrast_mask_strength)
             self.diffusion_slider.setValue(conf.diffusion)
@@ -446,6 +524,8 @@ class ToneSidebar(BaseSidebar):
             self.highlight_density_slider,
             self.shadow_grade_slider,
             self.highlight_grade_slider,
+            self.white_point_slider,
+            self.black_point_slider,
             self.contrast_mask_slider,
             self.diffusion_slider,
             self.preflash_slider,

@@ -10,17 +10,16 @@ from typing import Any, Callable, Iterator, Optional
 
 import negpy_core
 import numpy as np
+from photo_upright import OrientPrediction, smooth_roll
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 
+from negpy.desktop.converters import ImageConverter
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.analysis import (
     color_histogram,
     output_histogram,
-    proof_grid,
-    rotate_grid,
-    strip_mosaic,
     vectorscope_histogram,
     waveform,
     waveform_color,
@@ -29,29 +28,48 @@ from negpy.features.exposure.analysis import (
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.infrastructure.display.icc_lut import apply_lut_f32
 from negpy.features.lens.models import LensCorrections
+from negpy.services.rendering.ice import ice_settings
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
-from negpy.features.geometry.batch_autocrop import CropEvidence, detect_crop_candidate, resolve_roll_crops
+from negpy.features.geometry.batch_autocrop import CropEvidence, ResolvedCrop, detect_crop_candidate, resolve_roll_crops
 from negpy.features.geometry.logic import fit_crop_to_photo
 from negpy.features.process.capture_color import wb_only_cam_xyz
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix
-from negpy.features.process.logic import effective_highlight_reconstruction, effective_linear_raw, highlight_reconstruction_bakes_wb
+from negpy.features.process.logic import (
+    FilmReading,
+    effective_highlight_reconstruction,
+    effective_linear_raw,
+    highlight_reconstruction_bakes_wb,
+)
 from negpy.features.process.path import positive_decode
-from negpy.features.process.models import DemosaicMode, ProcessMode
+from negpy.features.process.models import DemosaicMode, ProcessMode, with_process_mode
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
+from negpy.features.retouch.models import IceSettings
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.models import StitchConfig, stitch_active
-from negpy.features.geometry.models import squares_on_arm
+from negpy.features.geometry.models import orients_on_arm, squares_on_arm
+from negpy.features.geometry.orient import (
+    ORIENT_PREVIEW_EDGE,
+    _downsample_linear,
+    _slice_normalized_rect,
+    linear_crop_to_positive_u8,
+    orient_model_available,
+    orientation_key,
+    predict_in_film_mode,
+    predict_upright_linear,
+)
 from negpy.features.geometry.processor import GeometryProcessor
 from negpy.features.geometry.skew import squared_geometry
+from negpy.infrastructure.display.color_mgmt import get_display_lut
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
-from negpy.infrastructure.gpu.resources import GPUTexture
+from negpy.infrastructure.gpu.resources import GPUTexture, RgbFrame
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
 from negpy.kernel.system import timing
+from negpy.services.rendering.display_reader import DisplayReader
 from negpy.services.rendering.preview_manager import estimate_rgb_triplet_preview_memory
 from negpy.services.rendering.image_processor import ImageProcessor, preview_takes_unmix, read_source_base
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
@@ -194,26 +212,31 @@ class RenderTask:
     interactive_scopes: Optional[frozenset[str]] = None
     # The GPU texture the canvas shows when the task starts; a preview-size frame is written elsewhere.
     displayed_output: Any = None
+    # That texture has this photo under another geometry, and the canvas can turn it. A frame of any size is then
+    # written elsewhere.
+    displayed_moved: bool = False
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
+    # A drag frame that nobody sees and nothing reports. It fills the caches for the first real one.
+    rehearsal: bool = False
     # The canvas draws from the GPU, so an HQ frame need not come back to host memory.
     canvas_on_gpu: bool = False
+    # `buffer` holds the source's own grain (features.lab.grain.holds_grain).
+    full_size: bool = False
 
 
 @dataclass(frozen=True)
-class TestStripTask:
-    """Request to print a proof mosaic off one frame: the density × grade strip, the color
-    ring-around or the paper strip. `overrides` is one ExposureConfig field-override dict per
-    patch, row-major over `grid`, unrotated — the worker assembles all four orientations.
-    `keep_tiles` also hands back every whole-frame render, which the paper strip shows full frame."""
+class ProofTask:
+    """Request to print whole frames for the proof view, one per ExposureConfig, in order. `request`
+    numbers the round: the worker drops the rest of a round that is no longer `proof_request`."""
 
     buffer: np.ndarray
     config: WorkspaceConfig
     source_hash: str
     preview_size: float
-    overrides: tuple
-    grid: tuple
+    exposures: tuple
+    request: int
     gpu_enabled: bool = True
     ir_buffer: Optional[np.ndarray] = None
     detect_buffer: Optional[np.ndarray] = None
@@ -221,30 +244,12 @@ class TestStripTask:
     cam_xyz: Optional[list] = None
     # As-shot WB multipliers, needed only when the buffer was decoded without WB.
     camera_wb: Optional[list] = None
+    gain_slices: tuple = ()
     source_orientation: int = 1
-    keep_tiles: bool = False
-
-
-@dataclass(frozen=True)
-class PickBetterTask:
-    """Request to render the Pick Better proof as three frames: the committed current edit
-    plus the two candidates the user is choosing between. `left_config` is the stronger
-    candidate, `right_config` the weaker; `current_config` is the live committed edit shown as
-    the reference above the pair. Each is rendered as a full frame, not joined."""
-
-    buffer: np.ndarray
-    source_hash: str
-    preview_size: float
-    current_config: WorkspaceConfig
-    left_config: WorkspaceConfig
-    right_config: WorkspaceConfig
-    gpu_enabled: bool = True
-    ir_buffer: Optional[np.ndarray] = None
-    detect_buffer: Optional[np.ndarray] = None
-    # Decoder XYZ->camera matrix for this source; only the transparency transfer reads it.
-    cam_xyz: Optional[list] = None
-    # As-shot WB multipliers, needed only when the buffer was decoded without WB.
-    camera_wb: Optional[list] = None
+    # `buffer` holds the source's own grain, as in RenderTask.
+    full_size: bool = False
+    # AppController.display_transform_params: the pictures come back in the display's colors.
+    display: tuple = (WORKING_COLOR_SPACE, None, None)
 
 
 @dataclass(frozen=True)
@@ -281,6 +286,8 @@ class NormalizationTask:
     detect: bool = False
     # Bounded concurrency on negpy_core's background core pool, so the live preview keeps three quarters of the CPU.
     background: bool = False
+    # Hashes of the frames to read for Auto Orient too, off the same decode (`NormalizationWorker.oriented`).
+    orient: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -313,6 +320,38 @@ class BatchAutoCropResult:
     calibrated: bool
     # Tilt and Swing Square Before Crop set before detection; None leaves the frame's own.
     keystone: Optional[tuple[float, float]] = None
+    orient_turns: int = 0
+    oriented: bool = False
+
+
+@dataclass(frozen=True)
+class BatchOrientInput:
+    """One frame and its dispatch-time settings for batch upright orientation."""
+
+    file_info: dict
+    config: WorkspaceConfig
+
+
+@dataclass(frozen=True)
+class BatchOrientTask:
+    """Request to predict upright quarter-turns across a set of frames."""
+
+    frames: list[BatchOrientInput]
+    workspace_color_space: str
+    generation: int = 0
+    background: bool = False  # as on NormalizationTask
+
+
+@dataclass(frozen=True)
+class BatchOrientResult:
+    """Predicted upright CCW quarter-turns for one frame."""
+
+    file_info: dict
+    turns_ccw: int
+    # `orientation_key` of the settings the turns were predicted on; the turns apply only on top of the same one.
+    orientation: tuple[int, bool, bool]
+    unsure: bool = False
+    failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -381,6 +420,7 @@ class PreviewLoadTask:
     protected_file_hashes: tuple[str, ...] = ()
     detect_mode: bool = False  # run process-mode detection (a white-light capture of unknown film)
     detect_source: bool = False  # measure whether the scan is of color film (ProcessConfig.source_color)
+    detect_film: bool = False  # read the film again, where that takes no second decode
     # The assembly configs travel whole rather than flattened into loose fields. They are
     # frozen and hashable, the worker rebuilt them from the pieces anyway, and a new field on
     # one of them then needs no change here or at the call site.
@@ -390,12 +430,15 @@ class PreviewLoadTask:
     flatfield_profile_id: str = ""  # per-part flat-field profile for stitch previews
     lens_corrections: LensCorrections = LensCorrections()
     lens_flatfield: FlatFieldConfig = FlatFieldConfig()
+    ice: Optional[IceSettings] = None
     demosaic: str = DemosaicMode.AUTO  # CFA interpolation for the preview decode
     half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = (
         None  # (half, split_x, crop_rect, gutter_thickness, split_axis)
     )
     # A cache warm also reads the frame's clear base with this config; None skips the read.
     base_settings: Optional[WorkspaceConfig] = None
+    # A photo loaded for the first time: read which way up it is, off this decode (`PreviewLoadWorker.oriented`).
+    orient: Optional[BatchOrientInput] = None
 
 
 class RenderWorker(QObject):
@@ -406,9 +449,8 @@ class RenderWorker(QObject):
 
     finished = pyqtSignal(object, dict)  # (ndarray|GPUTexture, metrics)
     metrics_updated = pyqtSignal(dict)  # Late-arriving metrics (histogram, etc.)
-    strip_finished = pyqtSignal(object, object, object)  # (one mosaic ndarray per quarter-turn, content_rect|None, tiles|None)
-    strip_progress = pyqtSignal(int, int)  # (patches printed, total)
-    pick_better_finished = pyqtSignal(object, object, object)  # (current, left, right ndarrays)
+    proof_frame = pyqtSignal(int, object, object)  # (request, ExposureConfig, QImages: the picture and maybe its half)
+    proof_failed = pyqtSignal(int)
     busy = pyqtSignal(str)  # a slow uncached pipeline step is starting
     error = pyqtSignal(str)
 
@@ -416,6 +458,8 @@ class RenderWorker(QObject):
         super().__init__()
         self._processor = ImageProcessor()
         self._processor.on_slow_step = self.busy.emit
+        # Written by the controller's thread, so a click ends the round before it.
+        self.proof_request = 0
 
     @property
     def processor(self) -> ImageProcessor:
@@ -427,6 +471,11 @@ class RenderWorker(QObject):
         No gc.collect: the pool eviction frees the textures and a full collection per file
         switch is dead time on the navigation path."""
         self._processor.cleanup(collect=False, retain=retain)
+
+    @pyqtSlot(str)
+    def set_ir_token(self, token: str) -> None:
+        """The infrared RAW of the frame the next renders show, so a retaken one repairs anew."""
+        self._processor.preview_ir_token = token
 
     def destroy_all(self) -> None:
         """Full teardown of processing resources."""
@@ -474,6 +523,7 @@ class RenderWorker(QObject):
                 film_base=task.film_base,
                 gain_slices=task.gain_slices + ((n, task.split_x, None, task.gutter_thickness, task.split_axis),),
                 source_orientation=task.source_orientation,
+                full_size=task.full_size,
             )
             if isinstance(out, GPUTexture):
                 out = np.ascontiguousarray(out.readback()[:, :, :3])
@@ -524,9 +574,13 @@ class RenderWorker(QObject):
                         film_base=task.film_base,
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
+                        displayed_moved=task.displayed_moved,
                         scope_lut=task.scope_lut,
                         tiled_to_texture=task.canvas_on_gpu,
+                        full_size=task.full_size,
                     )
+                if task.rehearsal:
+                    return
 
                 # CPU renders have no in-shader histogram; bin the float output here.
                 if task.readback_metrics and "histogram_raw" not in metrics and isinstance(result, np.ndarray):
@@ -578,7 +632,9 @@ class RenderWorker(QObject):
             metrics["source_hash"] = task.source_hash
             # The config these pixels ran on, so the thumbnail fingerprints what ran, not a later edit.
             # A crop-tool render shows the uncropped frame, which no config describes.
-            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, task.config)
+            found = metrics.pop("autocrop_geometry", None)
+            config = task.config if found is None or task.diptych is not None else replace(task.config, geometry=found)
+            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, config)
             metrics["ephemeral"] = task.ephemeral
             metrics["memo_key"] = task.memo_key
             metrics["compare"] = task.compare
@@ -600,94 +656,88 @@ class RenderWorker(QObject):
 
         except Exception as e:
             logger.exception("Render pipeline failed")
-            self.error.emit(str(e))
+            if not task.rehearsal:
+                self.error.emit(str(e))
 
-    @pyqtSlot(TestStripTask)
-    def build_strip(self, task: TestStripTask) -> None:
-        """Render the frame once per patch and keep only that patch.
-
-        Runs on the render thread with the canvas's own ImageProcessor, so the patches are the
-        pixels the canvas would show. Every field a proof overrides (density/grade, or the
-        color head's magenta/yellow) is absent from the analysis cache key, so the per-frame
-        metering is reused and only the exposure stage onward re-dispatches. Metrics are
-        dropped: a proof must not disturb the writeback the real render owns.
-        """
+    @pyqtSlot(ProofTask)
+    def build_proof(self, task: ProofTask) -> None:
+        """Print each version with the canvas's own ImageProcessor, so a cell shows the pixels the canvas
+        would. A large photo is repaired and averaged down once, to the size of the prints, and only its crop
+        is drawn. Only exposure fields differ, and the metering is cached without them. Metrics are dropped:
+        the real render owns the writeback."""
+        reader: Optional[DisplayReader] = None
+        coming: deque = deque()  # the versions in the reader, oldest first
+        held = self._processor.held_readings()  # a drag can start while the view is open
         try:
-            tiles = []
-            content_rect = None
-            for override in task.overrides:
-                config = replace(task.config, exposure=replace(task.config.exposure, **override))
+            if task.request != self.proof_request:
+                return
+            buffer, source_hash, config = task.buffer, task.source_hash, task.config
+            planes: dict = {"ir_buffer": task.ir_buffer, "detect_buffer": task.detect_buffer}
+            correction: dict = {
+                "gain_slices": task.gain_slices,
+                "source_orientation": task.source_orientation,
+                "full_size": task.full_size,
+            }
+            baked = self._processor.proof_source(buffer, config, source_hash, task.preview_size, **planes, **correction)
+            if baked is not None:
+                buffer, source_hash, config = baked.pixels, baked.name, baked.settings
+                planes, correction = {}, {"skip_flatfield": True, "source_baked": True, "window": baked.window}
+            todo, gpu = deque(task.exposures), task.gpu_enabled
+            while todo:
+                if task.request != self.proof_request:
+                    return
+                exposure = todo.popleft()
                 result, metrics = self._processor.run_pipeline(
-                    task.buffer,
-                    config,
-                    task.source_hash,
+                    buffer,
+                    replace(config, exposure=exposure),
+                    source_hash,
                     render_size_ref=task.preview_size,
-                    prefer_gpu=task.gpu_enabled,
+                    prefer_gpu=gpu,
                     readback_metrics=False,
-                    ir_buffer=task.ir_buffer,
-                    detect_buffer=task.detect_buffer,
                     wants_uv_grid=False,
                     cam_xyz=task.cam_xyz,
                     camera_wb=task.camera_wb,
-                    source_orientation=task.source_orientation,
+                    **planes,
+                    **correction,
                 )
+                rect = metrics.get("content_rect")
+                on_gpu = isinstance(result, GPUTexture) and not isinstance(result, RgbFrame)
+                try:
+                    if on_gpu:
+                        coming.append(exposure)
+                        if reader is None:
+                            assert self._processor.engine_gpu is not None
+                            reader = DisplayReader(self._processor.engine_gpu, get_display_lut(*task.display))
+                        reader.start(result, rect or (0, 0, result.width, result.height))
+                    # Each is read back while the GPU prints the next, except the first: the view opens on it.
+                    behind = 1 if on_gpu and todo and exposure is not task.exposures[0] else 0
+                    while reader is not None and len(coming) > behind and task.request == self.proof_request:
+                        with reader.take() as levels:
+                            pictures = [ImageConverter.from_rgb32(level) for level in levels]
+                        self.proof_frame.emit(task.request, coming.popleft(), pictures)
+                except Exception:
+                    # The GPU is gone, or has no room for the picture.
+                    logger.warning("A proof print did not come back from the GPU; the CPU prints the rest", exc_info=True)
+                    todo.extendleft(reversed(coming if on_gpu else [*coming, exposure]))
+                    coming.clear()
+                    gpu = False
+                    continue
+                if on_gpu:
+                    continue
                 if isinstance(result, GPUTexture):
-                    result = result.readback()
-                # GPU readback is rgba32float; ImageConverter.to_qimage assumes RGB888 (w*3).
-                if isinstance(result, np.ndarray) and result.ndim == 3 and result.shape[2] >= 4:
-                    result = np.ascontiguousarray(result[:, :, :3])
-                tiles.append(result)
-                if content_rect is None:
-                    content_rect = metrics.get("content_rect")
-                self.strip_progress.emit(len(tiles), len(task.overrides))
-
-            # One mosaic per quarter-turn while the tiles are still in hand: a rotated ladder
-            # needs a different slice of each render. Peak memory is unchanged, since the tiles
-            # dominate.
-            mosaics = tuple(strip_mosaic(rotate_grid(tiles, task.grid, k), proof_grid(task.grid, k)) for k in range(4))
-            # Unproofed like every other rendered buffer. The overlay proofs the mosaic through
-            # the same display LUT the canvas uses.
-            self.strip_finished.emit(mosaics, content_rect, tuple(tiles) if task.keep_tiles else None)
-
+                    result = result.read_rgb()
+                x, y, w, h = rect or (0, 0, result.shape[1], result.shape[0])
+                # A CPU frame can carry alpha, and ImageConverter.to_qimage takes RGB.
+                picture = ImageConverter.to_qimage(np.ascontiguousarray(result[y : y + h, x : x + w, :3]), *task.display)
+                self.proof_frame.emit(task.request, exposure, [picture])
         except Exception as e:
-            logger.exception("Test strip render failed")
+            logger.exception("Proof render failed")
             self.error.emit(str(e))
-
-    @pyqtSlot(PickBetterTask)
-    def build_pick_better(self, task: PickBetterTask) -> None:
-        """Render the Pick Better proof as three frames: the committed current edit plus the
-        two candidates, each a full frame at one ExposureConfig field's value. The three
-        configs differ only in the exposure stage, which the analysis cache keys on, so the
-        per-frame metering is reused. Metrics are dropped: these are proofs, and the real
-        render owns the writeback, like the test strip."""
-        try:
-            rendered = []
-            for config in (task.current_config, task.left_config, task.right_config):
-                result, _ = self._processor.run_pipeline(
-                    task.buffer,
-                    config,
-                    task.source_hash,
-                    render_size_ref=task.preview_size,
-                    prefer_gpu=task.gpu_enabled,
-                    readback_metrics=False,
-                    ir_buffer=task.ir_buffer,
-                    detect_buffer=task.detect_buffer,
-                    wants_uv_grid=False,
-                    cam_xyz=task.cam_xyz,
-                    camera_wb=task.camera_wb,
-                )
-                if isinstance(result, GPUTexture):
-                    result = result.readback()
-                if isinstance(result, np.ndarray) and result.ndim == 3 and result.shape[2] >= 4:
-                    result = np.ascontiguousarray(result[:, :, :3])
-                rendered.append(result)
-
-            current, left, right = rendered
-            self.pick_better_finished.emit(current, left, right)
-
-        except Exception as e:
-            logger.exception("Pick Better render failed")
-            self.error.emit(str(e))
+            self.proof_failed.emit(task.request)
+        finally:
+            self._processor.hold_readings(held)
+            if reader is not None:
+                reader.close()
 
 
 class ThumbnailWorker(QObject):
@@ -753,7 +803,7 @@ class ThumbnailWorker(QObject):
             self._finish()
             return
 
-        from negpy.services.assets.thumbnails import asset_thumbnail_key, get_thumbnail_worker
+        from negpy.services.assets.thumbnails import AS_THE_FILE_STANDS, asset_thumbnail_key, get_thumbnail_worker
 
         f_info = self._files[self._current]
         key = asset_thumbnail_key(f_info)
@@ -776,6 +826,9 @@ class ThumbnailWorker(QObject):
                     float(f_info.get("gutter_thickness") or 0.0),
                     str(f_info.get("process_mode") or ""),
                     split_axis=str(f_info.get("split_axis") or "x"),
+                    orientation=f_info.get("orientation") or AS_THE_FILE_STANDS,
+                    looked_at="upright" in f_info,
+                    remake=True,
                     fast_only=not self._slow_phase,
                     should_cancel=self._cancel_requested.is_set,
                 )
@@ -859,6 +912,11 @@ PREFETCH_WORKERS = min(2, max(1, APP_CONFIG.max_workers // 4))
 def _init_background_worker() -> None:
     negpy_core.set_background_thread(True)
     setattr(threading.current_thread(), "_negpy_background", True)
+
+
+def _background_limit() -> int:
+    """How many frames a pass behind the user's work reads at once."""
+    return _scaled_worker_limit(available_system_memory_bytes(), _PREVIEW_BATCH_SLOT_BYTES, min(3, max(1, APP_CONFIG.max_workers // 3)), 1)
 
 
 def _scaled_worker_limit(avail: Optional[int], per_worker_bytes: int, max_slots: int, fallback: int) -> int:
@@ -1055,7 +1113,7 @@ class AssetDiscoveryWorker(QObject):
                 logger.error(f"Discovery error for {path}: {e}")
         # Half-frame re-discovery passes both halves' identical paths, so hash once.
         discovered_paths = list(dict.fromkeys(discovered_paths))
-        # IR companions ride along with their main TIFF; they are never assets of their own.
+        # IR companions ride along with their main file; they are never assets of their own.
         discovered_paths = [p for p in discovered_paths if not is_ir_sidecar_path(p)]
 
         valid_assets = []
@@ -1345,7 +1403,7 @@ class AssetDiscoveryWorker(QObject):
         by_time = len(times) == len(ordered)
         ordered = capture_ordered(ordered, times)
 
-        # An infrared exposure shot beside a triplet (`_IR`) stays its own frame: gray, it would
+        # An infrared exposure (`_IR`) without its frame beside it never joins a triplet: gray, it would
         # classify as a channel and shift every chunk after it.
         candidates = [p for p in ordered if not os.path.splitext(os.path.basename(p))[0].lower().endswith("_ir")]
         probes = [probes_by_path.get(p) for p in candidates]
@@ -1423,6 +1481,7 @@ def _task_decode_sig(task: PreviewLoadTask) -> tuple:
         task.bake_camera_wb,
         task.lens_corrections,
         task.lens_flatfield,
+        task.ice,
         task.rgbscan,
     )
 
@@ -1431,6 +1490,7 @@ def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[t
     """The cached ``(buffer, dims, metadata)`` the prefetch of *task* leaves, or None. Never decodes."""
     if is_rgb_triplet(task.rgbscan):
         return preview_service.peek_linear_preview_rgb(
+            task.file_path,
             task.rgbscan,
             task.workspace_color_space,
             use_camera_wb=task.use_camera_wb,
@@ -1450,6 +1510,7 @@ def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[t
         bake_camera_wb=task.bake_camera_wb,
         lens_corrections=task.lens_corrections,
         lens_flatfield=task.lens_flatfield,
+        ice=task.ice,
         full_resolution=task.full_resolution,
     )
 
@@ -1506,7 +1567,7 @@ class PreviewLoadWorker(QObject):
     """
 
     # (file_path, raw, dims, source_cs, ir_preview, detected_mode, (cam_xyz, camera_wb), detect_preview, generation,
-    # source_color or None)
+    # FilmReading or None)
     finished = pyqtSignal(str, object, object, str, object, str, object, object, int, object)
     splash = pyqtSignal(str, object, object, int)  # (file_path, buffer, dims, generation) — first paint
     error = pyqtSignal(str)
@@ -1516,6 +1577,8 @@ class PreviewLoadWorker(QObject):
     # (file_path, message): the error carries no path, so badge attribution needs this
     load_failed = pyqtSignal(str, str)
     prefetch_finished = pyqtSignal(int, str)
+    # (BatchOrientResult, generation), ahead of the `finished` it belongs to.
+    oriented = pyqtSignal(object, int)
 
     def __init__(self, preview_service, state: PreviewLoadState | None = None) -> None:
         super().__init__()
@@ -1611,6 +1674,7 @@ class PreviewLoadWorker(QObject):
                         bake_camera_wb=task.bake_camera_wb,
                         lens_corrections=task.lens_corrections,
                         lens_flatfield=task.lens_flatfield,
+                        ice=task.ice,
                         full_resolution=task.full_resolution,
                     )
             # Outside the memory gate: the read holds no decode memory, and a foreground decode
@@ -1656,7 +1720,8 @@ class PreviewLoadWorker(QObject):
                     return
                 source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
                 ir_preview = metadata.get("ir_preview")
-                detected_mode, source_color = self._detect(task, raw)
+                detected_mode, film = self._detect(task, raw)
+                self._orient(task, raw, metadata, detected_mode)
                 logger.info(
                     "load-timing preview_worker_total %.0fms (stitch load->buffer) %s",
                     (time.perf_counter() - t0) * 1000,
@@ -1681,7 +1746,7 @@ class PreviewLoadWorker(QObject):
                     ),
                     metadata.get("detect_preview"),
                     task.generation,
-                    source_color,
+                    film,
                 )
                 return
             if hdr_active(task.hdr):
@@ -1703,7 +1768,8 @@ class PreviewLoadWorker(QObject):
                     return
                 source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
                 ir_preview = metadata.get("ir_preview")
-                detected_mode, source_color = self._detect(task, raw)
+                detected_mode, film = self._detect(task, raw)
+                self._orient(task, raw, metadata, detected_mode)
                 logger.info(
                     "load-timing preview_worker_total %.0fms (hdr load->buffer) %s",
                     (time.perf_counter() - t0) * 1000,
@@ -1728,7 +1794,7 @@ class PreviewLoadWorker(QObject):
                     ),
                     metadata.get("detect_preview"),
                     task.generation,
-                    source_color,
+                    film,
                 )
                 return
             if is_rgb_triplet(task.rgbscan):
@@ -1748,7 +1814,8 @@ class PreviewLoadWorker(QObject):
                     return
                 source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
                 ir_preview = metadata.get("ir_preview")
-                detected_mode, source_color = self._detect(task, raw)
+                detected_mode, film = self._detect(task, raw)
+                self._orient(task, raw, metadata, detected_mode)
                 logger.info(
                     "load-timing preview_worker_total %.0fms (rgb load->buffer) %s",
                     (time.perf_counter() - t0) * 1000,
@@ -1773,7 +1840,7 @@ class PreviewLoadWorker(QObject):
                     ),
                     metadata.get("detect_preview"),
                     task.generation,
-                    source_color,
+                    film,
                 )
                 return
             if task.use_splash and not task.full_resolution:
@@ -1793,6 +1860,7 @@ class PreviewLoadWorker(QObject):
                     bake_camera_wb=task.bake_camera_wb,
                     lens_corrections=task.lens_corrections,
                     lens_flatfield=task.lens_flatfield,
+                    ice=task.ice,
                 )
                 if not self._is_current(task):
                     return
@@ -1815,12 +1883,14 @@ class PreviewLoadWorker(QObject):
                     bake_camera_wb=task.bake_camera_wb,
                     lens_corrections=task.lens_corrections,
                     lens_flatfield=task.lens_flatfield,
+                    ice=task.ice,
                 )
                 if not self._is_current(task):
                     return
             source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
             ir_preview = metadata.get("ir_preview")
-            detected_mode, source_color = self._detect(task, raw, metadata.get("film"))
+            detected_mode, film = self._detect(task, raw, metadata.get("film"))
+            self._orient(task, raw, metadata, detected_mode)
             logger.info(
                 "load-timing preview_worker_total %.0fms (load->buffer) %s",
                 (time.perf_counter() - t0) * 1000,
@@ -1842,10 +1912,16 @@ class PreviewLoadWorker(QObject):
                     metadata.get("lens_correction"),
                     lens_decode_token(task.lens_corrections, task.lens_flatfield),
                     metadata.get("orientation", 1),
+                    (
+                        metadata.get("ice_scan"),
+                        metadata.get("ice_status", ""),
+                        metadata.get("ice_preview"),
+                        metadata.get("ice_share", 0.0),
+                    ),
                 ),
                 metadata.get("detect_preview"),
                 task.generation,
-                source_color,
+                film,
             )
         except InterruptedError:
             return
@@ -1861,32 +1937,77 @@ class PreviewLoadWorker(QObject):
             self.error.emit(message)
             self.load_failed.emit(task.file_path, message)
 
-    def _detect(self, task: PreviewLoadTask, raw, film: Optional[tuple[ProcessMode, bool]] = None) -> tuple[str, Optional[bool]]:
-        """(detected mode or "", source is color film or None), each only when the task asks for it. `film` is both, as
-        the load measured them before its white balance."""
-        if not (task.detect_mode or task.detect_source):
+    def _detect(self, task: PreviewLoadTask, raw, film: Optional[FilmReading] = None) -> tuple[str, Optional[FilmReading]]:
+        """(detected mode or "", the reading or None), each only when the task asks for it. `film` is the reading the
+        load took before its white balance."""
+        re_decode = task.use_camera_wb and film is None
+        if not (task.detect_mode or task.detect_source or (task.detect_film and not re_decode)):
             return "", None
         from negpy.features.process.logic import detect_process_and_source
 
         t0 = time.perf_counter()
         try:
-            re_decode = task.use_camera_wb and film is None
             if film is None:
                 # Camera WB hides the C41 mask, so re-decode without WB. Lean: detect downsamples.
                 film = detect_process_and_source(self._preview_service.decode_for_detection(task.file_path) if re_decode else raw)
-            mode, source_color = film
+            if is_rgb_triplet(task.rgbscan):  # its three exposures set its color balance, so a missing mask says nothing
+                film = film._replace(sure=False)
             logger.info(
                 "load-timing detect %.0fms mode=%s source_color=%s (re_decode=%s) %s",
                 (time.perf_counter() - t0) * 1000,
-                mode,
-                source_color,
+                film.mode,
+                film.source_color,
                 re_decode,
                 task.file_path,
             )
-            return (str(mode) if task.detect_mode else ""), (source_color if task.detect_source else None)
+            return (str(film.mode) if task.detect_mode else ""), (film if task.detect_source or task.detect_film else None)
         except Exception:
             logger.exception(f"Process-mode detection failed: {task.file_path}")
             return "", None
+
+    def _orient(self, task: PreviewLoadTask, raw, metadata: dict, detected_mode: str) -> None:
+        if task.orient is None:
+            return
+        frame = task.orient
+        if detected_mode:  # a fresh capture: the film type it opens with
+            frame = replace(frame, config=with_process_mode(frame.config, ProcessMode(detected_mode)))
+        self.oriented.emit(_orient_results([(frame, _predict_upright(frame, raw, metadata))])[0], task.generation)
+
+
+def _predict_upright(frame: BatchOrientInput, raw: np.ndarray, meta: dict) -> Optional[OrientPrediction]:
+    """The turns for a frame's preview decode, or None when the model is missing or fails."""
+    if not orient_model_available():
+        return None
+    try:
+        source = flatfield_source(raw, frame.config, gain_slices_for_asset(frame.file_info), orientation=meta.get("orientation", 1))
+        return predict_upright_linear(source, frame.config.geometry, frame.config.process.process_mode)
+    except Exception:
+        logger.exception("Auto Orient skipped failed frame %s", frame.file_info.get("name") or frame.file_info.get("path"))
+        return None
+
+
+def _orient_results(done: list[tuple[BatchOrientInput, Optional[OrientPrediction]]]) -> list[BatchOrientResult]:
+    """One result per frame, smoothed over the frames that have a prediction. *done* is in scan order."""
+    predicted = [(orientation_key(frame.config.geometry), pred) for frame, pred in done if pred is not None]
+    pooled = iter(
+        smooth_roll(
+            [pred for _, pred in predicted],
+            # As seen on screen: the stored rotation acts before the mirrors, so a single one reverses it.
+            rotations=[-rotation if flip_h != flip_v else rotation for (rotation, flip_h, flip_v), _ in predicted],
+            mirrors=[key[1:] for key, _ in predicted],
+        )
+    )
+    results = []
+    for frame, pred in done:
+        key = orientation_key(frame.config.geometry)
+        if pred is None:
+            results.append(BatchOrientResult(file_info=frame.file_info, turns_ccw=0, orientation=key, failed=True))
+            continue
+        smoothed = next(pooled)
+        results.append(
+            BatchOrientResult(file_info=frame.file_info, turns_ccw=int(smoothed.turns_ccw), orientation=key, unsure=smoothed.unsure)
+        )
+    return results
 
 
 def gain_slices_for_asset(file_info: dict) -> tuple:
@@ -1902,7 +2023,9 @@ def _slice_meta_planes(meta: dict, file_info: dict) -> dict:
     from negpy.services.assets.half_frame import slice_for_asset
 
     return {
-        k: np.ascontiguousarray(slice_for_asset(v, file_info)) if k in ("ir_preview", "detect_preview") and v is not None else v
+        k: np.ascontiguousarray(slice_for_asset(v, file_info))
+        if k in ("ir_preview", "detect_preview", "ice_preview") and v is not None
+        else v
         for k, v in meta.items()
     }
 
@@ -1921,6 +2044,7 @@ def _peek_asset_preview_with_meta(
         return None
     if is_rgb_triplet(config.rgbscan):
         hit = preview_service.peek_linear_preview_rgb(
+            file_info["path"],
             config.rgbscan,
             workspace_color_space,
             use_camera_wb=not effective_linear_raw(config.process),
@@ -1939,6 +2063,7 @@ def _peek_asset_preview_with_meta(
             bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
+            ice=ice_settings(config),
         )
     if hit is None:
         return None
@@ -2007,6 +2132,7 @@ def _decode_asset_preview_with_meta(
             bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
+            ice=ice_settings(config),
             **common,
         )
     return slice_for_asset(raw, file_info), _slice_meta_planes(meta, file_info)
@@ -2069,19 +2195,20 @@ class BatchAutoCropWorker(QObject):
         return _decode_asset_preview_with_meta(self._preview_service, frame.file_info, frame.config, workspace_color_space)
 
     def _frame_evidence(
-        self, index: int, frame: BatchAutoCropInput, task: BatchAutoCropTask, generation: int
-    ) -> tuple[Optional[CropEvidence], Optional[tuple[float, float]]]:
+        self, index: int, frame: BatchAutoCropInput, task: BatchAutoCropTask, generation: int, want_orient: bool = False
+    ) -> tuple[Optional[CropEvidence], Optional[tuple[float, float]], Optional[np.ndarray]]:
         """Decode and detect one frame, with the Tilt and Swing of Square Before Crop applied
-        first. (None, None) when it failed or the run was cancelled.
+        first. All None when it failed or the run was cancelled.
 
-        Only the keystone: the roll pools rotations, and the run's own deskew sets them."""
+        Only the keystone: the roll pools rotations, and the run's own deskew sets them.
+        *want_orient* adds a small copy of the picture for Orient After Crop, where that applies."""
         file_info = frame.file_info
         if self._cancel_requested(generation):
-            return None, None
+            return None, None, None
         try:
             raw, meta = self._decode(frame, task.workspace_color_space)
             if self._cancel_requested(generation):
-                return None, None
+                return None, None, None
 
             config = frame.config
             corrected = flatfield_source(raw, config, gain_slices_for_asset(file_info), orientation=meta.get("orientation", 1))
@@ -2105,19 +2232,33 @@ class BatchAutoCropWorker(QObject):
             )
             transformed = GeometryProcessor(detection_geometry).process(corrected, context)
             if self._cancel_requested(generation):
-                return None, None
+                return None, None, None
+            plane = _downsample_linear(transformed, ORIENT_PREVIEW_EDGE) if want_orient and orients_on_arm(config.geometry) else None
             evidence = detect_crop_candidate(
                 f"{index}:{file_info.get('hash', '')}",
                 transformed,
                 target_ratio=config.geometry.autocrop_ratio,
                 rebate_trim=config.geometry.autocrop_rebate_trim,
             )
-            return evidence, keystone
+            return evidence, keystone, plane
         except Exception:
             if self._cancel_requested(generation):
-                return None, None
+                return None, None, None
             logger.exception("Auto-crop all frames skipped failed frame %s", file_info.get("name") or file_info.get("path") or index)
-            return None, None
+            return None, None, None
+
+    def _orient_crop(
+        self, crop: ResolvedCrop, frame: BatchAutoCropInput, plane: Optional[np.ndarray], generation: int
+    ) -> Optional[OrientPrediction]:
+        """The orientation of one cropped frame, or None when it has no plane, failed or was cancelled."""
+        if plane is None or self._cancel_requested(generation):
+            return None
+        try:
+            sliced = _slice_normalized_rect(plane, crop.crop_rect)
+            return predict_in_film_mode(sliced, frame.config.process.process_mode, lambda mode: linear_crop_to_positive_u8(sliced, mode))
+        except Exception:
+            logger.exception("Orient After Crop skipped failed frame %s", crop.key)
+            return None
 
     @pyqtSlot(BatchAutoCropTask)
     def process(self, task: BatchAutoCropTask) -> None:
@@ -2148,14 +2289,20 @@ class BatchAutoCropWorker(QObject):
             workers = max(1, min(cap, total))
             candidates: list[Optional[CropEvidence]] = [None] * total
             keystone_by_key: dict[str, tuple[float, float]] = {}
+            orient_plane_by_key: dict[str, np.ndarray] = {}
+            want_orient = orient_model_available()
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                futures = {ex.submit(self._frame_evidence, i, frame, task, generation): i for i, frame in enumerate(task.frames)}
+                futures = {
+                    ex.submit(self._frame_evidence, i, frame, task, generation, want_orient): i for i, frame in enumerate(task.frames)
+                }
                 for done, future in enumerate(as_completed(futures), 1):
                     index = futures[future]
-                    evidence, keystone = future.result()
+                    evidence, keystone, orient_plane = future.result()
                     candidates[index] = evidence
                     if evidence is not None and keystone is not None:
                         keystone_by_key[evidence.key] = keystone
+                    if evidence is not None and orient_plane is not None:
+                        orient_plane_by_key[evidence.key] = orient_plane
                     self.progress.emit(done, total, _name(index))
 
             if self._emit_cancelled_if_requested(generation):
@@ -2163,16 +2310,47 @@ class BatchAutoCropWorker(QObject):
             evidence = [item for item in candidates if item is not None]
             source_by_key = {item.key: task.frames[i] for i, item in enumerate(candidates) if item is not None}
             evidence_by_key = {item.key: item for item in evidence}
+            frame_index_by_key = {item.key: i for i, item in enumerate(candidates) if item is not None}
             resolved = resolve_roll_crops(evidence)
             if self._emit_cancelled_if_requested(generation):
                 return
 
-            results: list[BatchAutoCropResult] = []
+            placed: list[tuple[ResolvedCrop, BatchAutoCropInput]] = []
             for crop in resolved:
                 source = source_by_key.get(crop.key)
                 if source is None:
                     logger.warning("Auto-crop all frames ignored result with unknown key %s", crop.key)
                     continue
+                placed.append((crop, source))
+
+            # `_frame_evidence` keeps a plane only for a frame Orient After Crop applies to.
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                orienting = [ex.submit(self._orient_crop, crop, src, orient_plane_by_key.get(crop.key), generation) for crop, src in placed]
+                preds = [future.result() for future in orienting]
+            if self._emit_cancelled_if_requested(generation):
+                return
+            pending_items = [(crop, source, pred) for (crop, source), pred in zip(placed, preds)]
+
+            # The roll smoothing reads its input as scan order; `resolve_roll_crops` returns portrait frames first.
+            orient_idx = sorted(
+                (i for i, (_, _, pr) in enumerate(pending_items) if pr is not None),
+                key=lambda i: frame_index_by_key[pending_items[i][0].key],
+            )
+            if len(orient_idx) > 1:
+                pooled_preds = smooth_roll(  # all of them at rotation 0 (orients_on_arm)
+                    [pending_items[i][2] for i in orient_idx],  # type: ignore[misc]
+                    mirrors=[
+                        (pending_items[i][1].config.geometry.flip_horizontal, pending_items[i][1].config.geometry.flip_vertical)
+                        for i in orient_idx
+                    ],
+                )
+                for idx, pooled_pr in zip(orient_idx, pooled_preds):
+                    c_item, s_item, _ = pending_items[idx]
+                    pending_items[idx] = (c_item, s_item, pooled_pr)
+
+            results: list[BatchAutoCropResult] = []
+            for crop, source, pred in pending_items:
+                oriented = crop.key in orient_plane_by_key  # it had its one try, found a turn or not
                 geometry = source.config.geometry
                 keystone = keystone_by_key.get(crop.key, (geometry.converge_v, geometry.converge_h))
                 turned = replace(
@@ -2191,6 +2369,8 @@ class BatchAutoCropWorker(QObject):
                         confidence=crop.confidence,
                         calibrated=crop.calibrated,
                         keystone=keystone_by_key.get(crop.key),
+                        orient_turns=0 if pred is None else pred.turns_ccw,
+                        oriented=oriented,
                     )
                 )
             self._emit_finished_unless_cancelled(generation, results)
@@ -2205,6 +2385,112 @@ class BatchAutoCropWorker(QObject):
         finally:
             cache = getattr(self._preview_service, "_cache", None)
             if hasattr(cache, "clear"):
+                cache.clear()
+
+
+class BatchOrientWorker(QObject):
+    """Predict upright 90-degree turns across a batch of frames off the UI thread."""
+
+    progress = pyqtSignal(int, int, str)
+    finished = pyqtSignal(list)
+    cancelled = pyqtSignal()
+    error = pyqtSignal(str)
+
+    def __init__(self, preview_service) -> None:
+        super().__init__()
+        self._preview_service = preview_service
+        self._cancel_lock = threading.RLock()
+        self._cancelled_generations: set[int] = set()
+        self._active_generation: int | None = None
+
+    def cancel(self, generation: int | None = None) -> None:
+        with self._cancel_lock:
+            target = self._active_generation if generation is None else generation
+            self._cancelled_generations.add(0 if target is None else int(target))
+
+    def _cancel_requested(self, generation: int) -> bool:
+        with self._cancel_lock:
+            return generation in self._cancelled_generations
+
+    def _emit_cancelled_if_requested(self, generation: int) -> bool:
+        with self._cancel_lock:
+            if generation not in self._cancelled_generations:
+                return False
+            self._cancelled_generations.discard(generation)
+            if self._active_generation == generation:
+                self._active_generation = None
+        self.cancelled.emit()
+        return True
+
+    def _orient_one(
+        self, frame: BatchOrientInput, workspace_color_space: str, generation: int, background: bool = False
+    ) -> Optional[tuple[BatchOrientInput, Optional[OrientPrediction]]]:
+        """The frame and its prediction, None in place of the prediction when it failed, or None when cancelled."""
+        if self._cancel_requested(generation):
+            return None
+        file_info = frame.file_info
+        if not orient_model_available():
+            logger.warning("The Auto Orient model is not downloaded; skipped %s", file_info.get("name") or file_info.get("path"))
+            return (frame, None)
+        try:
+            decoded = (
+                _peek_asset_preview_with_meta(self._preview_service, file_info, frame.config, workspace_color_space) if background else None
+            )
+            raw, meta = decoded or _decode_asset_preview_with_meta(
+                self._preview_service, file_info, frame.config, workspace_color_space, cache_for_navigation=not background
+            )
+        except Exception:
+            if self._cancel_requested(generation):
+                return None
+            logger.exception("Auto Orient skipped failed frame %s", file_info.get("name") or file_info.get("path"))
+            return (frame, None)
+        return None if self._cancel_requested(generation) else (frame, _predict_upright(frame, raw, meta))
+
+    @pyqtSlot(BatchOrientTask)
+    def process(self, task: BatchOrientTask) -> None:
+        generation = int(task.generation)
+        with self._cancel_lock:
+            self._active_generation = generation
+        if self._emit_cancelled_if_requested(generation):
+            return
+        total = len(task.frames)
+        workers = max(1, min(_background_limit() if task.background else APP_CONFIG.max_workers // 2, total))
+        raw_preds: list[Optional[tuple[BatchOrientInput, Optional[OrientPrediction]]]] = [None] * total
+        try:
+            with ThreadPoolExecutor(max_workers=workers, initializer=_init_background_worker if task.background else None) as ex:
+                futures = {
+                    ex.submit(self._orient_one, frame, task.workspace_color_space, generation, task.background): i
+                    for i, frame in enumerate(task.frames)
+                }
+                for done, future in enumerate(as_completed(futures), 1):
+                    idx = futures[future]
+                    raw_preds[idx] = future.result()
+                    info = task.frames[idx].file_info
+                    self.progress.emit(done, total, str(info.get("name") or info.get("path") or idx + 1))
+            if self._emit_cancelled_if_requested(generation):
+                return
+            done = [item for item in raw_preds if item is not None]
+            final_results = _orient_results(done)
+            with self._cancel_lock:
+                cancelled = generation in self._cancelled_generations
+                self._cancelled_generations.discard(generation)
+                if self._active_generation == generation:
+                    self._active_generation = None
+            if cancelled:
+                self.cancelled.emit()
+            else:
+                self.finished.emit(final_results)
+        except Exception as exc:
+            if self._emit_cancelled_if_requested(generation):
+                return
+            with self._cancel_lock:
+                if self._active_generation == generation:
+                    self._active_generation = None
+            logger.exception("Batch Auto Orient worker failure")
+            self.error.emit(str(exc))
+        finally:
+            cache = getattr(self._preview_service, "_cache", None)
+            if not task.background and hasattr(cache, "clear"):  # the background reads the previews of the open roll
                 cache.clear()
 
 
@@ -2411,7 +2697,7 @@ class ThumbnailRenderWorker(QObject):
                 readback_metrics=False,
                 wants_uv_grid=False,
                 cache_stages=False,
-                ir_buffer=meta.get("ir_preview"),
+                ir_buffer=None if meta.get("ice_status") else meta.get("ir_preview"),
                 detect_buffer=meta.get("detect_preview"),
                 cam_xyz=cam_xyz,
                 camera_wb=meta.get("camera_wb"),
@@ -2443,6 +2729,8 @@ class NormalizationWorker(QObject):
     finished = pyqtSignal(tuple, tuple, list, object)
     # Detect Scenes: the hashes of each group of frames under another light.
     detected = pyqtSignal(list)
+    # A BatchOrientResult per frame of `NormalizationTask.orient`, ahead of `finished`.
+    oriented = pyqtSignal(list)
     cancelled = pyqtSignal()
     error = pyqtSignal(str)
 
@@ -2487,15 +2775,16 @@ class NormalizationWorker(QObject):
         from negpy.features.geometry.processor import GeometryProcessor
 
         total = len(task.frames)
-        avail = available_system_memory_bytes()
         if task.background:
-            limit = _scaled_worker_limit(avail, _PREVIEW_BATCH_SLOT_BYTES, min(3, max(1, APP_CONFIG.max_workers // 3)), 1)
+            limit = _background_limit()
         else:
+            avail = available_system_memory_bytes()
             limit = _scaled_worker_limit(avail, _PREVIEW_BATCH_SLOT_BYTES, min(8, APP_CONFIG.max_workers), _DECODE_WORKERS)
         limit = max(1, min(limit, max(1, total)))
         semaphore = asyncio.Semaphore(limit)
         lock = asyncio.Lock()
         completed = 0
+        looked: dict[str, tuple[BatchOrientInput, Optional[OrientPrediction]]] = {}
 
         def _decode_for_norm(f_info: dict, params: WorkspaceConfig) -> tuple[np.ndarray, dict]:
             if task.background:
@@ -2532,6 +2821,9 @@ class NormalizationWorker(QObject):
                     # Decode with the render path's WB (use_camera_wb = not effective linear RAW):
                     # the roll bounds apply to the render-decoded image, and another WB casts it.
                     raw, decode_meta = await asyncio.to_thread(_decode_for_norm, f_info, params)
+                    if f_info["hash"] in task.orient:
+                        look = BatchOrientInput(f_info, params)
+                        looked[f_info["hash"]] = (look, await asyncio.to_thread(_predict_upright, look, raw, decode_meta))
                     # The flat field the render applies.
                     raw = await asyncio.to_thread(
                         flatfield_source,
@@ -2620,6 +2912,9 @@ class NormalizationWorker(QObject):
             if self._cancel.is_set():
                 self.cancelled.emit()
                 return
+
+            if looked:
+                self.oriented.emit(_orient_results([looked[f.file_info["hash"]] for f in task.frames if f.file_info["hash"] in looked]))
 
             valid_results = [r for r in batch_results if r is not None]
             if not valid_results:

@@ -4,14 +4,22 @@ from unittest.mock import MagicMock
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QColor, QMouseEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.sliders import CYAN_TINT, CompactSlider, KelvinSlider, clone_slider
 
 
-def _label_event(event_type, x: float, button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.LeftButton):
+def _label_event(event_type, x: float, buttons=Qt.MouseButton.LeftButton):
     pos = QPointF(x, 5.0)
-    return QMouseEvent(event_type, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)
+    return QMouseEvent(event_type, pos, pos, Qt.MouseButton.LeftButton, buttons, Qt.KeyboardModifier.NoModifier)
+
+
+def _drag_handle(slider: CompactSlider, value: float) -> None:
+    """A move of the held handle to value."""
+    bar = slider.slider
+    bar.drag_to(bar._x_from_pos(bar._pos_of(slider._to_int(value))), Qt.KeyboardModifier.NoModifier)
 
 
 def test_adjust_by_emits_change_and_commit(qapp):
@@ -66,7 +74,7 @@ def test_integer_slider_keyboard_step_is_unaffected(qapp):
     assert slider.slider.singleStep() == 5
 
 
-def test_label_scrub_debounces_value_changes(qapp):
+def test_a_drag_debounces_value_changes(qapp):
     """The handle must never wait on a render.
 
     Emitting mid-drag pulls the whole per-render UI fan-out onto the handle's own
@@ -78,21 +86,19 @@ def test_label_scrub_debounces_value_changes(qapp):
     slider.valueChanged.connect(changed)
     slider.valueCommitted.connect(committed)
 
-    press = _label_event(QEvent.Type.MouseButtonPress, 0.0)
-    move = _label_event(QEvent.Type.MouseMove, 40.0, button=Qt.MouseButton.NoButton)
-    move_again = _label_event(QEvent.Type.MouseMove, 60.0, button=Qt.MouseButton.NoButton)
-    release = _label_event(QEvent.Type.MouseButtonRelease, 60.0, buttons=Qt.MouseButton.NoButton)
-
-    assert slider.eventFilter(slider.label, press)
-    assert slider.eventFilter(slider.label, move)
-    assert slider.eventFilter(slider.label, move_again)
+    slider.resize(500, 30)
+    slider.layout().activate()
+    slider.slider.press_at(slider.slider._handle_x(), Qt.KeyboardModifier.NoModifier)
+    _drag_handle(slider, 1.2)
+    _drag_handle(slider, 1.3)
 
     changed.assert_not_called()
     assert slider.timer.isActive()
-    assert slider.value() == 1.3  # dx=60 * span/400 sensitivity
+    assert slider.value() == pytest.approx(1.3, abs=0.01)
+    live = slider.value()
 
-    assert slider.eventFilter(slider.label, release)
-    committed.assert_called_once_with(1.3)
+    slider.slider.release()
+    committed.assert_called_once_with(live)
     # The commit renders that value, so the pending frame must not fire again.
     assert not slider.timer.isActive()
 
@@ -182,25 +188,24 @@ def test_a_max_wait_frame_does_not_leak_into_the_next_gesture(qapp):
     assert changed.call_args_list == [((1.2,),), ((1.2,),)]
 
 
-def test_label_scrub_renders_on_the_max_wait_and_commits_once(qapp):
+def test_a_held_step_renders_on_the_max_wait_and_commits_once(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
     changed = MagicMock()
     committed = MagicMock()
     slider.valueChanged.connect(changed)
     slider.valueCommitted.connect(committed)
 
-    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonPress, 0.0))
-    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 40.0, button=Qt.MouseButton.NoButton))
+    bar = slider.slider
+    bar.press_at(bar._handle_x() + bar.HEIGHT, Qt.KeyboardModifier.NoModifier)
     assert slider.max_wait.isActive()
     slider.max_wait.timeout.emit()
-    changed.assert_called_once_with(1.2)
+    changed.assert_called_once_with(1.01)
 
-    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 60.0, button=Qt.MouseButton.NoButton))
-    release = _label_event(QEvent.Type.MouseButtonRelease, 60.0, buttons=Qt.MouseButton.NoButton)
-    assert slider.eventFilter(slider.label, release)
+    bar._on_repeat()
+    bar.release()
 
-    committed.assert_called_once_with(1.3)
-    changed.assert_called_once_with(1.2)
+    committed.assert_called_once_with(1.02)
+    changed.assert_called_once_with(1.01)
     assert not slider.timer.isActive() and not slider.max_wait.isActive()
     assert slider._wait_emitted is None
 
@@ -261,7 +266,7 @@ def test_kelvin_slider_mired_travel(qapp):
 
 def test_a_tinted_handle_is_gray_at_the_default_and_takes_the_color_of_its_side(qapp):
     s = CompactSlider("Cyan", -1.0, 1.0, 0.0, tint=CYAN_TINT)
-    assert s.slider.handle_fill().name().upper() == THEME.text_secondary
+    assert s.slider.handle_fill().name().upper() == THEME.text_unit
     s.setValue(-1.0)
     assert s.slider.handle_fill().name().upper() == THEME.channel_red
     s.setValue(1.0)
@@ -276,33 +281,70 @@ def test_a_tinted_handle_is_gray_at_the_default_and_takes_the_color_of_its_side(
 
 def test_the_temperature_handle_is_warm_right_of_the_default_and_cool_left_of_it(qapp):
     s = KelvinSlider("Temperature")
-    assert s.slider.handle_fill().name().upper() == THEME.text_secondary
+    assert s.slider.handle_fill().name().upper() == THEME.text_unit
     s.setValue(3000)
     assert s.slider.handle_fill().name().upper() == THEME.temp_warm
     s.setValue(12000)
     assert s.slider.handle_fill().name().upper() == THEME.temp_cool
 
 
+def _over(below: tuple[int, ...], token: str) -> tuple[int, ...]:
+    """The color of a translucent token painted on *below*."""
+    top = QColor(token)
+    return tuple(round(b + (t - b) * top.alphaF()) for b, t in zip(below, top.getRgb()[:3]))
+
+
+def _pixel(s: CompactSlider, x: float, y: float) -> tuple[int, ...]:
+    image = s.slider.grab().toImage()
+    scale = image.devicePixelRatio()
+    return image.pixelColor(int(x * scale), int(y * scale)).getRgb()[:3]
+
+
 @pytest.mark.parametrize("inverted", [False, True])
 def test_a_line_runs_from_the_default_to_the_handle(qapp, inverted):
     s = CompactSlider("Density", 0.0, 2.0, 1.0, inverted=inverted)
+    s.setStyleSheet(f"background: {THEME.bg_card};")
     s.resize(360, 21)
     s.show()
     y = s.slider.height() // 2
     middle = round(s.slider._x_from_pos(0.5))
 
-    def at(x: int) -> str:
-        return s.slider.grab().toImage().pixelColor(x, y).name().upper()
+    def at(x: int) -> tuple[int, ...]:
+        return _pixel(s, x, y)
 
-    s.setValue(1.8)
     side = -1 if inverted else 1
-    assert at(middle + side * 15) == THEME.slider_fill
-    assert at(middle - side * 15) == THEME.bg_input
+    plain = at(middle + side * 15)
+    assert plain == pytest.approx(_over(_pixel(s, middle + side * 15, y - 5), THEME.slider_line), abs=1)
+    s.setValue(1.8)
+    assert at(middle + side * 15) == pytest.approx(_over(plain, THEME.slider_fill), abs=1)
+    assert at(middle - side * 15) == plain
     s.setEnabled(False)
-    assert at(middle + side * 15) == THEME.bg_input
+    assert at(middle + side * 15) == plain
     s.setEnabled(True)
     s.setValue(1.0)
-    assert at(middle + side * 15) == THEME.bg_input
+    assert at(middle + side * 15) == plain
+
+
+def test_the_ticks_have_the_gray_of_the_line_they_are_on(qapp):
+    s = CompactSlider("Strength", 0.0, 1.0, 0.0, has_neutral=True)
+    s.resize(360, 21)
+    s.show()
+    y = s.slider.height() // 2
+    first, middle = (int(s.slider._x_from_pos(pos)) for pos in (0.0, 0.5))
+
+    def ticks() -> list[bool]:
+        # Above the line, so only a tick or the handle can be there.
+        return [_pixel(s, x, y - 4) != _pixel(s, x + 12, y - 4) for x in (first, middle)]
+
+    s.setValue(0.8)
+    assert ticks() == [True, True]
+    assert _pixel(s, middle, y) == _pixel(s, middle + 12, y)
+    s.setEnabled(False)
+    assert ticks() == [False, False]
+    s.setEnabled(True)
+    s.setValue(0.5)
+    handle = s.slider.handle_fill().getRgb()[:3]
+    assert _pixel(s, middle, y - 4) == handle and _pixel(s, first, y - 4) != handle
 
 
 def test_the_line_starts_at_a_default_that_a_new_range_moved(qapp):
@@ -329,6 +371,116 @@ def test_an_edited_slider_has_a_white_name(qapp):
     assert THEME.text_hint in slider.label.styleSheet() and not slider.property("edited")
 
 
+def test_the_handle_and_the_value_are_dim_until_the_slider_changes(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+
+    def look() -> tuple[str, bool, bool]:
+        qss = slider.spin.styleSheet()
+        return slider.slider.handle_fill().name().upper(), THEME.text_hint in qss, THEME.text_primary in qss
+
+    dim, bright = (THEME.text_unit, True, False), (THEME.text_secondary, False, True)
+    assert look() == dim
+    slider.setValue(1.5)
+    assert look() == bright
+    slider.setValue(1.0)
+    assert look() == dim
+    slider.set_default(0.5)
+    assert look() == bright
+
+
+def test_a_typed_value_marks_the_slider_changed_and_keeps_the_text(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    slider.show()
+    slider.spin.setFocus()
+    slider.spin.selectAll()
+    QTest.keyClicks(slider.spin, "1.35")
+    assert slider.spin.text() == "1.35" and slider.value() == 1.35
+    assert slider.property("edited") and THEME.text_primary in slider.spin.styleSheet()
+
+
+def test_the_handle_is_dim_while_the_shown_value_is_the_default(qapp):
+    slider = CompactSlider("Grade", 50.0, 180.0, 113.0, step=1.0)
+    slider.slider.setValue(11340)
+    assert slider.spin.text() == "113" and not slider.property("edited")
+    assert slider.slider.handle_fill().name().upper() == THEME.text_unit
+
+
+def test_a_row_that_a_parent_locked_shows_its_change_when_unlocked(qapp):
+    from PyQt6.QtWidgets import QVBoxLayout, QWidget
+
+    box = QWidget()
+    s = CompactSlider("Density", 0.0, 2.0, 1.0)
+    QVBoxLayout(box).addWidget(s)
+    box.setEnabled(False)
+    s.setValue(1.5)
+    assert not s.property("edited")
+    box.setEnabled(True)
+    assert s.property("edited")
+    assert s.slider.is_moved()
+    assert THEME.mark_edited in s.label.styleSheet()
+    assert THEME.text_primary in s.spin.styleSheet()
+
+
+def test_an_advisory_stays_amber_while_the_value_changes(qapp):
+    slider = CompactSlider("Grade", 0.0, 5.0, 2.0)
+    slider.set_advisory("Too soft")
+    slider.setValue(3.0)
+    assert THEME.warn_amber in slider.spin.styleSheet()
+    slider.set_advisory("")
+    assert THEME.text_primary in slider.spin.styleSheet()
+    slider.setValue(2.0)
+    assert THEME.text_hint in slider.spin.styleSheet()
+
+
+def test_every_row_shows_its_signs_at_rest(qapp):
+    """The + is on the end where the number rises."""
+    for inverted in (False, True):
+        s = CompactSlider("Density", 0.0, 2.0, 1.0, inverted=inverted)
+        s.setStyleSheet(f"background: {THEME.bg_card};")
+        s.resize(360, 21)
+        s.show()
+        y = s.slider.height() // 2
+        left, right = s.slider.END_WIDTH // 2, s.slider.width() - s.slider.END_WIDTH // 2
+        plus, minus = (left, right) if inverted else (right, left)
+        off = _pixel(s, 0, 0)
+        assert _pixel(s, minus - 2, y) == _pixel(s, plus - 2, y) == pytest.approx(_pixel(s, plus, y - 3), abs=1) != off
+        assert _pixel(s, minus, y - 3) == off
+
+
+def test_the_pointer_brightens_both_signs_and_most_the_one_on_its_side(qapp):
+    s = CompactSlider("Density", 0.0, 2.0, 1.0)
+    s.setStyleSheet(f"background: {THEME.bg_card};")
+    s.resize(360, 21)
+    s.show()
+
+    def signs() -> list[int]:
+        y = s.slider.height() // 2
+        return [_pixel(s, x - 2, y)[0] for x in (s.slider.END_WIDTH // 2, s.slider.width() - s.slider.END_WIDTH // 2)]
+
+    rest = signs()
+    s.slider.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, True)
+    near = signs()
+    assert s.slider.handle_fill().name().upper() == THEME.text_primary
+    assert near[0] == near[1] > rest[0] == rest[1]
+    s.slider._set_hover_side(1)
+    assert signs()[1] > near[1] and signs()[0] == near[0]
+    assert s.slider.handle_fill().name().upper() == THEME.text_secondary
+    s.setEnabled(False)
+    assert max(signs()) < rest[0]
+
+
+def test_the_handle_reaches_both_ends_of_the_line(qapp):
+    s = CompactSlider("Density", 0.0, 2.0, 1.0)
+    s.resize(360, 21)
+    s.show()
+    y, width = s.slider.height() // 2, s.slider.width()
+    for value, inner in ((0.0, s.slider.END_WIDTH + 1), (2.0, width - s.slider.END_WIDTH - 2)):
+        s.setValue(value)
+        handle = s.slider.handle_fill().getRgb()[:3]
+        assert _pixel(s, inner, y) == handle
+        assert _pixel(s, s.slider._handle_x() + (8 if value == 0.0 else -8), y) != handle  # 14 px wide
+
+
 def test_a_slider_with_its_own_name_color_keeps_it(qapp):
     slider = CompactSlider("R", 0.0, 2.0, 1.0, color=THEME.channel_red)
     slider.setValue(1.5)
@@ -339,12 +491,12 @@ def test_a_locked_slider_drops_its_handle_color(qapp):
     s = KelvinSlider("Temperature")
     s.resize(360, 21)
     s.show()
-    x, y = round(s.slider._handle_x()), s.slider.height() // 2
-    live = s.slider.grab().toImage().pixelColor(x, y).name()
+    x, y = s.slider._handle_x(), s.slider.height() // 2
+    live = QColor(*_pixel(s, x, y)).name()
     assert live == s.slider.handle_fill().name()
 
     s.setEnabled(False)
-    assert s.slider.grab().toImage().pixelColor(x, y).name() == THEME.border_color
+    assert QColor(*_pixel(s, x, y)).name() == THEME.border_indicator
     s.timer.stop()
 
 
@@ -534,8 +686,10 @@ def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
 
 
 def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, monkeypatch):
+    from negpy.desktop.view.widgets import sliders
     from negpy.desktop.view.widgets.sliders import _MAX_WAIT_MS
 
+    monkeypatch.setattr(sliders, "perf_counter", lambda: 10.0)
     slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
     qss_calls = []
     real_set_qss = slider.label.setStyleSheet
@@ -555,6 +709,39 @@ def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, mon
     slider.max_wait.stop()
 
 
+@pytest.mark.parametrize("since, wait", [(0.0, 16), (0.0105, 6), (0.016, 0), (5.0, 0)])
+def test_a_drag_step_waits_from_the_last_frame(qapp, monkeypatch, since, wait):
+    """Counted from the step itself, a hand moving at the same rate would lose every other step."""
+    from negpy.desktop.view.widgets import sliders
+
+    now = 10.0
+    monkeypatch.setattr(sliders, "perf_counter", lambda: now)
+    slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
+    slider.slider.setValue(slider._to_int(1.1))
+    slider.max_wait.stop()
+    slider.max_wait.timeout.emit()
+    now += since
+    slider.slider.setValue(slider._to_int(1.2))
+    assert slider.max_wait.isActive() and slider.max_wait.interval() == wait
+    slider.timer.stop()
+    slider.max_wait.stop()
+
+
+def test_the_same_default_does_not_repaint_the_bar(qapp, monkeypatch):
+    slider, painted = CompactSlider("Print Density", 0.0, 2.0, 1.0), []
+    monkeypatch.setattr(slider.slider, "update", lambda *_: painted.append(1))
+    slider.set_default(1.4)
+    assert painted
+    painted.clear()
+    slider.set_default(1.4)
+    assert not painted
+
+    slider.set_range(0.0, 4.0)
+    painted.clear()
+    slider.set_default(2.8)  # the same place on the bar, another value
+    assert len(painted) == 1 and slider.slider.default == slider._to_int(2.8)
+
+
 def test_a_sync_during_a_mirror_drag_does_not_swallow_its_commit(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
     committed = MagicMock()
@@ -567,15 +754,42 @@ def test_a_sync_during_a_mirror_drag_does_not_swallow_its_commit(qapp):
     committed.assert_called_once_with(1.5)
 
 
-def test_a_sync_during_a_label_scrub_does_not_swallow_its_commit(qapp):
+def test_a_sync_during_a_held_step_does_not_swallow_its_commit(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
     committed = MagicMock()
     slider.valueCommitted.connect(committed)
 
-    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonPress, 0.0))
-    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 40.0))
+    bar = slider.slider
+    bar.press_at(bar._handle_x() + bar.HEIGHT, Qt.KeyboardModifier.NoModifier)
     live = slider.value()
     slider.setValue(live)
-    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonRelease, 40.0))
+    bar.release()
 
+    assert live != 1.0
     committed.assert_called_once_with(live)
+
+
+def test_the_name_does_not_move_the_slider(qapp):
+    """It shows the tooltip, and a double-click on it resets."""
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0, value=1.5)
+    slider.setToolTip("How light or dark the print is.")
+    changed, committed = MagicMock(), MagicMock()
+    slider.valueChanged.connect(changed)
+    slider.valueCommitted.connect(committed)
+    slider.resize(500, 30)
+    slider.layout().activate()
+
+    def send(kind, x, buttons=Qt.MouseButton.LeftButton):
+        QApplication.sendEvent(slider.label, _label_event(kind, x, buttons=buttons))
+
+    for end in (5.0, 60.0, 300.0):  # a click, and drags that end on the name and on the track
+        send(QEvent.Type.MouseButtonPress, 5.0)
+        send(QEvent.Type.MouseMove, end)
+        send(QEvent.Type.MouseButtonRelease, end, Qt.MouseButton.NoButton)
+    assert slider.value() == 1.5 and not slider.timer.isActive() and not slider.slider.isSliderDown()
+    changed.assert_not_called()
+    assert slider.label.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert "How light or dark" in slider.label.toolTip()
+
+    send(QEvent.Type.MouseButtonDblClick, 5.0)
+    committed.assert_called_once_with(1.0)

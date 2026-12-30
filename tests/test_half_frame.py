@@ -642,6 +642,7 @@ class TestDiptych:
     def _repo(self, rows, split=("h",)):
         repo = MagicMock()
         repo.load_file_settings_many.side_effect = lambda keys: {k: v for k, v in rows.items() if k in keys}
+        repo.load_upright_turns.return_value = {}
         repo.get_global_setting.side_effect = lambda key, default=None: list(split) if key == SPLIT_SCANS_KEY else default
         return repo
 
@@ -739,6 +740,19 @@ class TestDiptychRender:
         _, metrics = RenderWorker._render_diptych(worker, self._task(readback_metrics=True), "h")
         assert metrics["log_bounds"] == "h#1"
         assert metrics["diptych"] is True
+
+    @pytest.mark.parametrize("halves", [True, False])
+    def test_only_a_whole_print_is_named_after_the_crop_it_found(self, monkeypatch, halves):
+        from negpy.desktop.workers.render import RenderWorker
+
+        found = replace(WorkspaceConfig().geometry, fine_rotation=2.0)
+        result = np.zeros((8, 100, 3), np.float32), {"autocrop_geometry": found}
+        worker, task, names = RenderWorker(), self._task(), []
+        monkeypatch.setattr(worker, "_render_diptych", lambda *_: result)
+        monkeypatch.setattr(worker, "_processor", MagicMock(run_pipeline=lambda *_a, **_k: result))
+        worker.finished.connect(lambda _out, metrics: names.append(metrics["render_identity"][1].geometry))
+        worker.process(task if halves else replace(task, diptych=None))
+        assert names == [task.config.geometry if halves else found]
 
 
 class TestDiptychAsset:
@@ -877,9 +891,11 @@ class TestDiptychAsset:
         ctrl._measured_half_rows = {"ha#1"}
         ctrl.set_status = MagicMock()
         ctrl.load_file = MagicMock()
+        ctrl._queue_first_look = MagicMock()
 
         AppController.request_undiptych(ctrl)
 
+        ctrl._queue_first_look.assert_called_once()  # Auto Orient never saw the whole scan
         ctrl.session.repo.save_global_setting.assert_called_once_with(SPLIT_SCANS_KEY, [])
         assert [c.args[0] for c in ctrl.session.repo.delete_file_settings.call_args_list] == ["ha#1", "ha#2"]
         assert asset["diptych"] is False

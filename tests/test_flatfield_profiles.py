@@ -1,4 +1,6 @@
 import os
+import sys
+import time
 
 import numpy as np
 import pytest
@@ -84,6 +86,43 @@ def test_create_bakes_and_activates_via_provider(store_dir):
 def test_create_returns_none_when_reference_unreadable(store_dir, monkeypatch):
     monkeypatch.setattr(FlatFieldProfiles, "_bake_gain", staticmethod(lambda path: None))
     assert FlatFieldProfiles.create("rig", "/gone.dng") is None
+
+
+def test_a_profile_is_read_once_until_its_file_changes(store_dir, monkeypatch):
+    """Every frame of a roll asks for its profile each time its settings are read."""
+    pid = FlatFieldProfiles.import_gain(_gain(), name="Rig A", k1=-0.08)
+    opened = []
+    read = FlatFieldProfiles._read
+    monkeypatch.setattr(FlatFieldProfiles, "_read", staticmethod(lambda *a: opened.append(a) or read(*a)))
+
+    assert [FlatFieldProfiles.get(pid).name for _ in range(3)] == ["Rig A"] * 3
+    assert len(opened) == 1
+
+    FlatFieldProfiles._write(pid, _gain(), name="Rig B", k1=0.0, source="")
+    assert (FlatFieldProfiles.get(pid).name, FlatFieldProfiles.get(pid).k1) == ("Rig B", 0.0)
+
+    if sys.platform != "win32":  # there, ctime is when the file was made
+        time.sleep(0.02)  # Linux can stamp two changes within one clock tick alike
+        os.chmod(FlatFieldProfiles._path_for_id(pid), 0o600)
+        before = len(opened)
+        FlatFieldProfiles.get(pid)
+        assert len(opened) == before + 1  # its access rights changed, so it may not open any more
+
+    FlatFieldProfiles.delete(pid)
+    assert FlatFieldProfiles.get(pid) is None
+
+
+@pytest.mark.parametrize("damaged", ["", "a\0b", "\ud800"])
+def test_an_id_no_file_can_have_is_no_profile(store_dir, damaged):
+    assert FlatFieldProfiles.get(damaged) is None
+
+
+def test_a_profile_that_could_not_be_read_is_tried_again(store_dir, monkeypatch):
+    pid = FlatFieldProfiles.import_gain(_gain(), name="Rig A")
+    with monkeypatch.context() as broken:
+        broken.setattr(FlatFieldProfiles, "_read", staticmethod(lambda *a: None))
+        assert FlatFieldProfiles.get(pid) is None
+    assert FlatFieldProfiles.get(pid).name == "Rig A"
 
 
 def test_metadata_reads_do_not_require_the_gain(store_dir):

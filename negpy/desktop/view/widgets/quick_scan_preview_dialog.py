@@ -2,7 +2,7 @@
 no addressable frame adapter (Plustek: one manual holder, not a strip/roll feeder —
 see StripPreviewDialog for that case).
 
-Read after ``exec()`` via ``window()``.
+Read after ``exec()`` via ``scan_rect()``.
 """
 
 from negpy.kernel.system.i18n import tr
@@ -58,7 +58,7 @@ class QuickScanPreviewDialog(RollPreviewSignalsMixin, QDialog):
             self.preview_dpi_combo.addItem(str(dpi), dpi)
         self.preview_dpi_combo.setCurrentIndex(0)  # lowest: fastest, framing only
         self.preview_dpi_combo.setToolTip(tr("Resolution used for the preview scan"))
-        self.preview_btn = labeled_action("fa5s.eye", tr("Preview"), tr("Scan the holder at the preview resolution."))
+        self.preview_btn = labeled_action("ph.eye", tr("Preview"), tr("Scan the holder at the preview resolution."))
         self.preview_btn.clicked.connect(self._on_preview)
         layout.addLayout(field_row(tr("Preview DPI"), self.preview_dpi_combo, self.preview_btn))
 
@@ -83,7 +83,7 @@ class QuickScanPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.ok_btn.setToolTip(tr("Keep this window and return to the Scan panel"))
         self.ok_btn.clicked.connect(self.accept)
         btns.addWidget(self.ok_btn)
-        self.scan_btn = QPushButton(qta.icon("fa5s.play", color=THEME.text_primary), icon_text(tr("Scan Frame")))
+        self.scan_btn = QPushButton(qta.icon("ph.play", color=THEME.text_primary), icon_text(tr("Scan Frame")))
         self.scan_btn.setToolTip(tr("Scan now with the current settings"))
         self.scan_btn.clicked.connect(self._on_scan_clicked)
         btns.addWidget(self.scan_btn)
@@ -95,8 +95,8 @@ class QuickScanPreviewDialog(RollPreviewSignalsMixin, QDialog):
 
     # ── result getters ────────────────────────────────────────────────
 
-    def window(self):
-        return self.label.window()
+    def scan_rect(self):
+        return self.label.scan_rect()
 
     def scan_requested(self) -> bool:
         """True when the dialog was accepted via Scan Frame (start now), not Apply Window."""

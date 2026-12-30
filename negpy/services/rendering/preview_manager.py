@@ -3,6 +3,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any, Optional, Sequence, Tuple
 
 import negpy_core
@@ -14,6 +15,7 @@ from negpy.domain.types import Dimensions, ImageBuffer
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.loaders.ahd import postprocess
+from negpy.infrastructure.loaders.constants import camera_ir_path
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
@@ -34,6 +36,10 @@ from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.lens.models import LensCorrections
 from negpy.features.lens.logic import apply_lens, corrected_rows
+from negpy.services.rendering.camera_ir import camera_ir_token, load_camera_ir, warp_camera_ir
+from negpy.features.retouch.ice import ice_mark
+from negpy.features.retouch.models import IceSettings
+from negpy.services.rendering.ice import ice_token
 from negpy.services.rendering.lens import embedded_lens, lens_decode_token
 from negpy.features.retouch.logic import downsample_ir, preview_planes, preview_planes_of_rows
 from negpy.features.hdr.logic import apply_render_exposure, merge_providers, resolve_anchor
@@ -44,8 +50,14 @@ from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_token
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
-from negpy.features.process.logic import classify_film, detection_window, highlight_reconstruction_bright_gain, triplet_demosaic
-from negpy.features.process.models import DemosaicMode, ProcessMode
+from negpy.features.process.logic import (
+    FilmReading,
+    classify_film,
+    detection_window,
+    highlight_reconstruction_bright_gain,
+    triplet_demosaic,
+)
+from negpy.features.process.models import DemosaicMode
 from negpy.services.rendering.preview_cache import PreviewBufferCache, PreviewCacheKey, PreviewCacheUsage
 from negpy.services.rendering.prefetch_policy import PrefetchDecision, decide_prefetch
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
@@ -53,7 +65,7 @@ from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 logger = get_logger(__name__)
 
 
-def _film_of_open_raw(raw: Any, file_path: str, user_sat: Optional[int]) -> Optional[tuple[ProcessMode, bool]]:
+def _film_of_open_raw(raw: Any, file_path: str, user_sat: Optional[int]) -> Optional[FilmReading]:
     """`detect_process_and_source(decode_for_detection(file_path))` without a second read of the file, or None where
     that needs a decode of its own."""
     try:
@@ -108,6 +120,7 @@ def _preview_dims(h: int, w: int, full_resolution: bool) -> tuple[Optional[tuple
 
 def _linear_preview_key(
     file_hash: str,
+    file_path: str,
     *,
     color_space: str,
     use_camera_wb: bool,
@@ -119,6 +132,7 @@ def _linear_preview_key(
     bake_camera_wb: bool,
     lens_corrections: LensCorrections,
     lens_flatfield: FlatFieldConfig,
+    ice: Optional[IceSettings],
 ) -> PreviewCacheKey:
     """The cache key of one plain-frame linear decode; every put and lookup builds it here."""
     return PreviewCacheKey(
@@ -128,6 +142,7 @@ def _linear_preview_key(
         full_resolution=full_resolution,
         demosaic=demosaic,
         lens_token=lens_decode_token(lens_corrections, lens_flatfield),
+        ice_token=ice_token(ice),
         half=half_slice[0] if half_slice else 0,
         split_x=half_slice[1] if half_slice else 0.5,
         crop_rect=half_slice[2] if half_slice else None,
@@ -136,6 +151,7 @@ def _linear_preview_key(
         positive_decode=positive_decode,
         highlight_mode=highlight_mode,
         bake_camera_wb=bake_camera_wb,
+        ir_token=camera_ir_token(file_path),
     )
 
 
@@ -211,6 +227,12 @@ def estimate_rgb_triplet_preview_memory(
         peak = max(peak, held + temp)
         held += cached_bytes
     temporary_bytes = max(peak, held)
+    ir_path = camera_ir_path(red_path)
+    if ir_path is not None:
+        # The infrared exposure decodes last, beside the assembled frame, and leaves one plane.
+        ir_estimate = loader_factory.estimate_linear_preview_prefetch_memory(ir_path, cap_edge)
+        temporary_bytes = max(temporary_bytes, held + _channel_temp(ir_path, ir_estimate))
+        cached_bytes += cached_bytes // 3
     return PreviewMemoryEstimate(
         cached_bytes=cached_bytes,
         temporary_bytes=temporary_bytes,
@@ -305,12 +327,14 @@ class PreviewManager:
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> bool:
         """Warm one preview when its cache and system-memory budgets both admit it."""
         if not file_hash:
             return False
         key = _linear_preview_key(
             file_hash,
+            file_path,
             color_space=color_space,
             use_camera_wb=use_camera_wb,
             full_resolution=full_resolution,
@@ -321,6 +345,7 @@ class PreviewManager:
             bake_camera_wb=bake_camera_wb,
             lens_corrections=lens_corrections,
             lens_flatfield=lens_flatfield,
+            ice=ice,
         )
         if self._cache.contains(key):
             return True
@@ -343,6 +368,11 @@ class PreviewManager:
                 temporary_bytes=estimate.temporary_bytes,
                 source_dimensions=None,
             )
+
+        ir_path = camera_ir_path(file_path)
+        if ir_path is not None:
+            ir_estimate = loader_factory.estimate_linear_preview_prefetch_memory(ir_path, cap_edge)
+            estimate = replace(estimate, temporary_bytes=estimate.temporary_bytes + ir_estimate.temporary_bytes)
 
         protected_hashes = frozenset(protected_file_hashes)
         with self._reserve_prefetch_budget(key, estimate, protected_hashes, integrated_gpu) as (already_warm, decision):
@@ -378,6 +408,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             return True
 
@@ -405,6 +436,7 @@ class PreviewManager:
             workspace_color_space=color_space,
             full_resolution=full_resolution,
             demosaic=demosaic,
+            ir_token=camera_ir_token(red_path),
         )
         if self._cache.contains(key):
             return True
@@ -445,6 +477,7 @@ class PreviewManager:
 
     def peek_linear_preview_rgb(
         self,
+        red_path: str,
         rgbscan: RgbScanConfig,
         color_space: str,
         *,
@@ -463,6 +496,7 @@ class PreviewManager:
             workspace_color_space=color_space,
             full_resolution=full_resolution,
             demosaic=demosaic,
+            ir_token=camera_ir_token(red_path),
         )
         return self._cache.peek(key)
 
@@ -481,12 +515,14 @@ class PreviewManager:
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> Optional[Tuple[ImageBuffer, Dimensions, dict]]:
         """Cached ``load_linear_preview`` result, or None; never decodes or reorders the LRU. The buffer is shared."""
         if not file_hash:
             return None
         key = _linear_preview_key(
             file_hash,
+            file_path,
             color_space=color_space,
             use_camera_wb=use_camera_wb,
             full_resolution=full_resolution,
@@ -497,6 +533,7 @@ class PreviewManager:
             bake_camera_wb=bake_camera_wb,
             lens_corrections=lens_corrections,
             lens_flatfield=lens_flatfield,
+            ice=ice,
         )
         return self._cache.peek(key)
 
@@ -564,6 +601,8 @@ class PreviewManager:
         wb_override: Optional[Sequence[float]] = None,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        load_ir: bool = True,
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """
         Decode and resize a linear preview from an already-open raw object.
@@ -676,6 +715,16 @@ class PreviewManager:
         # that way.
         from_uint16 = rgb.dtype == np.uint16
         full_linear = apply_exif_orientation(np.ascontiguousarray(rgb) if from_uint16 else uint16_to_float32(rgb), orientation)
+        ir_full = metadata.get("ir")
+        # Read before the file is, so a RAW that lands during the decode misses the cache next time.
+        ir_token = camera_ir_token(file_path)
+        if ir_full is not None:
+            ir_full = apply_exif_orientation(ir_full, orientation)
+        elif load_ir:
+            # Before the lens warp and the half cut: the two shots match as the camera took them.
+            ir_full = load_camera_ir(file_path, full_linear, orientation)
+            if ir_full is not None:
+                ir_full = warp_camera_ir(ir_full, metadata, lens_corrections)
         lens = None
         if lens_corrections:
             full_linear = apply_flatfield(full_linear, lens_flatfield, orientation=orientation)
@@ -686,9 +735,9 @@ class PreviewManager:
         del rgb  # release the decode buffer before the resize/copy peak
         if should_cancel is not None and should_cancel():
             raise InterruptedError("preview load cancelled")
-        ir_full = metadata.get("ir")
-        if ir_full is not None:
-            ir_full = apply_exif_orientation(ir_full, orientation)
+        ice_change = metadata.pop("ice_change", None)
+        if ice_change is not None:
+            ice_change = apply_exif_orientation(ice_change, orientation)
 
         h_p, w_p = full_linear.shape[:2]
         # Use the pre-postprocess dims when valid, else fall back to the buffer shape.
@@ -716,6 +765,8 @@ class PreviewManager:
                 ir_full = np.ascontiguousarray(
                     slice_half(ir_full, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis)
                 )
+            if ice_change is not None:
+                ice_change = np.ascontiguousarray(ice_change[window[0] : window[1], window[2] : window[3]])
             h_p, w_p = window[1] - window[0], window[3] - window[2]
         t_resize0 = time.perf_counter()
         small_dims, vram_cap = _preview_dims(h_p, w_p, full_resolution)
@@ -759,6 +810,7 @@ class PreviewManager:
                 metadata["ir_preview"] = ir_full.astype(np.float32, copy=False)
         else:
             metadata["ir_preview"] = None
+        metadata["ice_preview"] = None if ice_change is None else ice_mark(ice_change, APP_CONFIG.preview_render_size)
         # Optical dust detection reads a min-pooled plane for the same reason the IR does;
         # only here does the full-res visible exist to pool from. None when the preview is
         # the decoded buffer itself: the pipeline pools that on its own.
@@ -781,6 +833,7 @@ class PreviewManager:
         if file_hash:
             ck = _linear_preview_key(
                 file_hash,
+                file_path,
                 color_space=color_space,
                 use_camera_wb=use_camera_wb,
                 full_resolution=full_resolution,
@@ -791,7 +844,9 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
+            ck = replace(ck, ir_token=ir_token)
             # The cache entry aliases the returned buffer, under the same read-only contract as
             # a cache hit, so there is no defensive copy. On HQ loads that copy was a large part
             # of steady RSS.
@@ -845,6 +900,8 @@ class PreviewManager:
         wb_override: Optional[Sequence[float]] = None,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        load_ir: bool = True,
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """
         Loads linear RGB, downsamples for display.
@@ -861,6 +918,7 @@ class PreviewManager:
         if file_hash and color_space is not None:
             ck = _linear_preview_key(
                 file_hash,
+                file_path,
                 color_space=color_space,
                 use_camera_wb=use_camera_wb,
                 full_resolution=full_resolution,
@@ -871,6 +929,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             hit = self._cache.get(ck)
             if hit is not None:
@@ -882,6 +941,7 @@ class PreviewManager:
             linear_raw=not use_camera_wb,
             positive_decode=positive_decode,
             preview_max_edge=None if full_resolution else APP_CONFIG.preview_render_size,
+            ice=ice,
             should_cancel=should_cancel,
         )
 
@@ -891,6 +951,7 @@ class PreviewManager:
             if file_hash:
                 ck = _linear_preview_key(
                     file_hash,
+                    file_path,
                     color_space=color_space,
                     use_camera_wb=use_camera_wb,
                     full_resolution=full_resolution,
@@ -901,6 +962,7 @@ class PreviewManager:
                     bake_camera_wb=bake_camera_wb,
                     lens_corrections=lens_corrections,
                     lens_flatfield=lens_flatfield,
+                    ice=ice,
                 )
                 hit = self._cache.get(ck)
                 if hit is not None:
@@ -929,6 +991,8 @@ class PreviewManager:
                 wb_override=wb_override,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                load_ir=load_ir,
+                ice=ice,
             )
         log(
             "load-timing load_linear_preview %.0fms (decode %.0fms + open)",
@@ -937,10 +1001,11 @@ class PreviewManager:
         )
         return out, dims, meta
 
-    def decode_for_detection(self, file_path: str) -> Optional[ImageBuffer]:
-        """No-WB linear decode for autodetect outside the preview cache."""
+    def decode_for_detection(self, file_path: str, turned: bool = False) -> Optional[ImageBuffer]:
+        """No-WB linear decode for autodetect outside the preview cache. *turned* bakes in the EXIF orientation, as
+        the preview and export decodes do; film detection reads the file as it stands."""
         try:
-            ctx_mgr, _meta = loader_factory.get_loader(
+            ctx_mgr, metadata = loader_factory.get_loader(
                 file_path,
                 linear_raw=True,
                 preview_max_edge=APP_CONFIG.preview_render_size,
@@ -962,7 +1027,8 @@ class PreviewManager:
                     demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR,
                     user_flip=0,
                 )
-            return uint16_to_float32(ensure_rgb(rgb))
+            image = uint16_to_float32(ensure_rgb(rgb))
+            return apply_exif_orientation(image, metadata.get("orientation", 1)) if turned else image
         except Exception:
             logger.exception("detection decode failed: %s", file_path)
             return None
@@ -1004,6 +1070,7 @@ class PreviewManager:
                 workspace_color_space=color_space,
                 full_resolution=full_resolution,
                 demosaic=demosaic,
+                ir_token=camera_ir_token(red_path),
             )
             hit = self._cache.get(merged_key)
             if hit is not None:
@@ -1018,7 +1085,7 @@ class PreviewManager:
 
         def _decode_channel(path: str) -> Tuple[ImageBuffer, Dimensions, dict]:
             return self.load_linear_preview(
-                path, color_space, False, full_resolution, None, demosaic=channel_demosaic, should_cancel=should_cancel
+                path, color_space, False, full_resolution, None, demosaic=channel_demosaic, should_cancel=should_cancel, load_ir=False
             )
 
         if parallel_channels and not getattr(threading.current_thread(), "_negpy_background", False):
@@ -1045,6 +1112,9 @@ class PreviewManager:
         # must never reach the capture-matrix fold downstream — not even the primary's alone.
         meta = dict(meta)
         meta["camera_wb"] = None
+        # Aligned to the assembled frame, whose place is the green exposure's.
+        if meta.get("ir_preview") is None:
+            meta["ir_preview"] = load_camera_ir(red_path, out, meta.get("orientation", 1))
         if merged_key is not None:
             # A freshly assembled buffer: the cache and the caller alias it, read-only.
             self._cache.put(
@@ -1097,6 +1167,7 @@ class PreviewManager:
                 demosaic=demosaic,
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_camera_wb,
+                ir_token=camera_ir_token(reference_path),
             )
             hit = self._cache.get(merged_key)
             if hit is not None:
@@ -1137,6 +1208,7 @@ class PreviewManager:
                     highlight_mode=highlight_mode,
                     bake_camera_wb=bake_camera_wb,
                     wb_override=bracket_wb,
+                    load_ir=False,
                 )[0],
                 dtype=np.float32,
             )
@@ -1187,6 +1259,7 @@ class PreviewManager:
         if file_hash and color_space is not None:
             token = stitch_token(stitch)
             if token:
+                ir_token = camera_ir_token(primary_path, *stitch.stitch_paths)
                 key = PreviewCacheKey(
                     file_hash=f"stitch|{file_hash}|{token}{flatfield_token(flatfield)}",
                     use_camera_wb=use_camera_wb,
@@ -1195,6 +1268,7 @@ class PreviewManager:
                     demosaic=demosaic,
                     highlight_mode=highlight_mode,
                     bake_camera_wb=bake_camera_wb,
+                    ir_token=ir_token,
                 )
                 hit = self._cache.get(key)
                 if hit is not None:
@@ -1258,6 +1332,7 @@ class PreviewManager:
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[Optional[Tuple[ImageBuffer, Dimensions]], Tuple[ImageBuffer, Dimensions, dict]]:
         """
         Open the RAW file once and return both the splash preview and the linear
@@ -1275,6 +1350,7 @@ class PreviewManager:
         if file_hash and color_space is not None:
             ck = _linear_preview_key(
                 file_hash,
+                file_path,
                 color_space=color_space,
                 use_camera_wb=use_camera_wb,
                 full_resolution=full_resolution,
@@ -1285,6 +1361,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             hit = self._cache.get(ck)
             if hit is not None:
@@ -1297,6 +1374,7 @@ class PreviewManager:
                 linear_raw=not use_camera_wb,
                 positive_decode=positive_decode,
                 preview_max_edge=None if full_resolution else APP_CONFIG.preview_render_size,
+                ice=ice,
                 should_cancel=should_cancel,
             )
         except Exception as e:
@@ -1309,6 +1387,7 @@ class PreviewManager:
             if file_hash:
                 ck = _linear_preview_key(
                     file_hash,
+                    file_path,
                     color_space=color_space,
                     use_camera_wb=use_camera_wb,
                     full_resolution=full_resolution,
@@ -1319,6 +1398,7 @@ class PreviewManager:
                     bake_camera_wb=bake_camera_wb,
                     lens_corrections=lens_corrections,
                     lens_flatfield=lens_flatfield,
+                    ice=ice,
                 )
                 hit = self._cache.get(ck)
                 if hit is not None:
@@ -1348,6 +1428,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
         log(
             "load-timing load_splash_and_linear %.0fms (decode %.0fms + open)",

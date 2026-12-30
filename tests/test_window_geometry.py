@@ -17,6 +17,7 @@ class _GeometryRepo(FakeRepo):
 
 class _GeometryWindow(MainWindow):
     retouch_delete_filter = None
+    _panel_needs_fit = False
 
     def __init__(self, repo: FakeRepo) -> None:
         QMainWindow.__init__(self)

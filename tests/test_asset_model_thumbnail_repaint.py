@@ -31,7 +31,7 @@ def test_applying_thumbnails_repaints_rather_than_reindexes() -> None:
     controller = MagicMock()
     controller.state = AppState()
     controller.state.uploaded_files = [{"name": "a.tif", "path": "/r/a.tif", "hash": "a"}]
-    controller._thumbnail_pending_correction = {}
+    controller._thumbnails_turned_unshown = set()
     controller._set_thumbnail.return_value = True
 
     AppController._apply_thumbnails(controller, {"a": object()})

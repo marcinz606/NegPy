@@ -1,7 +1,7 @@
 from negpy.kernel.system.i18n import tr
 import qtawesome as qta
-from PyQt6.QtCore import QRectF, QSize
-from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtCore import QEvent, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QMenu, QToolButton, QWidget
 
 from negpy.desktop.view.styles.theme import THEME
@@ -23,10 +23,13 @@ class OverflowBar(QWidget):
 
     OVERFLOW_W = 30
 
-    def __init__(self, *, height: int = 38, min_item: int = 36, parent=None):
+    def __init__(self, *, height: int = 38, min_item: int = 36, inset: int = 0, track: bool = False, parent=None):
+        """*track* draws the bar as a rounded track, a card's surface; without it the bar is the panel ground."""
         super().__init__(parent)
+        self._track = track
         self._height = height
         self._min_item = min_item
+        self._inset = inset
         self._items: list[tuple[QWidget, str]] = []
         self._mins: list[int] = []
         self._pinned = -1
@@ -34,9 +37,10 @@ class OverflowBar(QWidget):
         self.setFixedHeight(height)
 
         self.overflow_btn = QToolButton(self)
-        self.overflow_btn.setIcon(qta.icon("fa5s.angle-double-right", color=THEME.text_secondary))
+        self.overflow_btn.setIcon(qta.icon("ph.caret-double-right", color=THEME.text_secondary))
         self.overflow_btn.setIconSize(QSize(16, 16))
         self.overflow_btn.setToolTip(tr("More"))
+        self.overflow_btn.setAccessibleName(tr("More"))
         self.overflow_btn.setFixedHeight(height)
         self.overflow_btn.clicked.connect(self._show_overflow_menu)
         self.overflow_btn.hide()
@@ -65,10 +69,16 @@ class OverflowBar(QWidget):
         return sum(self._own_width(self._items[i][0]) or self._mins[i] for i in items)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(self._min_item + self.OVERFLOW_W, self._height)
+        return QSize(self._min_item + self.OVERFLOW_W + 2 * self._inset, self._height)
 
     def sizeHint(self) -> QSize:
-        return QSize(self._room(range(len(self._items))) or self._min_item, self._height)
+        return QSize((self._room(range(len(self._items))) or self._min_item) + 2 * self._inset, self._height)
+
+    def event(self, event) -> bool:
+        # A tab's count changed, maybe while the bar was hidden.
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            self._relayout()
+        return super().event(event)
 
     def resizeEvent(self, event) -> None:
         self._relayout()
@@ -76,37 +86,50 @@ class OverflowBar(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
+        p.fillRect(self.rect(), QColor(THEME.bg_panel))
+        if not self._track:
+            return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(THEME.border_primary), 1))
-        p.setBrush(QColor(THEME.bg_input))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_lg, THEME.radius_lg)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(THEME.bg_card))
+        side = self._inset - THEME.space_xs
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(side, 0, -side, 0), THEME.radius_xl, THEME.radius_xl)
 
-    def _visible_items(self, avail: int) -> list[int]:
+    def _visible_items(self, inner: int) -> list[int]:
         count = len(self._items)
-        if avail >= self._room(range(count)):
+        if inner >= self._room(range(count)):
             return list(range(count))
         fits = 1
-        while fits < count and self._room(range(fits + 1)) <= avail - self.OVERFLOW_W:
+        while fits < count and self._room(range(fits + 1)) <= inner - self.OVERFLOW_W:
             fits += 1
         if 0 <= self._pinned and self._pinned >= fits:
-            return list(range(fits - 1)) + [self._pinned]
+            # It can be wider than the tab it replaces.
+            kept = fits
+            while kept and self._room([*range(kept), self._pinned]) > inner - self.OVERFLOW_W:
+                kept -= 1
+            return [*range(kept), self._pinned]
         return list(range(fits))
 
     def _relayout(self) -> None:
         if not self._items:
             return
-        avail = self.width()
-        visible = self._visible_items(avail)
+        inner = max(0, self.width() - 2 * self._inset)
+        visible = self._visible_items(inner)
         self._hidden = [i for i in range(len(self._items)) if i not in visible]
 
         own = [self._own_width(self._items[i][0]) for i in visible]
-        room = avail - (self.OVERFLOW_W if self._hidden else 0) - sum(own)
+        room = inner - (self.OVERFLOW_W if self._hidden else 0) - sum(own)
         share = max(1, own.count(0))
         mins = [0 if width else self._mins[i] for i, width in zip(visible, own)]
         if room // share >= max(mins, default=0):
             mins = [0] * len(mins)
+        needs = [0 if width else self._items[i][0].sizeHint().width() for i, width in zip(visible, own)]
+        spare = (room - sum(mins)) // share
+        if any(least + spare < need for least, need, width in zip(mins, needs, own) if not width):
+            # A tab is tight, so each gets what it shows now and an equal part of the rest.
+            mins = needs
         room -= sum(mins)
-        x = 0
+        x = self._inset
         slot = 0
         for i, width, least in zip(visible, own, mins):
             if not width:
@@ -121,7 +144,7 @@ class OverflowBar(QWidget):
             self._items[i][0].hide()
 
         if self._hidden:
-            self.overflow_btn.setGeometry(max(0, avail - self.OVERFLOW_W), 0, self.OVERFLOW_W, self._height)
+            self.overflow_btn.setGeometry(max(0, self.width() - self._inset - self.OVERFLOW_W), 0, self.OVERFLOW_W, self._height)
             self.overflow_btn.show()
         else:
             self.overflow_btn.hide()

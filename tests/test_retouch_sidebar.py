@@ -4,9 +4,11 @@ from unittest.mock import MagicMock
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 
-from negpy.desktop.session import AppState
+from negpy.desktop.session import AppState, ToolMode
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
-from negpy.features.retouch.models import RetouchConfig
+from negpy.features.process.models import ProcessMode
+from negpy.features.retouch.models import IR_ICE, RetouchConfig
+from negpy.infrastructure.loaders.coolscan import ScanOrigin
 
 
 def _sidebar():
@@ -90,7 +92,7 @@ def test_manual_heal_count_label(qapp):
         retouch=RetouchConfig(manual_heal_strokes=[([[0.5, 0.5]], 5.0, 0.0, 0.0)]),
     )
     sb.sync_ui()
-    assert sb.heals_subheader.text() == "MANUAL HEAL · 1"
+    assert sb.heals_subheader.text() == "HEALS · 1"
 
 
 def test_brush_size_shows_while_optical_removal_is_on(qapp):
@@ -145,15 +147,28 @@ def test_overlay_choice_sets_the_mode_and_ir_needs_an_ir_plane(qapp):
     assert sb.overlay_btn.currentIndex() == 0, "an IR overlay with no IR plane draws nothing"
 
 
-def test_undo_and_clear_sit_on_the_manual_heal_header(qapp):
-    _, sb = _sidebar()
-    row = next(
-        lay
-        for i in range(sb.layout.count())
-        if (lay := sb.layout.itemAt(i).layout()) is not None
-        and any(lay.itemAt(j).widget() is sb.heals_subheader for j in range(lay.count()))
-    )
-    assert [row.itemAt(j).widget() for j in range(row.count())] == [sb.heals_subheader, sb.undo_btn, sb.clear_btn]
+def test_undo_and_clear_show_only_for_repairs_that_exist(qapp):
+    controller, sb = _sidebar()
+    sb.sync_ui()
+    heals = (sb.heals_subheader, sb.undo_btn, sb.clear_btn)
+    clones = (sb.clones_subheader, sb.clone_undo_btn, sb.clone_clear_btn)
+    assert all(w.isHidden() for w in heals + clones)
+
+    controller.state.config = replace(controller.state.config, retouch=RetouchConfig(manual_heal_strokes=[([[0.5, 0.5]], 5.0, 0.0, 0.0)]))
+    sb.sync_ui()
+    assert not any(w.isHidden() for w in heals)
+    assert all(w.isHidden() for w in clones)
+
+
+def test_clone_settings_show_only_while_clone_is_on(qapp):
+    controller, sb = _sidebar()
+    sb.sync_ui()
+    settings = (sb.clone_source_btn, sb.clone_match_btn, sb.clone_hint, sb.clone_strength_slider)
+    assert sb.clone_btn.isVisibleTo(sb) and not any(w.isVisibleTo(sb) for w in settings)
+
+    controller.state.active_tool = ToolMode.CLONE
+    sb.sync_ui()
+    assert all(w.isVisibleTo(sb) for w in settings)
 
 
 def test_removal_toggles_share_a_left_aligned_label_column(qapp):
@@ -202,3 +217,55 @@ def test_clone_sliders_follow_a_drag(qapp):
         QTest.mouseMove(track, QPoint(track.width() - 2, y))
         QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=QPoint(track.width() - 2, y))
         assert slider.value() == 100.0, slider.label.text()
+
+
+def _ice_state(controller, sb, readable=True, status="cleaned", **retouch):
+    controller.state.config = replace(controller.state.config, retouch=RetouchConfig(ir_dust_remove=True, **retouch))
+    controller.state.has_ir, controller.state.ice_status = True, status
+    controller.state.ice_scan = ScanOrigin(None, "", 4000) if readable else None
+    sb.sync_ui()
+
+
+def test_each_ir_method_shows_its_own_settings(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, ir_engine=IR_ICE)
+    assert sb.ir_method_btn.currentData() == IR_ICE
+    assert not sb.ice_threshold_slider.isHidden() and not sb.ice_fine_btn.isHidden()
+    assert sb.ir_threshold_slider.isHidden() and sb.ice_hint.isHidden()
+
+    _ice_state(controller, sb)
+    assert sb.ice_threshold_slider.isHidden() and sb.ice_fine_btn.isHidden()
+    assert not sb.ir_threshold_slider.isHidden() and not sb.ir_method_widget.isHidden()
+
+
+def test_a_scan_ice_cannot_read_offers_no_method(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, readable=False, status="", ir_engine=IR_ICE)
+    assert sb.ir_method_widget.isHidden() and sb.ice_threshold_slider.isHidden()
+    assert not sb.ir_threshold_slider.isHidden(), "the standard repair is what runs"
+
+
+def test_a_black_and_white_frame_offers_no_method(qapp):
+    controller, sb = _sidebar()
+    config = controller.state.config
+    controller.state.config = replace(config, process=replace(config.process, process_mode=ProcessMode.BW))
+    _ice_state(controller, sb, ir_engine=IR_ICE)
+    assert sb.ir_method_widget.isHidden() and not sb.ir_threshold_slider.isHidden()
+    controller.state.ice_scan = ScanOrigin("LS-5000", "negative", 4000)
+    sb.sync_ui()
+    assert not sb.ir_method_widget.isHidden(), "the film a Coolscan scan names wins"
+
+
+def test_a_missing_nkscan_is_said_on_the_card(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, status="missing", ir_engine=IR_ICE)
+    assert not sb.ice_hint.isHidden() and "not cleaned" in sb.ice_hint.text()
+
+
+def test_the_ice_threshold_moves_the_photo_on_release(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, ir_engine=IR_ICE)
+    sb.ice_threshold_slider.valueChanged.emit(10.0)
+    controller.apply_config.assert_not_called()
+    sb.ice_threshold_slider.valueCommitted.emit(10.0)
+    assert controller.apply_config.call_args[0][0].retouch.ice_threshold == 0.1

@@ -187,7 +187,7 @@ def test_the_roll_run_takes_the_fits_tilt_and_swing_and_leaves_rotation_to_its_o
         patch("negpy.desktop.workers.render.GeometryProcessor", Recorder),
         patch("negpy.desktop.workers.render.detect_crop_candidate", side_effect=detect),
     ):
-        evidence, keystone = worker._frame_evidence(0, frame, task, 1)
+        evidence, keystone, _plane = worker._frame_evidence(0, frame, task, 1)
 
     assert keystone == (0.5, -0.3)
     assert (geometries[0].fine_rotation, geometries[0].converge_v, geometries[0].converge_h) == (0.0, 0.5, -0.3)
@@ -199,7 +199,7 @@ def test_the_roll_run_takes_the_fits_tilt_and_swing_and_leaves_rotation_to_its_o
         patch("negpy.desktop.workers.render.squared_geometry") as fit,
         patch("negpy.desktop.workers.render.detect_crop_candidate", side_effect=detect),
     ):
-        _, keystone = worker._frame_evidence(0, replace(frame, config=hand), task, 1)
+        _, keystone, _plane = worker._frame_evidence(0, replace(frame, config=hand), task, 1)
     fit.assert_not_called()
     assert keystone is None
 

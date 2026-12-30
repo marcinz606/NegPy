@@ -6,7 +6,7 @@ from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
-from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT
+from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, bar_inks, ink_on
 from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.densitometer import zone_roman
 
@@ -35,7 +35,12 @@ class ZoneLegend(QWidget):
         self._shares: Optional[np.ndarray] = None
         self._ringed: Optional[int] = None
         self._hovered: Optional[int] = None
+        self._ground = THEME.bg_dark
         self.show_readout(True)
+
+    def set_ground(self, ground: str) -> None:
+        self._ground = ground
+        self.update()
 
     def show_readout(self, shown: bool) -> None:
         """A narrow bar drops the readout; the cell tooltips still give each share."""
@@ -72,8 +77,8 @@ class ZoneLegend(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(THEME.border_primary), 1))
-        painter.setBrush(QColor(THEME.bg_input))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(bar_inks(self._ground).track))
         painter.drawRoundedRect(QRectF(0.5, 0.5, _WEDGE_W - 1.0, self.height() - 1.0), THEME.radius_lg, THEME.radius_lg)
         font = QFont(self.font())
         font.setPixelSize(THEME.font_size_small)
@@ -96,9 +101,9 @@ class ZoneLegend(QWidget):
         painter.setFont(self._readout_font)
         text = QRectF(_WEDGE_W + THEME.space_md, 0, self.width() - _WEDGE_W - THEME.space_md, self.height())
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        painter.setPen(QColor(THEME.text_primary if share else THEME.text_hint))
+        painter.setPen(QColor(ink_on(THEME.text_primary if share else THEME.text_hint, self._ground)))
         painter.drawText(text, align, name)
-        painter.setPen(QColor(THEME.text_secondary))
+        painter.setPen(QColor(ink_on(THEME.text_secondary, self._ground)))
         painter.drawText(text.adjusted(painter.fontMetrics().horizontalAdvance(name + "  "), 0, 0, 0), align, share)
 
     def _set_hovered(self, zone: Optional[int]) -> None:

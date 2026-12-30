@@ -67,6 +67,11 @@ def tone_key_weight_np(lum: Any, e0: float, e1: float) -> Any:
     return t * t * (np.float32(3.0) - np.float32(2.0) * t)
 
 
+def _hold_zone_center(c: Dict[str, Any]) -> float:
+    """Density the Highlight Hold burn's zone centers on, for the kernels and the solve."""
+    return float(c["reference_print_density"]) + float(c["highlight_hold_zone_offset"])
+
+
 class CharacteristicCurve:
     """
     Asymmetric H&D print curve (toe-linear-shoulder) in density space — the NumPy
@@ -96,6 +101,7 @@ class CharacteristicCurve:
         preflash: float = 0.0,
         grade: float = 115.0,
         black_hold: float = 0.0,
+        highlight_hold: float = 0.0,
     ):
         c = effective_constants(paper)
         ts = float(c["toe_shoulder_strength"])
@@ -110,7 +116,9 @@ class CharacteristicCurve:
         self.gamma_width = float(c["paper_gamma_width"])
         self.zone_sh_center = float(c["reference_print_density"]) + float(c["zone_density_shadow_offset"])
         self.zone_hi_center = float(c["reference_print_density"]) + float(c["zone_density_highlight_offset"])
+        self.zone_hold_center = _hold_zone_center(c)
         self.zone_k = float(c["zone_density_sharpness"])
+        self.highlight_hold = float(highlight_hold)
         self.shadow_density = float(shadow_density)
         self.highlight_density = float(highlight_density)
         self.black_hold = float(black_hold)
@@ -148,13 +156,14 @@ class CharacteristicCurve:
                 + self.shadow_grade_delta * w_gsh * (v - self.zone_sh_center)
                 + self.highlight_grade_delta * w_ghi * (v - self.zone_hi_center)
             )
-        if self.shadow_density != 0.0 or self.highlight_density != 0.0:
+        if self.shadow_density != 0.0 or self.highlight_density != 0.0 or self.highlight_hold != 0.0:
             w_zsh = _expit(self.zone_k * (v - self.zone_sh_center))
             if self.black_hold > 0.0 and self.shadow_density < 0.0:
                 t = np.clip((self.d_max_eff - v) / self.black_hold, 0.0, 1.0)
                 w_zsh = w_zsh * t * t * (3.0 - 2.0 * t)
             w_zhi = 1.0 - _expit(self.zone_k * (v - self.zone_hi_center))
-            v = v + self.shadow_density * w_zsh + self.highlight_density * w_zhi
+            w_hold = 1.0 - _expit(self.zone_k * (v - self.zone_hold_center))
+            v = v + self.shadow_density * w_zsh + self.highlight_density * w_zhi + self.highlight_hold * w_hold
         if self.toe_stretch != 1.0 or self.shoulder_stretch != 1.0:
             v = knee_warp(v, self.v_star, self.d_min_eff, self.d_max_eff, self.toe_stretch, self.shoulder_stretch)
         v1 = self.d_min_eff + np.logaddexp(0.0, self.a_hl * (v - self.d_min_eff)) / self.a_hl
@@ -189,6 +198,7 @@ def print_curve(
     curvature: float = 0.0,
     highlight_density: Optional[float] = None,
     shadow_density: Optional[float] = None,
+    highlight_hold: float = 0.0,
 ) -> CharacteristicCurve:
     """The achromatic print curve for `exposure` at `slope`/`pivot`. Each None argument takes
     the grade-coupled, trim-free value; a per-layer trace passes its own. Single source of
@@ -199,7 +209,7 @@ def print_curve(
     default, so omitting it drew a curve the print didn't have."""
     from negpy.features.exposure.papers import effective_paper_profile
 
-    profile = effective_paper_profile(exposure.paper_profile, process_mode)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     mg = effective_midtone_gamma(profile, exposure.midtone_gamma) if midtone_gamma is None else midtone_gamma
     toe3, sh3, ts3, ss3 = print_knees(slope, exposure.toe, exposure.shoulder, paper=profile)
@@ -223,6 +233,7 @@ def print_curve(
         preflash=exposure.preflash,
         grade=exposure.grade,
         black_hold=black_hold_taper(exposure, profile),
+        highlight_hold=highlight_hold,
     )
 
 
@@ -250,7 +261,7 @@ def curve_params_from_metrics(
     """
     from negpy.features.exposure.papers import effective_paper_profile
 
-    profile = effective_paper_profile(exposure.paper_profile, process_mode)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     anchor = metrics.get("metered_anchor") if exposure.auto_exposure else None
     bounds = metrics.get("final_bounds") or metrics.get("log_bounds")
@@ -358,6 +369,7 @@ def apply_characteristic_curve(
     diffusion_range: Tuple[float, float, float] = (1.0, 1.0, 1.0),
     black_hold: float = 0.0,
     knee_stretch: Optional[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = None,
+    highlight_hold: float = 0.0,
 ) -> ImageBuffer:
     """Applies the asymmetric H&D print curve per channel in log-density space.
 
@@ -455,6 +467,8 @@ def apply_characteristic_curve(
         zone_sh_center=float(c["reference_print_density"]) + float(c["zone_density_shadow_offset"]),
         zone_hi_center=float(c["reference_print_density"]) + float(c["zone_density_highlight_offset"]),
         zone_k=float(c["zone_density_sharpness"]),
+        highlight_hold=float(highlight_hold),
+        zone_hold_center=_hold_zone_center(c),
         v_star=float(v_star),
         midtone_gamma=np.array([float(midtone_gamma) + snap_trims[ch] for ch in range(3)], dtype=np.float64),
         gamma_width=float(c["paper_gamma_width"]),
@@ -890,7 +904,7 @@ def highlight_hold_offset(
     midtone_gamma: Optional[float] = None,
 ) -> float:
     """
-    Auto Grade's soft exposure: the highlight zone burn (a highlight_density term) that
+    Auto Grade's soft exposure: the burn in the hold's own zone (highlight_hold_zone_offset) that
     lands the textured bright tail at `highlight_point` highlight_hold_density above d_min when the
     straight line would print it brighter. Solved against the kernel's own zone weight at
     that tone, so the burn stays under the shoulder. Never lifts; 0 when the tone holds.
@@ -908,8 +922,7 @@ def highlight_hold_offset(
     v_hold = _reference_linear_value(d_min, paper, target=d_min + target)
     if v >= v_hold:
         return 0.0
-    z_hi = float(c["reference_print_density"]) + float(c["zone_density_highlight_offset"])
-    w = 1.0 - _fast_sigmoid(float(c["zone_density_sharpness"]) * (v - z_hi))
+    w = 1.0 - _fast_sigmoid(float(c["zone_density_sharpness"]) * (v - _hold_zone_center(c)))
     return float(min((v_hold - v) / max(w, 1e-6), float(c["highlight_hold_max"])))
 
 
@@ -942,7 +955,7 @@ def auto_shadow_from_metrics(exposure: Any, process_mode: Optional[str], metrics
     point = metrics.get("shadow_point")
     if not exposure.auto_normalize_contrast or point is None:
         return 0.0
-    profile = effective_paper_profile(exposure.paper_profile, process_mode)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     slopes, pivots, _ = curve_params_from_metrics(exposure, process_mode, metrics)
     mg = effective_midtone_gamma(profile, exposure.midtone_gamma)
@@ -951,13 +964,16 @@ def auto_shadow_from_metrics(exposure: Any, process_mode: Optional[str], metrics
 
 def auto_highlight_from_metrics(exposure: Any, process_mode: Optional[str], metrics: Any) -> float:
     """The highlight hold burn the render applied, re-derived from the published metrics
-    (companion of curve_params_from_metrics for the chart, wedge and zone placement)."""
+    (companion of curve_params_from_metrics for the chart, wedge and zone placement).
+    With Auto Grade off, the one that Bake froze."""
     from negpy.features.exposure.papers import effective_paper_profile
 
+    if not exposure.auto_normalize_contrast:
+        return float(exposure.highlight_hold)
     point = metrics.get("highlight_point")
-    if not exposure.auto_normalize_contrast or point is None:
+    if point is None:
         return 0.0
-    profile = effective_paper_profile(exposure.paper_profile, process_mode)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     slopes, pivots, _ = curve_params_from_metrics(exposure, process_mode, metrics)
     return highlight_hold_offset(

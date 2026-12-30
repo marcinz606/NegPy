@@ -81,14 +81,14 @@ class CalibrationWindow(QDialog):
         self.capture_btn = StepCombo.of(CAPTURE_MODES, CAPTURE_MODE_TOOLTIP)
         name_row.addWidget(self.capture_btn)
         self._sensor_profile_wanted = True  # the operator's pick, kept while Trichrome shows the toggle off
-        self.sensor_profile_btn = labeled_toggle("fa5s.vials", tr("Create Sensor Crosstalk Profile"), True, SENSOR_PROFILE_TOOLTIP)
+        self.sensor_profile_btn = labeled_toggle("ph.swatches", tr("Create Sensor Crosstalk Profile"), True, SENSOR_PROFILE_TOOLTIP)
         _reserve_checked_width(self.sensor_profile_btn)
         self.sensor_profile_btn.clicked.connect(self._on_sensor_profile_clicked)
         self.capture_btn.currentIndexChanged.connect(lambda _i: self._sync_sensor_profile())
         name_row.addWidget(self.sensor_profile_btn)
         self._sync_sensor_profile()
         self.calibrate_btn = labeled_action(
-            "fa5s.crosshairs", tr("Calibrate && Save"), tr("Meter the clicked film base and save the result as this preset"), primary=True
+            "ph.gauge", tr("Calibrate && Save"), tr("Meter the clicked film base and save the result as this preset"), primary=True
         )
         name_row.addWidget(self.calibrate_btn)
         layout.addLayout(name_row)

@@ -31,6 +31,7 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.interfaces import IRepository
+from negpy.features.geometry.models import orients_on_arm
 from negpy.kernel.system.logging import get_logger
 from negpy.services.export.contact_sheet import ContactSheetService, frame_windows, tile_rect
 from negpy.services.export.contact_sheet_layout import (
@@ -64,7 +65,7 @@ from negpy.services.export.contact_sheet_marks import (
     turn_edges,
     valid_crop,
 )
-from negpy.services.film_edge.geometry import FRAME_SIZES_120, SheetFormat, film_geometry
+from negpy.services.film_edge.geometry import FRAME_SIZES_120, FilmGeometry, SheetFormat, film_geometry
 from negpy.services.export.contact_sheet_roll import (
     SheetFrame,
     SheetLook,
@@ -389,6 +390,7 @@ class ContactSheetDialog(QDialog):
         self._variant = _EDITED_TILES
         self._tile_sets: list[list[Optional[np.ndarray]]] = [[None] * len(self._frames) for _ in self._variant_frames]
         self._shape_sets: list[list[Optional[tuple[int, int]]]] = [[None] * len(self._frames) for _ in self._variant_frames]
+        self._rotation_sets: list[list[Optional[int]]] = [[None] * len(self._frames) for _ in self._variant_frames]  # as drawn
         self._tiles_done = [0] * len(self._variant_frames)
         self._generations: dict[int, int] = {}
         self._tiles = self._tile_sets[_EDITED_TILES]
@@ -431,10 +433,10 @@ class ContactSheetDialog(QDialog):
         left.addWidget(self.canvas, 1)
         nav = QHBoxLayout()
         nav.addStretch()
-        self.prev_btn = icon_button("fa5s.chevron-left", tr("Previous sheet"))
+        self.prev_btn = icon_button("ph.caret-left", tr("Previous sheet"))
         self.prev_btn.clicked.connect(lambda: self._set_page(self._page - 1))
         self.page_label = hint_label()
-        self.next_btn = icon_button("fa5s.chevron-right", tr("Next sheet"))
+        self.next_btn = icon_button("ph.caret-right", tr("Next sheet"))
         self.next_btn.clicked.connect(lambda: self._set_page(self._page + 1))
         for widget in (self.prev_btn, self.page_label, self.next_btn):
             # Keeps its height when hidden, so a drag into a second sheet does not resize the preview.
@@ -485,7 +487,7 @@ class ContactSheetDialog(QDialog):
         # Custom names a dragged or typed size; it is shown, never picked or stepped to.
         self.paper_btn.set_item_enabled(_CUSTOM_PAPER, False)
         self.paper_btn.currentIndexChanged.connect(self._on_paper_choice)
-        self.turn_btn = icon_button("fa5s.sync-alt", tr("Turn the paper (swap width and height)"))
+        self.turn_btn = icon_button("ph.arrows-clockwise", tr("Turn the paper (swap width and height)"))
         self.turn_btn.clicked.connect(lambda: self._set_paper(self._paper[1], self._paper[0], snap=False))
         col.addLayout(field_row(tr("Paper"), self.paper_btn, self.turn_btn))
 
@@ -529,13 +531,13 @@ class ContactSheetDialog(QDialog):
         col.addWidget(self.proof_label)
 
         self.pick_btn = tool_toggle(
-            "fa5s.times-circle",
+            "ph.x-circle",
             tr("Pick Frames"),
             tr("Show every frame, and click one to leave it out or put it back."),
         )
         self.pick_btn.toggled.connect(self._on_pick_toggled)
         self.mark_btn = clearable_tool_toggle(
-            "fa5s.pencil-alt",
+            "ph.pencil",
             tr("Mark Frames"),
             tr("Mark the frames on the sheet with a grease pencil, as on a darkroom contact print."),
             tr("Clear every pencil mark on these frames"),
@@ -560,7 +562,7 @@ class ContactSheetDialog(QDialog):
         col.addWidget(self.symbol_rail)
 
         self.film_edges_btn = labeled_toggle(
-            "fa5s.film",
+            "np.film-strip",
             tr("Film Edges"),
             settings.film_edges,
             tr(
@@ -569,7 +571,7 @@ class ContactSheetDialog(QDialog):
         )
         self.film_edges_btn.toggled.connect(self._on_film_edges_toggled)
         self.edge_btn = labeled_toggle(
-            "fa5s.barcode",
+            "np.barcode",
             tr("Edge Print"),
             settings.edge_print,
             tr("Print the maker's edge markings: stock name, frame numbers and the DX barcode"),
@@ -577,14 +579,14 @@ class ContactSheetDialog(QDialog):
         self.edge_btn.setEnabled(settings.film_edges)
         self.edge_btn.toggled.connect(lambda _checked: self._restyle())
         self.white_btn = labeled_toggle(
-            "fa5s.print",
+            "ph.printer",
             tr("White Paper"),
             settings.white_paper,
             tr("Print on white paper with dark labels, to save ink on a home printer"),
         )
         self.white_btn.toggled.connect(lambda _checked: self._schedule_render())
         self.label_btn = labeled_toggle(
-            "fa5s.tag", tr("Roll Label"), settings.roll_label, tr("Print the roll name, film, developer, camera and date above the strips")
+            "ph.tag", tr("Roll Label"), settings.roll_label, tr("Print the roll name, film, developer, camera and date above the strips")
         )
         self.label_btn.toggled.connect(self._on_label_toggled)
         for pair in ((self.film_edges_btn, self.edge_btn), (self.white_btn, self.label_btn)):
@@ -594,7 +596,7 @@ class ContactSheetDialog(QDialog):
                 row.addWidget(button, 1)
             col.addLayout(row)
         self.pencil_btn = labeled_toggle(
-            "fa5s.highlighter",
+            "ph.highlighter-circle",
             tr("Pencil Marks"),
             settings.pencil_marks,
             tr("Print the pencil marks on the sheet; off prints a clean sheet and keeps the marks"),
@@ -619,13 +621,13 @@ class ContactSheetDialog(QDialog):
         self.folder_edit.setPlaceholderText(self._default_dir or tr("Uses export destination"))
         self.folder_edit.setToolTip(wrap_tooltip(tr("The folder for contact sheets, or the export folder when this is empty.")))
         self.folder_edit.installEventFilter(self)
-        browse_btn = icon_button("fa5s.folder-open", tr("Choose contact sheet output folder"))
+        browse_btn = icon_button("ph.folder-open", tr("Choose contact sheet output folder"))
         browse_btn.clicked.connect(self._browse_folder)
         col.addLayout(field_row(tr("Folder"), self.folder_edit, browse_btn))
         col.addStretch()
 
         footer = QHBoxLayout()
-        self.info_btn = icon_button("fa5s.info-circle", tr("How the contact sheet is laid out"))
+        self.info_btn = icon_button("ph.info", tr("How the contact sheet is laid out"))
         self.info_btn.setVisible(has_guide(_GUIDE_KEY))
         self.info_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, tr("Contact Sheet"), self, repo=self._repo).exec())
         footer.addWidget(self.info_btn)
@@ -811,7 +813,7 @@ class ContactSheetDialog(QDialog):
         dialog = FrameCropDialog(frame.name, self._tiles[index], mark.crop, self, repo=self._repo, seed=mark.seed)
         source, generation = self._source, None
 
-        def on_tile(ready: int, _index: int, tile) -> None:
+        def on_tile(ready: int, _index: int, tile, _rotation: Optional[int] = None) -> None:
             if ready == generation and tile is not None:
                 dialog.set_tile(tile)
 
@@ -862,7 +864,7 @@ class ContactSheetDialog(QDialog):
     def _film_changed(self) -> None:
         geometry = self._geometry()
         self._look = self._look_for(self._format)
-        self._turns = [turns_for(frame, geometry, shape) if shape else 0 for frame, shape in zip(self._frames, self._tile_shapes)]
+        self._turns = self._turns_on(geometry)
         aspects = None if self.film_edges_btn.isChecked() else self._aspects(self.numbers())
         width, height = better_orientation(*self._paper, geometry, len(self.kept_frames()), self._label_on(), aspects)
         self._set_paper(width, height, snap=False)
@@ -917,13 +919,17 @@ class ContactSheetDialog(QDialog):
         self._tiles = self._tile_sets[variant]
         self._tile_shapes = self._shape_sets[variant]
         geometry = self._geometry()
-        self._turns = [turns_for(frame, geometry, shape) if shape else 0 for frame, shape in zip(self._frames, self._tile_shapes)]
+        self._turns = self._turns_on(geometry)
         self.proof_label.setText(proof.note if proofing else proof.reason)
         self.proof_label.setVisible(bool(self.proof_label.text()))
         self._request_tiles(variant)
         self._schedule_render()
 
-    def _on_tile_ready(self, generation: int, index: int, tile) -> None:
+    def _turns_on(self, geometry: FilmGeometry) -> list[int]:
+        drawn = zip(self._frames, self._tile_shapes, self._rotation_sets[self._variant])
+        return [turns_for(frame, geometry, shape, rotation) if shape else 0 for frame, shape, rotation in drawn]
+
+    def _on_tile_ready(self, generation: int, index: int, tile, rotation: Optional[int] = None) -> None:
         variant = self._generations.get(generation)
         if variant is None or not 0 <= index < len(self._frames):
             return
@@ -931,10 +937,11 @@ class ContactSheetDialog(QDialog):
         if tile is not None:
             self._tile_sets[variant][index] = tile
             self._shape_sets[variant][index] = tile.shape[:2]
+            self._rotation_sets[variant][index] = rotation
         if variant != self._variant:
             return
         if tile is not None:
-            self._turns[index] = turns_for(self._frames[index], self._geometry(), tile.shape[:2])
+            self._turns[index] = turns_for(self._frames[index], self._geometry(), tile.shape[:2], rotation)
         if not self._render_timer.isActive():
             self._render_timer.start(_REPAINT_MS)
 
@@ -976,7 +983,11 @@ class ContactSheetDialog(QDialog):
         self.next_btn.setEnabled(self._page < pages - 1)
         self.page_label.setText(tr("Sheet {value} of {pages}", value=self._page + 1, pages=pages))
         final = plan if not self.pick_btn.isChecked() else self.plan()
-        self.export_btn.setEnabled(bool(final.pages))
+        done = self._tiles_done[self._variant]
+        drawing = self._source is not None and done < len(self._frames)
+        # Orient After Crop decides while a tile is drawn how wide that frame prints.
+        waits = drawing and any(g.crop_from_auto and orients_on_arm(g) for g in (f.config.geometry for f in self.kept_frames()))
+        self.export_btn.setEnabled(bool(final.pages) and (self.film_edges_btn.isChecked() or not waits))
         if not final.pages:
             self.summary_label.setText(final.reason)
             set_hint_kind(self.summary_label, "warning")
@@ -1010,8 +1021,7 @@ class ContactSheetDialog(QDialog):
             )
         if self._left_out:
             text = tr("{summary} · {value} left out", summary=text, value=len(self._left_out))
-        done = self._tiles_done[self._variant]
-        if self._source is not None and done < len(self._frames):
+        if drawing:
             text = tr("{summary} · preview {value}/{total}", summary=text, value=done, total=len(self._frames))
         self.summary_label.setText(text)
 

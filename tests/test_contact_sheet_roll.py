@@ -295,3 +295,14 @@ def test_finding_the_auto_crop_keeps_the_print_token():
     assert _token(**square, **found) == _token(**square)
     # An angle of the frame's own is not the squaring's.
     assert _token(**square, fine_rotation=0.7) != _token(**square)
+
+
+@pytest.mark.parametrize("turn", [0, 1, 3])
+def test_storing_the_turn_of_orient_after_crop_keeps_the_print_token(turn):
+    armed = {"crop_from_auto": True, "autocrop_orient": True}
+    found = {"crop_rect": (0.1, 0.1, 0.9, 0.9), "autocrop_oriented": True, "rotation": turn}
+    assert _token(**armed, **found) == _token(**armed)
+    # Turned by hand after that, the picture lies another way.
+    assert _token(**armed, **{**found, "rotation": 2, "rotated_by_hand": True}) != _token(**armed)
+    # A frame with a turn of its own is not turned again.
+    assert _token(**armed, rotation=1) != _token(**armed)

@@ -57,6 +57,7 @@ class _PreviewService:
         bake_camera_wb=False,  # noqa: ARG002 (accepted, not asserted on)
         lens_corrections=LensCorrections(),  # noqa: ARG002 (accepted, not asserted on)
         lens_flatfield=None,  # noqa: ARG002 (accepted, not asserted on)
+        ice=None,  # noqa: ARG002 (accepted, not asserted on)
     ):
         self.linear_calls.append({"file_path": file_path, "file_hash": file_hash})
         raw = np.full((4, 6, 3), 0.5, dtype=np.float32)

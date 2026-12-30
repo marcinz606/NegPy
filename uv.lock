@@ -1,6 +1,10 @@
 version = 1
 revision = 5
 requires-python = ">=3.13"
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "platform_machine != 'arm64' or sys_platform != 'darwin'",
+]
 
 [manifest]
 members = [
@@ -154,7 +158,7 @@ wheels = [
 
 [[package]]
 name = "dimage5400"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "libusb-package", marker = "sys_platform == 'win32'" },
@@ -162,9 +166,9 @@ dependencies = [
     { name = "pyusb" },
     { name = "tifffile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/6b/f79852b37d1a57ba7a697b456cef5b7baf76ba8266c7f94efa82fc167e98/dimage5400-0.1.0.tar.gz", hash = "sha256:9d91e6de92bb29d803eebce9980ebb8214867df8b509547dab3684d691eeef56", size = 51390, upload-time = "2026-11-28T06:06:16.755Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/04/b5/39fb2e7bd66432125530e2b36744d71c2c47e71fc12d0a5674d439b9b7f7/dimage5400-0.1.1.tar.gz", hash = "sha256:bc4357e1ade6faec41473e8d0df1853c6df3573315cc755f5311499191707f4b", size = 214961, upload-time = "2026-12-28T11:01:09.892Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/34/3d3c3cefed6d162f93158aba2c1f4ae832927ff89b2112c77ae647d11014/dimage5400-0.1.0-py3-none-any.whl", hash = "sha256:9da782e265c0f3248699930545124e4d0abd041ca218d7cffceb04346f575d37", size = 47132, upload-time = "2026-11-28T06:06:15.727Z" },
+    { url = "https://files.pythonhosted.org/packages/36/f7/a76f7435b92d4b19b91c119a1d38e033316b705931d5c7c464aa9394e77b/dimage5400-0.1.1-py3-none-any.whl", hash = "sha256:4c2bcf3a2367bfd9d2c41eefa69ba99100ec5bc8976d4c0e03f4c43dd4e02a8d", size = 49832, upload-time = "2026-12-28T11:01:08.789Z" },
 ]
 
 [[package]]
@@ -368,7 +372,9 @@ dependencies = [
     { name = "jinja2" },
     { name = "negpy-core" },
     { name = "numpy" },
-    { name = "onnxruntime" },
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'arm64' or sys_platform != 'darwin'" },
+    { name = "onnxruntime", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "photo-upright" },
     { name = "piexif" },
     { name = "pillow" },
     { name = "pyqt6" },
@@ -430,15 +436,17 @@ sane = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dimage5400", marker = "extra == 'dimage5400'", specifier = "==0.1.0" },
+    { name = "dimage5400", marker = "extra == 'dimage5400'", specifier = "==0.1.1" },
     { name = "gphoto2", marker = "sys_platform != 'win32' and extra == 'camera'", specifier = ">=2.5" },
     { name = "imagecodecs", specifier = "==2026.6.6" },
     { name = "imageio", specifier = "==2.37.3" },
     { name = "jinja2", specifier = "==3.1.6" },
     { name = "negpy-core", editable = "negpy_core" },
-    { name = "nkscan", marker = "extra == 'nkscan'", specifier = ">=0.23.0" },
+    { name = "nkscan", marker = "extra == 'nkscan'", specifier = ">=0.24.0" },
     { name = "numpy", specifier = "==2.4.4" },
-    { name = "onnxruntime", specifier = "==1.23.2" },
+    { name = "onnxruntime", marker = "platform_machine != 'arm64' or sys_platform != 'darwin'", specifier = "==1.23.2" },
+    { name = "onnxruntime", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==1.32.0" },
+    { name = "photo-upright", specifier = "==0.2.0" },
     { name = "piexif", specifier = "==1.1.3" },
     { name = "pillow", specifier = "==12.2.0" },
     { name = "pyopticfilm", marker = "extra == 'plustek'", specifier = ">=1.4" },
@@ -466,8 +474,8 @@ dev = [
     { name = "ruff", specifier = "==0.14.10" },
     { name = "ty", specifier = ">=0.0.26" },
 ]
-dimage5400 = [{ name = "dimage5400", specifier = "==0.1.0" }]
-nkscan = [{ name = "nkscan", specifier = ">=0.23.0" }]
+dimage5400 = [{ name = "dimage5400", specifier = "==0.1.1" }]
+nkscan = [{ name = "nkscan", specifier = ">=0.24.0" }]
 pieusb = [{ name = "pieusb", specifier = ">=0.3.7" }]
 plustek = [{ name = "pyopticfilm", specifier = ">=1.4" }]
 sane = [{ name = "python-sane", specifier = ">=2.9" }]
@@ -485,14 +493,14 @@ requires-dist = [{ name = "numpy" }]
 
 [[package]]
 name = "nkscan"
-version = "0.23.0"
+version = "0.24.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/65/b0/3735bdf7b779d46391977115fdcf1093a5344047c50c9e707462eb0ad7dc/nkscan-0.23.0.tar.gz", hash = "sha256:ed65c3d8c0457487c3bb4e240b681f7d68ba921f03fb835f7336867af4863f1d", size = 2893191, upload-time = "2026-12-26T20:43:21.579Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/88/62/1884590a1d0a4f81bbc02f4c13418f99390f311bfb07531d623f0c5a757f/nkscan-0.24.0.tar.gz", hash = "sha256:254cb9c3aa5ff79e68d225c176c167ce762043cb34389c6b18062251242ce8d8", size = 2897587, upload-time = "2026-12-27T23:35:49.279Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/fe/fc0897d25623e15b87b288da4c0769fc56a02f1f8e7bef38d204d3b67539/nkscan-0.23.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:20d444a3c89cf78def9c2f5f2fcd5e1a472b914df60c51dd984d985a4130467a", size = 4008951, upload-time = "2026-12-26T20:43:14.766Z" },
-    { url = "https://files.pythonhosted.org/packages/70/29/b7ca4500f0cf011fae85b38508fd94d312e8052b9324b7d2b3e8ebdbb091/nkscan-0.23.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:753f27b089bddf27fb7658824938e652d6c920d9b471b1e32d339e3ecc650a7f", size = 3907492, upload-time = "2026-12-26T20:43:16.57Z" },
-    { url = "https://files.pythonhosted.org/packages/33/64/8164597e9b90251577d5ccf45456db620365609a30e4bf2929d46949b462/nkscan-0.23.0-cp313-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:0606ae5bcff96e8bee03afbccf0b0f7340b7466180073617e7b9d46c29a2a795", size = 4143387, upload-time = "2026-12-26T20:43:18.099Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/08/732253c6d4c0c1273d34512e883fd43628147ee230d7a5e352b9fba05f8b/nkscan-0.23.0-cp313-abi3-win_amd64.whl", hash = "sha256:36a39748900eecbd05fa1addb9c10b2e2d5e32c0fee453d5f189b956ee99bd48", size = 3869186, upload-time = "2026-12-26T20:43:19.507Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/76/1eebaa1db13051302bd4e8978d34b4e97d3a8fa81e9e1e45103d8ccf4dff/nkscan-0.24.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:d6a67ad4c7b49437d9b1ab99e1abfd8cdc639eefe85161fcf8b2cb6876531616", size = 4077801, upload-time = "2026-12-27T23:35:42.208Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/e5/78e852c8c1e3e65265be8a987868d2ce0726306e948ed4e8b574c92ba871/nkscan-0.24.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:68b100217fac8d320d6b10744ceac1e0f03c9acb34ee455471060ca200f76bf1", size = 3975923, upload-time = "2026-12-27T23:35:43.875Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/ba/c47382528ceb4c742eca58584cba223448a7d4737f4c861d1dcad3acab1a/nkscan-0.24.0-cp313-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:05f9b5606587fbdd15413ff1389a9524b7e3c9d0b2f14747f0d1aa6eca7ca1ab", size = 4211391, upload-time = "2026-12-27T23:35:45.548Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/bc/92ad7ba80dd4615d4c206230669ececc6bbdf9effaab6000dc31eeada6d2/nkscan-0.24.0-cp313-abi3-win_amd64.whl", hash = "sha256:6de611445d16eb69236ab4c71b30013aa3de3eff00ed140d8cba2f3feb88af8b", size = 3926737, upload-time = "2026-12-27T23:35:47.773Z" },
 ]
 
 [[package]]
@@ -549,6 +557,9 @@ wheels = [
 name = "onnxruntime"
 version = "1.23.2"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "platform_machine != 'arm64' or sys_platform != 'darwin'",
+]
 dependencies = [
     { name = "coloredlogs" },
     { name = "flatbuffers" },
@@ -565,6 +576,24 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/4a/93/aba75358133b3a941d736816dd392f687e7eab77215a6e429879080b76b6/onnxruntime-1.23.2-cp313-cp313-win_amd64.whl", hash = "sha256:1f9cc0a55349c584f083c1c076e611a7c35d5b867d5d6e6d6c823bf821978088", size = 13470276, upload-time = "2025-10-22T03:47:31.193Z" },
     { url = "https://files.pythonhosted.org/packages/7c/3d/6830fa61c69ca8e905f237001dbfc01689a4e4ab06147020a4518318881f/onnxruntime-1.23.2-cp313-cp313t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9d2385e774f46ac38f02b3a91a91e30263d41b2f1f4f26ae34805b2a9ddef466", size = 15229610, upload-time = "2025-10-22T03:46:32.239Z" },
     { url = "https://files.pythonhosted.org/packages/b6/ca/862b1e7a639460f0ca25fd5b6135fb42cf9deea86d398a92e44dfda2279d/onnxruntime-1.23.2-cp313-cp313t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e2b9233c4947907fd1818d0e581c049c41ccc39b2856cc942ff6d26317cee145", size = 17394184, upload-time = "2025-10-22T03:47:08.127Z" },
+]
+
+[[package]]
+name = "onnxruntime"
+version = "1.32.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
+dependencies = [
+    { name = "flatbuffers" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "protobuf" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f1/0c/97eb4ac42266545d7630e8231f8cc969f5c3f144d2ee6cb568ef45f81360/onnxruntime-1.32.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:27bf5dad46355a8a435c9c4e1556464d99ca834ea44e0f452909712068b8821b", size = 22518865, upload-time = "2026-11-13T11:06:28.89Z" },
+    { url = "https://files.pythonhosted.org/packages/39/d7/2aaaf8e62912c222cbda5779ffacbea026e4953682680ca3eddd41075774/onnxruntime-1.32.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:ab327b736552324af8d2a38bef5a65ed773f67184a36ff642beec7f5b4e9b03f", size = 22520362, upload-time = "2026-11-13T11:06:52.067Z" },
 ]
 
 [[package]]
@@ -601,6 +630,21 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/03/4f/2750f7f6f025a1507cd3b7218691671eecfd0bbebebe8b39aa0fe1d360b8/pefile-2024.8.26.tar.gz", hash = "sha256:3ff6c5d8b43e8c37bb6e6dd5085658d658a7a0bdcd20b6a07b1fcfc1c4e9d632", size = 76008, upload-time = "2024-08-26T20:58:38.155Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/pefile-2024.8.26-py3-none-any.whl", hash = "sha256:76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f", size = 74766, upload-time = "2024-08-26T21:01:02.632Z" },
+]
+
+[[package]]
+name = "photo-upright"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'arm64' or sys_platform != 'darwin'" },
+    { name = "onnxruntime", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "pillow" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7a/91/e33e01ee14585efcf2e902e99c8a0820407277e617b5e2512db9d1f41799/photo_upright-0.2.0.tar.gz", hash = "sha256:d8a90952cbdf9d499aeb00ca0e05dab51a2750e820325db71dc64611266ac0dc", size = 18152, upload-time = "2026-12-28T00:52:01.454Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b6/53/1026ee92828b6b1b005ebc3ccd0009414369385106ab93d36df0f095f7a6/photo_upright-0.2.0-py3-none-any.whl", hash = "sha256:a0d439507f2dc31b37826228e0610e592c1cf34f3716898be6a330b3d89a2535", size = 16867, upload-time = "2026-12-28T00:52:00.419Z" },
 ]
 
 [[package]]

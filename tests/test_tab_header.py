@@ -24,14 +24,38 @@ def test_the_state_line_reads_how_many_cards_are_edited():
     header = TabHeader("Exposure")
     header.bind([_card(2), _card(0), _card(3)])
 
-    assert header.title_label.text() == "2 of 3 cards edited"
+    assert header.state_label.text() == "2 of 3 cards edited"
+    # The tab above counts the edits themselves.
+    assert header.modified_count == 5 and header.title_label.isHidden()
 
 
 def test_the_state_line_says_so_when_nothing_is_edited():
     header = TabHeader("Exposure")
     header.bind([_card(0), _card(0)])
 
-    assert header.title_label.text() == "No cards edited"
+    assert header.state_label.text() == "No cards edited"
+
+
+def test_the_state_line_names_the_cards_this_frame_keeps_from_the_roll():
+    header = TabHeader("Roll", linked=True)
+    setup, metering, hidden = _card(1, title="Setup"), _card(0, title="Metering"), _card(0, hidden=True, title="Fade")
+    for card in (setup, metering):
+        card.set_scope_buttons(True, "roll")
+    hidden.set_scope_buttons(True, "frame")
+    header.bind([setup, metering, hidden])
+    assert header.state_label.text() == "This frame follows the roll"
+
+    metering.set_scope_buttons(True, "frame")
+    header.refresh()
+    assert header.state_label.text() == "This frame keeps its own: Metering"
+
+
+def test_the_state_line_counts_edits_where_no_roll_spans_the_frames():
+    header = TabHeader("Roll", linked=True)
+    card = _card(1)
+    card.set_scope_buttons(True, "frame", roll_enabled=False)
+    header.bind([card])
+    assert header.state_label.text() == "1 of 1 card edited"
 
 
 def test_the_state_line_tooltip_names_the_edited_cards():
@@ -39,13 +63,13 @@ def test_the_state_line_tooltip_names_the_edited_cards():
     density, paper, hidden = _card(1, title="Density"), _card(0, title="Paper"), _card(1, hidden=True, title="Toning")
     header.bind([density, paper, hidden])
 
-    assert "Edited cards: Density" in header.title_label.toolTip()
-    assert "Paper" not in header.title_label.toolTip()
-    assert "Toning" not in header.title_label.toolTip()
+    assert "Edited cards: Density" in header.state_label.toolTip()
+    assert "Paper" not in header.state_label.toolTip()
+    assert "Toning" not in header.state_label.toolTip()
 
     density.set_modified(0)
     header.refresh()
-    assert header.title_label.toolTip() == ""
+    assert header.state_label.toolTip() == ""
 
 
 def test_the_cards_button_collapses_then_expands_every_card():
@@ -219,7 +243,7 @@ def test_a_lead_toggle_opens_the_track_before_the_state_line():
     assert btn.isCheckable()
     assert not header._lead_track.isHidden()
     assert header._lead_track.isAncestorOf(btn)
-    assert header._header_row.indexOf(header._lead_track) < header._header_row.indexOf(header.title_label)
+    assert header._header_row.indexOf(header._lead_track) < header._header_row.indexOf(header.state_label)
 
 
 def test_the_lead_track_hides_while_every_mirror_source_is_hidden():
@@ -253,7 +277,7 @@ def test_auto_mirror_shares_the_tone_cards_menu_beside_pick_better():
     header = TabHeader("Exposure")
     panel = MagicMock()
     panel._pick_better_tooltip = ControlsPanel._pick_better_tooltip
-    auto = ToggleMenuButton("fa5s.magic", "", "Auto")
+    auto = ToggleMenuButton("ph.magic-wand", "", "Auto")
     density = auto.add_toggle("Auto Density", "")
     panel.tone_sidebar.auto_btn = auto
 

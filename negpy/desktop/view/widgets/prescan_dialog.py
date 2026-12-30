@@ -211,7 +211,7 @@ class PrescanCropDialog(QDialog):
 
     def accept(self) -> None:
         # Sync from widget in case the last drag did not emit.
-        rect = self._label.window()
+        rect = self._label.scan_rect()
         if rect is not None:
             self._scan_window = crop_to_scan_window(rect, mirror_x=self._prescan_mirror_x)
         self._disconnect_controller()

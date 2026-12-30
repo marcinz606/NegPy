@@ -1,5 +1,5 @@
 from negpy.kernel.system.i18n import tr
-from typing import Optional
+from typing import Optional, Sequence
 from PyQt6.QtWidgets import (
     QApplication,
     QWIDGETSIZE_MAX,
@@ -11,13 +11,26 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QStackedLayout,
+    QMenu,
 )
-from PyQt6.QtGui import QIcon
-from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
-from negpy.desktop.view.styles.templates import FIELD_LABEL_WIDTH, HEADER_HEIGHT, header_button, tool_toggle
+from PyQt6.QtGui import QFontMetrics, QIcon, QPainter
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
+from negpy.desktop.view.styles.icons import small
+from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
+    FIELD_LABEL_WIDTH,
+    HEADER_HEIGHT,
+    edit_count_width,
+    guide_button,
+    header_button,
+    labeled_action,
+    paint_edit_count,
+    tool_toggle,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import Fold
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import align_slider_columns
 import qtawesome as qta
 
@@ -25,32 +38,36 @@ import qtawesome as qta
 # control carries the reason once rather than each sidebar wording it again.
 NO_ROLL_SCOPE_HINT = tr("These frames are not one roll, so save them as a roll to give them a shared value.")
 
+_FRAME_SCOPE_TIP = tr("Frame: this card's values belong to this frame alone.")
+_ROLL_SCOPE_TIP = tr("Roll: this card follows the roll, and on a frame with its own values a menu asks which values to keep.")
+
 # Shown under each tab that has a grayed control while Flat Scan is on.
 FLAT_SCAN_HINT = tr("Flat Scan is on. The grayed controls change only the print. Turn Flat Scan off to use them.")
 
 
-def roll_revert_icon(color: str, cutout: str = THEME.bg_header) -> QIcon:
+def roll_revert_icon(color: str, cutout: str = THEME.bg_card) -> QIcon:
     """Reset to Roll's icon, shared by the section headers and the frame-wide menu items:
     the reset arrow at full height, a film frame cut into its lower right. The cut-out is
     painted in `cutout`, the color of the surface under the icon."""
-    film_offset = (0.188, 0.2)
+    film_offset = (0.2, 0.21)
     return qta.icon(
-        "fa5s.undo",
-        "fa5s.circle",
-        "fa5s.film",
+        "ph.arrow-counter-clockwise-bold",
+        "ph.circle-fill",
+        "np.film-strip-bold",
         options=[
             {"color": color, "color_disabled": THEME.text_muted},
-            {"color": cutout, "scale_factor": 0.924, "offset": film_offset},
-            {"color": color, "color_disabled": THEME.text_muted, "scale_factor": 0.66, "offset": film_offset},
+            {"color": cutout, "color_disabled": cutout, "scale_factor": 1.0, "offset": film_offset},
+            {"color": color, "color_disabled": THEME.text_muted, "scale_factor": 0.7, "offset": film_offset},
         ],
     )
 
 
 _CHEVRON = 12
+_HEADER_ACTION_HEIGHT = 22
 
 
-def _header_icon(name: str) -> QIcon:
-    return qta.icon(name, color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
+def header_icon(name: str) -> QIcon:
+    return qta.icon(small(name), color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
 
 
 class _HoldReleaseGuard(QObject):
@@ -115,9 +132,70 @@ class _HoldReleaseGuard(QObject):
         return False
 
 
+class _ScopeChoice(SegmentedChoice):
+    """Frame | Roll on a card header. A pick only asks: the card's lock decides what is lit."""
+
+    picked = pyqtSignal(str)
+
+    def __init__(self) -> None:
+        super().__init__((("", tr("Frame")), ("", tr("Roll"))), "", data=("frame", "roll"), compact=True)
+        self.setAccessibleName(tr("Frame or Roll"))
+        self.setFixedWidth(self.sizeHint().width())
+
+    def _pick(self, index: int) -> None:
+        self.picked.emit(self._data[index])
+
+
+class _StatusWord(QLabel):
+    """What a closed card holds, beside its name. In a header short of room it gives way before the
+    name does, and shows whole or not at all."""
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self.width() >= self.sizeHint().width():
+            super().paintEvent(event)
+
+
+class _Title(QLabel):
+    """A card's name, with its edit count raised after it as on a tab. text() is the name alone."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self._edits = 0
+
+    def set_edits(self, count: int) -> None:
+        if count != self._edits:
+            self._edits = count
+            self.setAccessibleName(f"{self.text()} · {count}" if count else "")
+            self.updateGeometry()
+            self.update()
+
+    def edits(self) -> int:
+        return self._edits
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return super().sizeHint() + QSize(edit_count_width(self._edits), 0)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return super().minimumSizeHint() + QSize(edit_count_width(self._edits), 0)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        # Whole or not at all: a header short of room would cut the digit.
+        if self._edits and self.width() >= self.sizeHint().width():
+            fm = self.fontMetrics()
+            x = fm.horizontalAdvance(self.text()) + THEME.space_xs / 2
+            paint_edit_count(QPainter(self), x, (self.height() - fm.height()) // 2, self._edits)
+
+
 class CollapsibleSection(QWidget):
     """
-    A simple collapsible container with a header button and configurable initial state.
+    A card: a header button over a body, which the header folds. header=False is for one named by its tab
+    alone (Basic, Library): it has no header and never folds, and the caller places info_btn. *pane* is for
+    such a body that fills its tab (Library): it lies on the panel ground, with no card surface.
+    *header_chart* is a small chart drawn on the header; HeaderChartBand places it.
     """
 
     reset_requested = pyqtSignal()
@@ -132,14 +210,17 @@ class CollapsibleSection(QWidget):
         title: str,
         expanded: bool = True,
         icon: Optional[QIcon] = None,
-        background_widget: Optional[QWidget] = None,
+        header_chart: Optional[QWidget] = None,
         info: bool = False,
         select: bool = False,
         collapsible: bool = True,
+        header: bool = True,
+        pane: bool = False,
         parent=None,
     ):
         super().__init__(parent)
         self._title_text = title
+        collapsible = collapsible and header
         self.collapsible = collapsible
         if not collapsible:
             expanded = True
@@ -150,18 +231,23 @@ class CollapsibleSection(QWidget):
 
         self.toggle_button = QPushButton()
         if collapsible:
+            self.toggle_button.setAccessibleName(self._title_text)
             self.toggle_button.setCheckable(True)
+            # A click must not leave the focus ring on the header.
+            self.toggle_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             self.toggle_button.setChecked(expanded)
             self.toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.toggle_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.toggle_button.setFixedHeight(HEADER_HEIGHT)
 
-        # Styled by the QPushButton#collapsible_header rules in modern_dark.qss. overlay="true"
-        # means the header is stacked over a preview widget, on a translucent background.
+        # Styled by the QPushButton#collapsible_header rules in modern_dark.qss.
         self.toggle_button.setObjectName("collapsible_header")
-        self.toggle_button.setProperty("overlay", "true" if background_widget else "false")
+        if not header:
+            self.toggle_button.hide()
 
         btn_layout = QHBoxLayout(self.toggle_button)
-        btn_layout.setContentsMargins(THEME.space_xl, THEME.space_lg, THEME.space_xl, THEME.space_lg)
+        btn_layout.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
         btn_layout.setSpacing(10)
         # Kept typed: toggle_button.layout() widens to QLayout | None.
         self._header_row = btn_layout
@@ -182,7 +268,7 @@ class CollapsibleSection(QWidget):
             self.icon_label.setPixmap(icon.pixmap(14, 14))
             btn_layout.addWidget(self.icon_label)
 
-        self.title_label = QLabel(self._title_text)
+        self.title_label = _Title(self._title_text)
         self.title_label.setStyleSheet(
             f"font-weight: {THEME.weight_semibold}; font-size: {THEME.font_size_header}px; letter-spacing: 0.01em; background: transparent;"
         )
@@ -193,27 +279,19 @@ class CollapsibleSection(QWidget):
         # Built by add_compare_button; shown with reset_btn.
         self.compare_btn: Optional[QPushButton] = None
 
-        self.reset_btn = header_button(_header_icon("fa5s.undo"), tr("Reset {title} to defaults", title=title))
+        self.reset_btn = header_button(header_icon("ph.arrow-counter-clockwise"), tr("Reset {title} to defaults", title=title))
         self.reset_btn.setVisible(False)
         self.reset_btn.clicked.connect(self._on_reset_clicked)
         btn_layout.addWidget(self.reset_btn)
 
-        # Hidden until set_roll_revert: most cards on most frames already follow the roll.
-        self.roll_revert_btn = header_button(roll_revert_icon(THEME.text_hint), tr("Reset {title} to the roll's settings", title=title))
-        self.roll_revert_btn.setVisible(False)
-        self.roll_revert_btn.clicked.connect(self.roll_revert_requested)
-        btn_layout.addWidget(self.roll_revert_btn)
         self.roll_revert_available = False
-
-        self._hover_btns: list[QPushButton] = []
 
         # Lazily built by set_scope_buttons(): a section owning no settings has no scope
         # to choose between.
-        self.scope_label: Optional[QLabel] = None
-        self.frame_btn: Optional[QPushButton] = None
-        self.roll_btn: Optional[QPushButton] = None
+        self.scope_choice: Optional[_ScopeChoice] = None
         self._scope = "frame"
-        self._scope_visible = False
+        self.roll_scope = ""  # "frame" | "roll", or "" where no roll spans the frames
+        self._status: Optional[_StatusWord] = None
         self.modified_count = 0
 
         # The guide button and the chevron end every header, so each card has them at the same place.
@@ -221,9 +299,10 @@ class CollapsibleSection(QWidget):
         if info:
             # Nested in the header button, like reset_btn: it eats its own clicks, so opening the help
             # does not also collapse the section.
-            self.info_btn = header_button(_header_icon("fa5s.info-circle"), tr("Open the {title} guide", title=title))
+            self.info_btn = guide_button(tr("Open the {title} guide", title=title))
             self.info_btn.clicked.connect(self.info_requested)
-            btn_layout.addWidget(self.info_btn)
+            if header:
+                btn_layout.addWidget(self.info_btn)
 
         self.chevron_label: Optional[QLabel] = None
         if collapsible:
@@ -235,25 +314,20 @@ class CollapsibleSection(QWidget):
             # The place of the chevron, so the guide button lines up with the other cards.
             btn_layout.addSpacing(_CHEVRON + btn_layout.spacing())
 
-        if background_widget:
-            background_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            header_container = QWidget()
-            header_container.setFixedHeight(HEADER_HEIGHT)
-            stacked = QStackedLayout(header_container)
-            stacked.setStackingMode(QStackedLayout.StackingMode.StackAll)
-            stacked.setContentsMargins(0, 0, 0, 0)
-            stacked.addWidget(background_widget)
-            stacked.addWidget(self.toggle_button)
-            # StackAll raises the current widget, which starts as the first one added.
-            stacked.setCurrentWidget(self.toggle_button)
-            self.main_layout.addWidget(header_container)
-        else:
-            self.main_layout.addWidget(self.toggle_button)
+        self.header_chart = header_chart
+        if header_chart is not None:
+            header_chart.setParent(self.toggle_button)
+            header_chart.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            header_chart.lower()
+        self.main_layout.addWidget(self.toggle_button)
 
         self.content_area = QFrame(self)
         self.content_area.setObjectName("collapsible_content")
+        self.content_area.setProperty("pane", pane)
+        self.content_area.setProperty("headless", not header)
         self.content_layout = QVBoxLayout(self.content_area)
-        self.content_layout.setContentsMargins(THEME.space_xl, THEME.space_sm, THEME.space_xl, THEME.space_lg)  # same inset as header
+        top = THEME.space_sm if header else THEME.space_lg if pane else CARD_RAIL
+        self.content_layout.setContentsMargins(CARD_RAIL, top, CARD_RAIL, THEME.space_sm if pane else CARD_RAIL)
         self.content_layout.setSpacing(THEME.space_sm)
         self.content_area.setVisible(expanded)
 
@@ -261,6 +335,24 @@ class CollapsibleSection(QWidget):
 
         if collapsible:
             self.toggle_button.toggled.connect(self._on_toggle)
+
+    def face(self) -> QWidget:
+        """What stands for the card on screen: its header, or its body where it has none."""
+        return self.content_area if self.toggle_button.isHidden() else self.toggle_button
+
+    def header_text_end(self) -> int:
+        """Where the title ends in the header, with room for a count while it shows none."""
+        title = self.title_label
+        counted = QFontMetrics(title.font()).horizontalAdvance(title.text()) + edit_count_width(9)
+        return title.x() + max(title.sizeHint().width(), counted) + self._header_row.spacing()
+
+    def header_buttons_width(self, with_edit_buttons: bool) -> int:
+        """What the buttons take at the header's right end. *with_edit_buttons* counts the eye and Reset while hidden."""
+        row = self._header_row
+        kept = (self.compare_btn, self.reset_btn) if with_edit_buttons else ()
+        shown = [w for i in range(row.count()) if (w := row.itemAt(i).widget()) is not None]
+        shown = [w for w in shown[shown.index(self.title_label) + 1 :] if w in kept or w.isVisibleTo(self.toggle_button)]
+        return row.contentsMargins().right() + sum(w.width() + row.spacing() for w in shown)
 
     def set_content(self, widget: QWidget) -> None:
         # Plain QWidget content is painted bg_panel by the global `QWidget {}` QSS rule, covering
@@ -277,26 +369,26 @@ class CollapsibleSection(QWidget):
         if self.chevron_label is None:
             return
         if expanded:
-            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-down", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
+            self.chevron_label.setPixmap(qta.icon("ph.caret-down-bold", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
         else:
-            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-right", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
+            self.chevron_label.setPixmap(qta.icon("ph.caret-right-bold", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
 
-    def set_modified(self, count: int) -> None:
-        """Append count to the title when non-zero and show the reset button. The count is the
-        distance from NegPy's defaults; the scope pair carries the roll state."""
+    def set_modified(self, count: int, older: bool = False) -> None:
+        """Count the edits after the title and show the reset button. The count is the
+        distance from NegPy's defaults; the scope pair carries the roll state. *older*: the card
+        prints as an older version did, which its reset also changes and which is no edit to count."""
         self.modified_count = count
-        visible = count > 0
+        visible = count > 0 or older
         self.reset_btn.setVisible(visible)
         if self.compare_btn is not None:
             self.compare_btn.setVisible(visible)
-        self.title_label.setText(f"{self._title_text} · {count}" if visible else self._title_text)
-        self._refresh_scope_stripe()
+        self.title_label.set_edits(count)
+        if self.collapsible:
+            self.toggle_button.setAccessibleName(f"{self._title_text} · {count}" if count > 0 else self._title_text)
 
     def set_roll_revert(self, available: bool) -> None:
-        """Show Reset to Roll while this frame holds something other than the roll's value
-        on this card."""
+        """Whether the roll holds a value for this card that this frame does not follow."""
         self.roll_revert_available = available
-        self.roll_revert_btn.setVisible(available)
 
     def set_selection_state(self, checked: int, total: int) -> None:
         """Reflect how many of the section's rows are on. Emits nothing."""
@@ -318,6 +410,8 @@ class CollapsibleSection(QWidget):
     def _on_toggle(self, checked: bool) -> None:
         self.content_area.setVisible(checked)
         self._update_chevron(checked)
+        if self._status is not None:
+            self._status.setVisible(not checked)
         self.expanded_changed.emit(checked)
 
     def expand(self) -> None:
@@ -329,10 +423,35 @@ class CollapsibleSection(QWidget):
             self.toggle_button.setChecked(expanded)
 
     def add_header_toggle(self, icon_name: str, tooltip: str) -> QPushButton:
-        btn = header_button(_header_icon(icon_name), tooltip)
+        btn = header_button(header_icon(icon_name), tooltip)
         btn.setCheckable(True)
+        btn.setProperty("chip", True)
         self._add_to_header(btn)
         return btn
+
+    def add_header_action(self, icon_name: str, label: str, tooltip: str) -> QPushButton:
+        """A labeled_action in the header of a pane."""
+        btn = labeled_action(icon_name, label, tooltip)
+        btn.setStyleSheet("")
+        btn.setObjectName("header_action")
+        btn.setIconSize(QSize(_CHEVRON, _CHEVRON))
+        btn.setFixedHeight(_HEADER_ACTION_HEIGHT)
+        self._add_to_header(btn)
+        return btn
+
+    def add_after_title(self, widget: QWidget) -> None:
+        """A reading beside the title. A click on it folds the card, as on the title."""
+        widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._header_row.insertWidget(self._header_row.indexOf(self.title_label) + 1, widget)
+
+    def set_status(self, text: str) -> None:
+        """Say beside the title what the card holds, while the card is closed."""
+        if self._status is None:
+            self._status = _StatusWord()
+            self._status.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
+            self.add_after_title(self._status)
+        self._status.setText(text)
+        self._status.setVisible(not self.toggle_button.isChecked())
 
     def _add_to_header(self, widget: QWidget) -> None:
         last = self.info_btn or self.chevron_label
@@ -340,95 +459,103 @@ class CollapsibleSection(QWidget):
 
     def add_compare_button(self, tooltip: str) -> QPushButton:
         """The eye left of Reset: held, the canvas shows the frame without this card."""
-        btn = header_button(_header_icon("fa5s.eye"), tooltip)
+        btn = header_button(header_icon("ph.eye"), tooltip)
         btn.setVisible(self.modified_count > 0)
         _HoldReleaseGuard(btn)
         self._header_row.insertWidget(self._header_row.indexOf(self.reset_btn), btn)
         self.compare_btn = btn
         return btn
 
-    def add_header_button(self, icon_name: str, tooltip: str, on_hover: bool = False) -> QPushButton:
-        """A one-shot action in the header, the twin of add_header_toggle. *on_hover* shows it only
-        while the pointer is on the card; it keeps its place."""
-        btn = header_button(_header_icon(icon_name), tooltip)
-        if on_hover:
-            policy = btn.sizePolicy()
-            policy.setRetainSizeWhenHidden(True)
-            btn.setSizePolicy(policy)
-            btn.setVisible(False)
-            self._hover_btns.append(btn)
+    def add_header_button(self, icon_name: str, tooltip: str) -> QPushButton:
+        """A one-shot action in the header, the twin of add_header_toggle."""
+        btn = header_button(header_icon(icon_name), tooltip)
         self._add_to_header(btn)
         return btn
 
-    def enterEvent(self, event) -> None:  # noqa: N802
-        for btn in self._hover_btns:
-            btn.setVisible(True)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        for btn in self._hover_btns:
-            btn.setVisible(False)
-        super().leaveEvent(event)
-
-    def set_scope_buttons(
-        self, visible: bool, scope: str, roll_tooltip: str = "", frame_tooltip: str = "", roll_enabled: bool = True
-    ) -> None:
-        """The header's Frame/Roll pair: which scope this card's values live at, and the
-        one click that moves them to the other. The active half is checked and takes its scope
-        stripe's color; the other is the affordance, and clicking the active one does nothing. A
-        Roll-tab card reads its lock here, a frame card is always Frame and uses Roll as a one-shot
-        push.
-
-        `roll_enabled=False` keeps the pair readable where there is no roll to move values
-        to: the frames are not one roll, which is a fact worth showing rather than hiding
-        the pair and leaving the scope unsaid."""
-        if self.scope_label is None:
-            self.scope_label = QLabel()
-            self.scope_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_secondary}; background: transparent;")
-            self._add_to_header(self.scope_label)
-        self.scope_label.setText(tr("This Frame") if scope == "frame" else tr("Roll"))
-        self.scope_label.setVisible(visible)
-        if self.frame_btn is None:
-            self.frame_btn = self._build_scope_button("fa5s.image", "frame")
-            self.roll_btn = self._build_scope_button("fa5s.film", "roll")
+    def set_scope_buttons(self, visible: bool, scope: str, roll_enabled: bool = True) -> None:
+        """The header's Frame | Roll choice: which scope this card's values live at. A Roll-tab or
+        Metadata card reads its lock here. `roll_enabled=False` keeps the choice in view where the
+        frames are not one roll."""
+        if self.scope_choice is None:
+            self.scope_choice = _ScopeChoice()
+            self.scope_choice.picked.connect(self._on_scope_picked)
+            self._add_to_header(self.scope_choice)
         self._scope = scope
-        for btn, key, color in ((self.frame_btn, "frame", THEME.border_scope_frame), (self.roll_btn, "roll", THEME.border_checked_hover)):
-            active = key == scope
-            btn.setVisible(visible)
-            btn.setChecked(active)
-            btn.setIcon(qta.icon(btn.property("scope_icon"), color=color if active else THEME.text_hint, color_disabled=THEME.text_muted))
-        self.roll_btn.setEnabled(roll_enabled)
-        self.frame_btn.setToolTip(frame_tooltip or tr("{title} is this frame's own", title=self._title_text))
-        self.roll_btn.setToolTip(roll_tooltip or tr("Give the roll this frame's {title}…", title=self._title_text))
-        self._scope_visible = visible
-        self._refresh_scope_stripe()
+        self.roll_scope = scope if roll_enabled else ""
+        choice = self.scope_choice
+        choice.setVisible(visible)
+        choice.setCurrentIndex(choice.findData(scope))
+        roll = choice.findData("roll")
+        choice.set_choice_enabled(roll, roll_enabled)
+        choice.set_choice_tooltip(choice.findData("frame"), wrap_tooltip(_FRAME_SCOPE_TIP))
+        choice.set_choice_tooltip(roll, wrap_tooltip(_ROLL_SCOPE_TIP if roll_enabled else NO_ROLL_SCOPE_HINT))
 
-    def _refresh_scope_stripe(self) -> None:
-        """The header carries the scope as a dim stripe (QSS [scope] rules),
-        and only on a card holding something other than its defaults: a stripe down every
-        untouched card says nothing. The body stays plain, like every other sidebar's."""
-        striped = self._scope_visible and self.modified_count > 0
-        self.toggle_button.setProperty("scope", self._scope if striped else "")
-        style = self.toggle_button.style()
-        style.unpolish(self.toggle_button)
-        style.polish(self.toggle_button)
-
-    def _build_scope_button(self, icon_name: str, scope: str) -> QPushButton:
-        btn = header_button(QIcon(), "")
-        btn.setCheckable(True)
-        btn.setProperty("scope_icon", icon_name)
-        # Checked is display only: the pair is a readout as much as a control, so a click
-        # on the half already active must not un-check it into a third, meaningless state.
-        btn.clicked.connect(lambda: self._on_scope_clicked(scope))
-        self._add_to_header(btn)
-        return btn
-
-    def _on_scope_clicked(self, scope: str) -> None:
+    def _on_scope_picked(self, scope: str) -> None:
         if scope == self._scope:
-            self.frame_btn.setChecked(self._scope == "frame")
-            self.roll_btn.setChecked(self._scope == "roll")
             return
-        self.scope_selected.emit(scope)
+        if scope == "frame":
+            self.scope_selected.emit(scope)
+            return
+        menu = self.roll_scope_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(self.scope_choice.mapToGlobal(self.scope_choice.rect().bottomLeft()))
+
+    def roll_scope_menu(self) -> QMenu:
+        """What Roll asks on a frame with its own values: whose values to keep."""
+        menu = QMenu(self)
+        inks = {"color": THEME.text_hint, "color_disabled": THEME.text_muted}
+        take = menu.addAction(qta.icon("ph.arrow-counter-clockwise", **inks), tr("Use the Roll's Values"))
+        take.setEnabled(self.roll_revert_available)
+        take.triggered.connect(self.roll_revert_requested)
+        give = menu.addAction(qta.icon("np.film-strip", **inks), tr("Give These Values to the Roll"))
+        give.triggered.connect(lambda: self.scope_selected.emit("roll"))
+        return menu
+
+
+class HeaderChartBand(QObject):
+    """Places the header charts of a page on one band behind their titles: from the longest title to the first
+    button. A page with several keeps room for the eye and Reset, so an edit never moves them; a lone chart
+    uses that room until the buttons show."""
+
+    HEIGHT = 19
+    MIN_WIDTH = 60  # A narrower histogram says nothing, so it hides.
+
+    def __init__(self, sections: Sequence[CollapsibleSection]) -> None:
+        super().__init__(sections[0])
+        self._sections = tuple(sections)
+        for section in self._sections:
+            section.toggle_button.installEventFilter(self)
+        self._place()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest):
+            self._place()
+        return False
+
+    def _place(self) -> None:
+        left = max(s.header_text_end() for s in self._sections)
+        right = max(s.header_buttons_width(with_edit_buttons=len(self._sections) > 1) for s in self._sections)
+        for section in self._sections:
+            button = section.toggle_button
+            width = button.width() - left - right
+            section.header_chart.setVisible(width >= self.MIN_WIDTH)
+            section.header_chart.setGeometry(left, button.height() - self.HEIGHT, max(width, 0), self.HEIGHT)
+
+
+def headless_card(content: QWidget) -> QFrame:
+    """A card with no name of its own, around a body its tab already names."""
+    card = QFrame()
+    card.setObjectName("collapsible_content")
+    card.setProperty("headless", True)
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(CARD_RAIL, CARD_RAIL, CARD_RAIL, CARD_RAIL)
+    layout.addWidget(content)
+    return card
+
+
+# Between a pane that folds and the tabs under it: room to grab while it is open.
+PANE_GAP = 6
+PANE_GAP_FOLDED = 2
 
 
 def fit_pane(
@@ -456,9 +583,11 @@ def make_section(
     content: QWidget,
     icon_name: str,
     default_expanded: bool = False,
-    background_widget: Optional[QWidget] = None,
+    header_chart: Optional[QWidget] = None,
     collapsible: bool = True,
     *,
+    header: bool = True,
+    pane: bool = False,
     persist: bool = True,
 ) -> CollapsibleSection:
     """The one way a sidebar builds a section: persisted under section_expanded_{key}, and the
@@ -468,6 +597,7 @@ def make_section(
     or persist=False keeps the section but not its expanded state."""
     from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog, has_guide
 
+    collapsible = collapsible and header
     persist = persist and collapsible and repo is not None
     if collapsible:
         setting = f"section_expanded_{key}"
@@ -478,10 +608,12 @@ def make_section(
     section = CollapsibleSection(
         title,
         expanded=expanded,
-        icon=qta.icon(icon_name, color=THEME.text_hint),
-        background_widget=background_widget,
+        icon=qta.icon(small(icon_name), color=THEME.text_hint),
+        header_chart=header_chart,
         info=has_guide(key),
         collapsible=collapsible,
+        header=header,
+        pane=pane,
     )
     section.set_content(content)
     if repo is not None:

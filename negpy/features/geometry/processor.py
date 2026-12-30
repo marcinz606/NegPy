@@ -1,5 +1,8 @@
+from typing import Optional
+
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.types import ImageBuffer
+from negpy.features.exposure.normalization import downsample_for_meters
 from negpy.features.geometry.models import GeometryConfig
 from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.features.geometry.logic import (
@@ -7,31 +10,41 @@ from negpy.features.geometry.logic import (
     apply_keystone,
     apply_radial_distortion,
     crop_roi,
+    is_warped,
+    warp_window,
 )
 
 
 class GeometryProcessor:
     """
-    Rotates and detects crop.
+    Rotates and detects crop. The warps are bilinear, as detectors read them, or `sharp`, for a picture. `meter_size`
+    also leaves the meters their bilinear frame, at most that long, in `context.metered`.
     """
 
-    def __init__(self, config: GeometryConfig):
+    def __init__(self, config: GeometryConfig, sharp: bool = False, meter_size: Optional[int] = None):
         self.config = config
+        self.sharp = sharp
+        self.meter_size = meter_size
 
     def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
         img = image
 
         img = apply_geometry_orientation(img, self.config.rotation, self.config.flip_horizontal, self.config.flip_vertical)
 
-        if self.config.fine_rotation != 0.0:
-            img = apply_fine_rotation(img, self.config.fine_rotation)
+        warped = is_warped(self.config)
+        context.metered = downsample_for_meters(img, self.meter_size, self.config) if warped and self.meter_size is not None else None
+        if self.sharp:
+            img = warp_window(img, self.config)
+        else:
+            if self.config.fine_rotation != 0.0:
+                img = apply_fine_rotation(img, self.config.fine_rotation)
 
-        if self.config.distortion_k1 != 0.0:
-            img = apply_radial_distortion(img, self.config.distortion_k1)
+            if self.config.distortion_k1 != 0.0:
+                img = apply_radial_distortion(img, self.config.distortion_k1)
 
-        # Last in the forward chain: a plane projectivity cannot be fitted to a frame that
-        # still carries barrel distortion.
-        img = apply_keystone(img, self.config.converge_v, self.config.converge_h)
+            # Last in the forward chain: a plane projectivity cannot be fitted to a frame that
+            # still carries barrel distortion.
+            img = apply_keystone(img, self.config.converge_v, self.config.converge_h)
 
         context.metrics["geometry_params"] = {
             "rotation": self.config.rotation,

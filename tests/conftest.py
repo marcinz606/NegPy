@@ -8,6 +8,9 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["XDG_RUNTIME_DIR"] = "/tmp/runtime-runner"
 
+# Before any test module: PyQt adds Qt.mightBeRichText with QtGui, but not once a member of Qt has been read.
+import PyQt6.QtGui  # noqa: E402, F401
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     g = parser.getgroup("metrics", "negpy performance metrics export")
@@ -31,6 +34,9 @@ def qapp():
         # rendercanvas forces xcb at import on Wayland, which would open real windows.
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication(sys.argv)
+    from negpy.desktop.view.styles.icons import load_icons
+
+    load_icons()
     yield app
     app.quit()
     app.processEvents()
@@ -183,3 +189,22 @@ def pytest_runtestloop(session):
         GPUDevice.destroy_singleton()
     except Exception:
         pass
+
+
+def shut_window(window, controller) -> None:
+    """Ends a test's MainWindow with its threads and timers."""
+    from PyQt6 import sip
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication
+
+    window.close()
+    # Not `cleanup`, which destroys the GPU device for the tests after this one.
+    for name, thread in vars(controller).items():
+        if name.endswith("_thread") and thread is not None and thread.isRunning():
+            thread.quit()
+            thread.wait()
+    for owner in (controller, *QApplication.allWidgets()):
+        for timer in vars(owner).values():
+            if isinstance(timer, QTimer) and not sip.isdeleted(timer):
+                timer.stop()
+    sip.delete(window)

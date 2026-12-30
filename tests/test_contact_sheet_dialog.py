@@ -16,7 +16,7 @@ from negpy.services.export.contact_sheet_roll import PROOF_GRADE, FrameFacts, Sh
 
 
 class FakeTiles(QObject):
-    tile_ready = pyqtSignal(int, int, object)
+    tile_ready = pyqtSignal(int, int, object, object)
 
     def __init__(self):
         super().__init__()
@@ -198,12 +198,12 @@ def test_tiles_fill_in_and_closing_cancels_them(dialog):
     tiles = FakeTiles()
     d = dialog(n=3, tiles=tiles)
     assert len(tiles.requests) == 1
-    tiles.tile_ready.emit(1, 0, np.full((200, 300, 3), 90, np.uint8))
-    tiles.tile_ready.emit(99, 1, np.full((200, 300, 3), 90, np.uint8))  # a stale generation
+    tiles.tile_ready.emit(1, 0, np.full((200, 300, 3), 90, np.uint8), 0)
+    tiles.tile_ready.emit(99, 1, np.full((200, 300, 3), 90, np.uint8), 0)  # a stale generation
     assert d._tiles[0] is not None and d._tiles[1] is None
     d.reject()
     assert tiles.cancelled == [1]
-    tiles.tile_ready.emit(1, 2, np.full((200, 300, 3), 90, np.uint8))
+    tiles.tile_ready.emit(1, 2, np.full((200, 300, 3), 90, np.uint8), 0)
     assert d._tiles[2] is None
 
 
@@ -289,12 +289,12 @@ def test_straight_proof_prints_its_own_configs_and_tiles(dialog):
     frames = _frames(3)
     proofed = tuple(replace(f, config=straight_proof_config(f.config, (-2.0,) * 3, (-0.5,) * 3)) for f in frames)
     d = dialog(n=3, tiles=tiles, proof=StraightProof(proofed, "", "Assumes every frame was scanned at one exposure."))
-    tiles.tile_ready.emit(1, 0, np.full((200, 300, 3), 90, np.uint8))
+    tiles.tile_ready.emit(1, 0, np.full((200, 300, 3), 90, np.uint8), 0)
     d.print_btn.setCurrentIndex(1)
     assert len(tiles.requests) == 2 and tiles.requests[1] == proofed
     assert d.straight_proof()
     assert d._tiles[0] is None
-    tiles.tile_ready.emit(2, 0, np.full((200, 300, 3), 40, np.uint8))
+    tiles.tile_ready.emit(2, 0, np.full((200, 300, 3), 40, np.uint8), 0)
     assert int(d._tiles[0][0, 0, 0]) == 40
     assert all(f.config.exposure.grade == PROOF_GRADE for f in d.kept_frames())
     assert "one exposure" in d.proof_label.text()
@@ -396,6 +396,71 @@ def test_a_drag_measures_from_where_the_sheet_was_when_it_began(dialog):
     assert d.settings().paper_height == pytest.approx(DEFAULT_PAPER.height + 10, abs=1.0)
 
 
+def test_a_tile_that_auto_orient_turned_goes_back_on_the_strip_the_way_it_was_scanned(dialog):
+    """Orient After Crop turns a frame while it renders, which its edit does not say yet."""
+    tiles = FakeTiles()
+    d = dialog(n=3, tiles=tiles)
+    portrait = np.full((300, 200, 3), 90, np.uint8)
+    for index, rotation in enumerate((1, 3, None)):
+        tiles.tile_ready.emit(1, index, portrait, rotation)
+    assert d._turns == [3, 1, 0]
+    d._on_order_changed(0)  # works them out again
+    assert d._turns == [3, 1, 0]
+    d._on_format_changed(0)
+    assert d._turns == [3, 1, 0]
+
+
+def test_a_straight_proof_keeps_its_own_turns(dialog):
+    tiles = FakeTiles()
+    d = dialog(n=2, tiles=tiles, proof=StraightProof(_frames(2), "", "note"))
+    portrait = np.full((300, 200, 3), 90, np.uint8)
+    d.print_btn.setCurrentIndex(1)
+    tiles.tile_ready.emit(2, 0, portrait, 1)
+    assert d._turns == [3, 0]
+    d.print_btn.setCurrentIndex(0)
+    tiles.tile_ready.emit(1, 0, portrait, 3)
+    assert d._turns == [1, 0]
+    d.print_btn.setCurrentIndex(1)
+    assert d._turns == [3, 0]
+
+
+def test_rows_wait_for_the_shape_of_a_print_that_orient_after_crop_turns(dialog):
+    tiles = FakeTiles()
+    frames = list(_frames(2))
+    armed = replace(frames[0].config.geometry, crop_from_auto=True, autocrop_orient=True)
+    frames[0] = replace(frames[0], config=replace(frames[0].config, geometry=armed))
+    d = dialog(frames=tuple(frames), tiles=tiles, settings=ContactSheetSettings(film_edges=False))
+    d._render()
+    assert not d.export_btn.isEnabled()
+    d.film_edges_btn.setChecked(True)  # a strip holds every frame the same
+    d._render()
+    assert d.export_btn.isEnabled()
+    d.film_edges_btn.setChecked(False)
+    d._on_frame_clicked(0)  # left out, it holds up nothing
+    d._render()
+    assert d.export_btn.isEnabled()
+    d._on_frame_clicked(0)
+    d._render()
+    assert not d.export_btn.isEnabled()
+    for index in range(2):
+        tiles.tile_ready.emit(1, index, None if index else np.full((300, 200, 3), 90, np.uint8), 1)
+    d._render()
+    assert d.export_btn.isEnabled() and d.aspects()[0] == pytest.approx(200 / 300)
+
+
+@pytest.mark.parametrize("film_edges", [False, True])
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_sheet_without_orient_after_crop_waits_for_no_tile(dialog, film_edges, by_hand):
+    """Nor one where it is on for a crop drawn by hand, which it leaves alone."""
+    frames = list(_frames(2))
+    if by_hand:
+        drawn = replace(frames[0].config.geometry, crop_rect=(0.1, 0.1, 0.9, 0.9), autocrop_orient=True)
+        frames[0] = replace(frames[0], config=replace(frames[0].config, geometry=drawn))
+    d = dialog(frames=tuple(frames), tiles=FakeTiles(), settings=ContactSheetSettings(film_edges=film_edges))
+    d._render()
+    assert d.export_btn.isEnabled()
+
+
 def test_film_edges_off_lays_upright_rows_and_grays_out_edge_print(dialog):
     d = dialog(n=10)
     assert d.film_edges_btn.isEnabled() and d.edge_btn.isEnabled()
@@ -414,7 +479,7 @@ def test_film_edges_off_takes_each_frames_aspect_from_its_tile(dialog):
     tiles = FakeTiles()
     d = dialog(n=3, tiles=tiles, settings=ContactSheetSettings(film_edges=False))
     assert d.aspects() == pytest.approx((1.5, 1.5, 1.5))  # from the scan size until a tile arrives
-    tiles.tile_ready.emit(1, 1, np.full((300, 200, 3), 90, np.uint8))
+    tiles.tile_ready.emit(1, 1, np.full((300, 200, 3), 90, np.uint8), 0)
     assert d.aspects()[1] == pytest.approx(200 / 300)
 
     d.pick_btn.setChecked(True)
@@ -475,17 +540,27 @@ def test_a_drag_draws_crop_lines_and_a_click_removes_them(dialog):
     _tool(d, "crop")
     _drag(d.canvas, _at(d, 0, 0.2, 0.2), _at(d, 0, 0.6, 0.7))
     assert not any(d.marks())
-    tiles.tile_ready.emit(1, 0, np.zeros((200, 300, 3), np.uint8))
+    tiles.tile_ready.emit(1, 0, np.zeros((200, 300, 3), np.uint8), 0)
     _drag(d.canvas, _at(d, 0, 0.2, 0.2), _at(d, 0, 0.6, 0.7))
     assert d.marks()[0].crop == pytest.approx((0.2, 0.2, 0.6, 0.7), abs=0.02)
     _drag(d.canvas, _at(d, 0), _at(d, 0))
     assert not any(d.marks())
 
 
+def test_crop_lines_keep_their_place_on_a_frame_that_orient_after_crop_turned(dialog):
+    tiles = FakeTiles()
+    d = dialog(4, tiles=tiles)
+    tiles.tile_ready.emit(1, 0, np.zeros((300, 200, 3), np.uint8), 1)
+    _tool(d, "crop")
+    _drag(d.canvas, _at(d, 0, 0.1, 0.2), _at(d, 0, 0.4, 0.8))
+    # The strip shows the scan, so the upright print is a quarter turn counterclockwise from it.
+    assert d.marks()[0].crop == pytest.approx((0.2, 0.6, 0.8, 0.9), abs=0.02)
+
+
 def test_a_crop_past_the_frame_stops_at_its_edge(dialog):
     tiles = FakeTiles()
     d = dialog(4, tiles=tiles)
-    tiles.tile_ready.emit(1, 0, np.zeros((200, 300, 3), np.uint8))
+    tiles.tile_ready.emit(1, 0, np.zeros((200, 300, 3), np.uint8), 0)
     _tool(d, "crop")
     _drag(d.canvas, _at(d, 0, 0.5, 0.5), _at(d, 0, 1.8, 1.8))
     assert d.marks()[0].crop == pytest.approx((0.5, 0.5, 1.0, 1.0), abs=0.02)
@@ -605,7 +680,7 @@ def test_a_new_crop_turns_the_pencil_marks_on(dialog, monkeypatch):
 def test_a_shaky_double_click_with_the_crop_tool_changes_nothing(dialog, monkeypatch):
     tiles = FakeTiles()
     d = dialog(4, tiles=tiles)
-    tiles.tile_ready.emit(1, 1, np.zeros((200, 300, 3), np.uint8))
+    tiles.tile_ready.emit(1, 1, np.zeros((200, 300, 3), np.uint8), 0)
     _tool(d, BOX)
     _drag(d.canvas, _at(d, 1), _at(d, 1))
     _tool(d, "crop")

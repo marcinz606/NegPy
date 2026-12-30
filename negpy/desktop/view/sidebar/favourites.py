@@ -1,5 +1,6 @@
 from negpy.kernel.system.i18n import tr
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QDialog, QVBoxLayout, QWidget
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.sidebar.base import BaseSidebar
@@ -44,13 +45,12 @@ def sync_mirror(clone: CompactSlider, src: CompactSlider) -> None:
 
 
 class FavouritesSidebar(BaseSidebar):
-    """User-chosen sliders gathered in one tab. Each favourite is a *mirror* of the real
+    """User-chosen sliders gathered on one card. Each favourite is a *mirror* of the real
     control, not the control itself — a QWidget has one parent, so re-parenting would tear
     the slider out of its home section. The mirror forwards to the original, which keeps its
     existing binding, mode-gating and channel-retargeting intact."""
 
-    # No card here, so the mirrors take the inset a card gives its content.
-    SIDE_MARGIN = THEME.space_xl
+    rebuilt = pyqtSignal()
 
     def __init__(self, controller: AppController, controls):
         self.controls = controls
@@ -58,16 +58,7 @@ class FavouritesSidebar(BaseSidebar):
         super().__init__(controller)
 
     def _init_ui(self) -> None:
-        row = QHBoxLayout()
-        self.edit_btn = self._labeled_action(
-            "fa5s.sliders-h", tr("Edit Favorites"), tr("Choose which sliders appear here, and in what order")
-        )
-        self.edit_btn.clicked.connect(self._open_editor)
-        row.addWidget(self.edit_btn)
-        row.addStretch()
-        self.layout.addLayout(row)
-
-        self.empty_hint = hint_label(tr("No favorites yet. Use Edit Favorites to pick the sliders you use most."))
+        self.empty_hint = hint_label(tr("No favorites yet. Click the sliders icon above to pick the sliders you use most."))
         self.layout.addWidget(self.empty_hint)
 
         self._container = QWidget()
@@ -90,12 +81,13 @@ class FavouritesSidebar(BaseSidebar):
         widgets = slider_widget_map(self.controls)
         return [(group.id, group.category, widgets[group.id]().label.text()) for group in SLIDER_GROUPS]
 
-    def _open_editor(self) -> None:
+    def open_editor(self) -> None:
         repo = self.controller.session.repo
         dlg = FavouritesDialog(self, self._choices(), load_favourites(repo), repo=repo)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             repo.save_global_setting(_SETTING_KEY, dlg.selected_ids())
             self._rebuild()
+            self.rebuilt.emit()
 
     def _rebuild(self) -> None:
         for clone, _ in self._mirrors:

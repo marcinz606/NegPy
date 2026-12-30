@@ -26,6 +26,15 @@ def cached_base_log(key: Optional[Hashable]) -> Any:
         return _reads[key]
 
 
+def base_log_at_other_size(key: tuple) -> Any:
+    """The newest stored read of the source in `key`, a `precorrect_key`, at another size, or NOT_READ."""
+    with _lock:
+        for other in reversed(_reads):
+            if isinstance(other, tuple) and (other[0], other[2:]) == (key[0], key[2:]):
+                return _reads[other]
+    return NOT_READ
+
+
 def base_log_for(key: Optional[Hashable], img: ImageBuffer) -> Optional[tuple]:
     """The stored read for `key`, else a new one off `img`. A None key measures and stores nothing."""
     found = cached_base_log(key)

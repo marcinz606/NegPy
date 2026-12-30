@@ -76,6 +76,8 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "converge_h_dec": ShortcutEntry("", tr("Easel swing down"), tr("Geometry")),
     "converge_h_inc": ShortcutEntry("", tr("Easel swing up"), tr("Geometry")),
     "auto_skew": ShortcutEntry("", tr("Square to Film: square the frame to its edges"), tr("Geometry")),
+    "auto_orient": ShortcutEntry("", tr("Auto Orient: turn the frame upright"), tr("Geometry")),
+    "batch_orient": ShortcutEntry("", tr("Auto Orient Roll: turn every frame upright"), tr("Geometry")),
     "straighten": ShortcutEntry("L", tr("Toggle the Level tool"), tr("Geometry")),
     "keystone_lines": ShortcutEntry("", tr("Toggle tilt/swing reference-lines tool"), tr("Geometry")),
     "pick_wb": ShortcutEntry("Shift+W", tr("Toggle WB picker"), tr("Tools")),
@@ -86,6 +88,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "lens_ca_from_metadata": ShortcutEntry("", tr("Embedded CA"), tr("Geometry")),
     "auto_crop": ShortcutEntry("Shift+A", tr("Toggle Auto Crop"), tr("Geometry")),
     "auto_crop_square": ShortcutEntry("", tr("Toggle Square First"), tr("Geometry")),
+    "auto_crop_orient": ShortcutEntry("", tr("Toggle Orient After Crop"), tr("Geometry")),
     "crop_to_valid": ShortcutEntry("", tr("Toggle Crop Empty Corners"), tr("Geometry")),
     "pick_dust": ShortcutEntry("Shift+D", tr("Toggle heal tool"), tr("Tools")),
     "pick_scratch": ShortcutEntry("Shift+S", tr("Toggle scratch tool"), tr("Tools")),
@@ -132,8 +135,10 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_test_strip": ShortcutEntry("Shift+T", tr("Density × grade test strip"), tr("Tools")),
     "toggle_paper_strip": ShortcutEntry("", tr("Paper test strip: the frame on every print stock"), tr("Tools")),
     "toggle_pick_better": ShortcutEntry("", tr("Pick Better: pick the better of two images"), tr("Exposure")),
-    "finish_pick_better": ShortcutEntry("", tr("Finish Pick Better"), tr("Exposure")),
-    "undo_pick_better": ShortcutEntry("", tr("Undo Pick Better"), tr("Exposure")),
+    "pick_proof_version": ShortcutEntry("", tr("Pick the framed version in the proof view"), tr("Exposure")),
+    "skip_pick_better": ShortcutEntry("", tr("Skip this round of Pick Better"), tr("Exposure")),
+    "finish_pick_better": ShortcutEntry("", tr("Keep the marked version in the proof view"), tr("Exposure")),
+    "undo_pick_better": ShortcutEntry("", tr("Undo the last click in the proof view"), tr("Exposure")),
     "toggle_ring_around": ShortcutEntry("Shift+F", tr("Color ring-around (M/Y filtration)"), tr("Tools")),
     "toggle_grain_focuser": ShortcutEntry("Shift+L", tr("Grain focuser loupe"), tr("Tools")),
     "toggle_printing_notes": ShortcutEntry("Shift+N", tr("Printing notes (dodge/burn map + print recipe)"), tr("Tools")),
@@ -293,7 +298,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "border_size_inc": ShortcutEntry("Alt+D", tr("Border width up"), tr("Finishing")),
     "show_library": ShortcutEntry("Ctrl+L", tr("Open the Library tab"), tr("Navigation")),
     "command_palette": ShortcutEntry("Ctrl+K", tr("Find a control, card or action"), tr("Navigation")),
-    "focus_search": ShortcutEntry("Ctrl+F", tr("Focus the Film Strip search box"), tr("Navigation")),
+    "focus_search": ShortcutEntry("Ctrl+F", tr("Find in the Film Strip, or in the Library tab when it is open"), tr("Navigation")),
     "search_library": ShortcutEntry("Ctrl+Shift+F", tr("Search the whole library and load the matches"), tr("Navigation")),
     "toggle_semantic_search": ShortcutEntry("", tr("Toggle search by meaning"), tr("Navigation")),
     "library_discovery_filters": ShortcutEntry("", tr("Edit the folder names library discovery skips"), tr("View")),
@@ -301,6 +306,9 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_sticky_zoom": ShortcutEntry("", tr("Sticky zoom (keep zoom level when switching images)"), tr("View")),
     "toggle_sticky_settings": ShortcutEntry("", tr("Carry settings between frames (apply Persistent Settings to a new file)"), tr("View")),
     "toggle_invert_zoom_scroll": ShortcutEntry("", tr("Reverse scroll-to-zoom direction (scroll up zooms out)"), tr("View")),
+    "toggle_canvas_outline": ShortcutEntry("", tr("Photo outline (a thin line around the photo on the canvas)"), tr("View")),
+    "toggle_film_strip_scrollbar": ShortcutEntry("", tr("Show or hide the Film Strip's scroll bar"), tr("View")),
+    "toggle_analysis_below": ShortcutEntry("", tr("Show the Analysis card above or below the controls"), tr("View")),
     "toggle_shortcut_hints": ShortcutEntry("", tr("Shortcut hints (show a control's keys after a mouse edit)"), tr("View")),
     "toggle_film_strip": ShortcutEntry("Ctrl+[", tr("Collapse or expand the Film Strip"), tr("View")),
     "toggle_toolbar_mode": ShortcutEntry("", tr("Switch the toolbar between the photo's tools and the roll's"), tr("View")),
@@ -326,7 +334,6 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "tab_gear_items": ShortcutEntry("", tr("Metadata: My Gear tab"), tr("Tabs")),
     "tab_gear_presets": ShortcutEntry("", tr("Metadata: Presets tab"), tr("Tabs")),
     "tab_scan": ShortcutEntry("Ctrl+9", tr("Scan tab"), tr("Tabs")),
-    "tab_favourites": ShortcutEntry("Ctrl+0", tr("Favorites tab"), tr("Tabs")),
     "fit_view": ShortcutEntry("0", tr("Fit to window"), tr("View")),
     "zoom_100": ShortcutEntry("1", tr("Zoom 100%"), tr("View")),
     "zoom_200": ShortcutEntry("2", tr("Zoom 200%"), tr("View")),
@@ -415,7 +422,14 @@ def load_slider_steps(repo) -> dict[str, float]:
 
 def save_slider_steps(repo, steps: dict[str, float]) -> None:
     defaults = default_slider_steps()
-    overrides = {group_id: value for group_id, value in steps.items() if group_id in defaults and float(value) != defaults[group_id]}
+    # The two sets of names have defaults of their own, so a step saved in one stays even where it is the other's default.
+    saved = repo.get_global_setting("shortcut_slider_steps", {}) or {}
+    kept = saved if isinstance(saved, dict) else {}
+    overrides = {
+        group_id: value
+        for group_id, value in steps.items()
+        if group_id in defaults and (float(value) != defaults[group_id] or kept.get(group_id) == value)
+    }
     repo.save_global_setting("shortcut_slider_steps", overrides)
 
 

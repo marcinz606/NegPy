@@ -5,17 +5,18 @@ import numpy as np
 
 from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R, ImageBuffer
 from negpy.features.exposure.bw_filter import collapse_matrix
-from negpy.features.geometry.logic import AUTOCROP_DETECT_RES, _normalize_detection_input
+from negpy.features.geometry.logic import AUTOCROP_DETECT_RES, _normalize_detection_input, is_warped, warp_for_meters
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.image.logic import apply_geometry_orientation, percentile_from_sorted
 from negpy.kernel.image.validation import ensure_image
 
 if TYPE_CHECKING:
+    from negpy.features.geometry.models import GeometryConfig
     from negpy.features.process.models import ProcessConfig
 
 # Bump in any change that alters the bounds a frame measures for unchanged settings. Saved
 # per-frame bounds from an older version are dropped at startup (migrations/bounds.py).
-BOUNDS_VERSION = 13
+BOUNDS_VERSION = 14
 
 # Contrast Mask blur sigma, per-cent of the analysis grid's short side. Of the grid, not of
 # the render, so preview and export mask alike. Near the Frontier HyperTone blur's spread.
@@ -65,6 +66,28 @@ def resolve_analysis_region(
     if active_roi is None and meter_rect is not None:
         return _rect_roi(image_shape, meter_rect), analysis_buffer
     return active_roi, analysis_buffer
+
+
+def downsample_for_meters(img: ImageBuffer, max_size: Optional[int], geometry: Optional["GeometryConfig"] = None) -> ImageBuffer:
+    """*img* at most *max_size* on its long edge (None keeps it), so a full-size render meters what the preview does.
+    With *geometry*, *img* is the oriented photo, and is straightened first (`warp_for_meters`)."""
+    h, w = img.shape[:2]
+    size = (w, h)
+    if max_size is not None and max(h, w) > max_size:
+        scale = max_size / max(h, w)
+        size = (int(w * scale), int(h * scale))
+    if geometry is not None and is_warped(geometry):
+        return warp_for_meters(img, geometry, size)
+    return img if size == (w, h) else negpy_core.resize_area(np.ascontiguousarray(img, dtype=np.float32), size)
+
+
+def roi_on(roi: Optional[tuple[int, int, int, int]], shape: tuple[int, ...], small: tuple[int, ...]) -> Optional[tuple[int, int, int, int]]:
+    """A pixel ROI of a *shape* buffer on its *small* copy."""
+    if roi is None or small[:2] == shape[:2]:
+        return roi
+    sy, sx = small[0] / shape[0], small[1] / shape[1]
+    y1, y2, x1, x2 = roi
+    return round(y1 * sy), round(y2 * sy), round(x1 * sx), round(x2 * sx)
 
 
 def get_analysis_crop(img: ImageBuffer, buffer_ratio: float) -> ImageBuffer:
@@ -837,25 +860,25 @@ def analyze_log_exposure_bounds_from_log(
 def mix_luma_color_bounds(luma_src: LogNegativeBounds, color_src: LogNegativeBounds) -> LogNegativeBounds:
     """
     Luma-weighted centre+range from one bounds, per-channel color cast from
-    another. Keeps the color source's per-channel shape but shifts it so the
-    result's luma-weighted centre and range (the brightness/anchor and the H&D
-    slope drivers — see luminance_density_range) match the luma source. So
-    color-average moves only the per-channel cast, never contrast/brightness.
-    Identity when luma_src is color_src (mirrors analyze_log_exposure_bounds'
-    recombination), which also keeps a persisted self-mix from stacking edits.
+    another. Each end of the color source moves by one shared fraction of each
+    channel's own span, as in analyze_log_exposure_bounds_from_log, so its gray
+    scale stays neutral and the result's luma-weighted centre and range (the
+    brightness/anchor and the H&D slope drivers, see luminance_density_range)
+    match the luma source. Spans of mixed sign take one log shift instead.
+    Identity when luma_src is color_src, which keeps a persisted self-mix from
+    stacking edits.
     """
     if luma_src == color_src:
         return luma_src
-    w = (LUMA_R, LUMA_G, LUMA_B)
-    centre = lambda b: sum(w[c] * (b.floors[c] + b.ceils[c]) / 2.0 for c in range(3))  # noqa: E731
-    rng = lambda b: sum(w[c] * (b.ceils[c] - b.floors[c]) for c in range(3))  # noqa: E731
-    dC = centre(luma_src) - centre(color_src)
-    dR = rng(luma_src) - rng(color_src)
-    df, dc = dC - dR / 2.0, dC + dR / 2.0
+    luma = lambda v: LUMA_R * v[0] + LUMA_G * v[1] + LUMA_B * v[2]  # noqa: E731
     cf, cc = color_src.floors, color_src.ceils
+    df, dc = luma(luma_src.floors) - luma(cf), luma(luma_src.ceils) - luma(cc)
+    spans = (cc[0] - cf[0], cc[1] - cf[1], cc[2] - cf[2])
+    total = luma(spans)
+    share = [s / total for s in spans] if all(s * total > 0 for s in spans) else [1.0, 1.0, 1.0]
     return LogNegativeBounds(
-        (cf[0] + df, cf[1] + df, cf[2] + df),
-        (cc[0] + dc, cc[1] + dc, cc[2] + dc),
+        (cf[0] + df * share[0], cf[1] + df * share[1], cf[2] + df * share[2]),
+        (cc[0] + dc * share[0], cc[1] + dc * share[1], cc[2] + dc * share[2]),
     )
 
 

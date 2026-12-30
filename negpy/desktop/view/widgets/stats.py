@@ -1,11 +1,12 @@
 from negpy.kernel.system.i18n import mark, tr
 from typing import List, Optional, Sequence, Tuple
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter
 import qtawesome as qta
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from negpy.desktop.view.styles.templates import channel_markup, header_button, labeled_action
+from negpy.desktop.view.styles.templates import channel_markup, header_button, labeled_action, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.stats import StatRow
 
@@ -14,11 +15,18 @@ CLIPPING_TOOLTIP = tr("Share of the picture that prints pure black in the shadow
 _TOOLTIPS = {
     mark("Negative"): (tr("How contrasty the negative is: its estimated density range (Δ), read as flat, normal or contrasty.")),
     mark("Exposure"): (tr("Where the midtones sit, in stops: positive is bright (high-key), negative is dark (low-key).")),
+    mark("Black"): (tr("Share of the negative that prints as paper black, with no detail in the shadows.")),
+    mark("White"): (tr("Share of the negative that prints as paper white, with no detail in the highlights.")),
     mark("Clipping"): CLIPPING_TOOLTIP,
     mark("Scan clip"): (tr("Share of each channel at the scanner's maximum, which no edit can bring back.")),
     mark("Gamut"): (tr("Share of the picture that the proof printer or paper cannot print, shown while soft proofing.")),
     mark("Repair"): (tr("Share of the scan that dust removal rewrote, which can change the picture itself above 5%.")),
 }
+
+
+def _row_tip(row: StatRow) -> str:
+    tip = _TOOLTIPS.get(row.name, "")
+    return f"{tip}\n\n{row.detail}" if tip and row.detail else tip or row.detail
 
 
 # One per zone-placement pin, in pin order. The canvas overlay draws its rings in these
@@ -75,15 +83,15 @@ class ZonePlacementRows(QWidget):
             swatch.setStyleSheet(f"background: {color}; border-radius: {THEME.radius_md}px;")
             name = QLabel("")
             name.setStyleSheet(name_css)
-            minus = header_button(qta.icon("fa5s.minus", color=THEME.text_secondary), tr("One third of a zone darker"))
-            plus = header_button(qta.icon("fa5s.plus", color=THEME.text_secondary), tr("One third of a zone lighter"))
+            minus = header_button(qta.icon("ph.minus-bold", color=THEME.text_secondary), tr("One third of a zone darker"))
+            plus = header_button(qta.icon("ph.plus-bold", color=THEME.text_secondary), tr("One third of a zone lighter"))
             target = QLabel("")
             target.setStyleSheet(value_css)
             target.setAlignment(Qt.AlignmentFlag.AlignCenter)
             target.setMinimumWidth(34)
             lands = QLabel("")
             lands.setStyleSheet(warn_css)
-            remove = header_button(qta.icon("fa5s.times", color=THEME.text_secondary), tr("Remove this pin"))
+            remove = header_button(qta.icon("ph.x-bold", color=THEME.text_secondary), tr("Remove this pin"))
             minus.clicked.connect(lambda _=False, idx=i: self._step(idx, -1.0 / 3.0))
             plus.clicked.connect(lambda _=False, idx=i: self._step(idx, 1.0 / 3.0))
             remove.clicked.connect(lambda _=False, idx=i: self.remove_clicked.emit(idx))
@@ -158,14 +166,108 @@ class ZonePlacementRows(QWidget):
 _PAIR_COLUMNS = ((0, 1), (3, 4))
 
 
+class FactsLine(QWidget):
+    """Readouts on one line, with short names where the full ones do not fit. A warning takes a
+    sign as well as amber; a fact past the end of the line is left out. Where no fact fits, the
+    sign of a warning stands alone."""
+
+    _SIGN = 10
+    _GAP = 2 * THEME.space_lg + 1  # between two facts, around the divider
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rows: List[StatRow] = []
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_rows(self, rows: Sequence[StatRow]) -> None:
+        self._rows = list(rows)
+        self.setAccessibleName(self.text())
+        self.updateGeometry()
+        self.update()
+
+    def rows(self) -> List[StatRow]:
+        return self._rows
+
+    def text(self) -> str:
+        return ", ".join(("⚠ " if row.warn else "") + " ".join(self._words(row, False)) for row in self._rows)
+
+    @staticmethod
+    def _words(row: StatRow, short: bool) -> List[str]:
+        name = row.short_label if short else row.label or tr(row.name)
+        return [name, row.value] if name else [row.value]
+
+    def _metrics(self) -> QFontMetrics:
+        font = QFont(self.font())
+        font.setPixelSize(THEME.font_size_small)
+        return QFontMetrics(font)
+
+    def _widths(self, short: bool) -> List[int]:
+        fm = self._metrics()
+        return [
+            fm.horizontalAdvance(" ".join(self._words(row, short))) + (self._SIGN + THEME.space_xs if row.warn else 0) for row in self._rows
+        ]
+
+    def _total(self, short: bool) -> int:
+        return sum(self._widths(short)) + self._GAP * max(0, len(self._rows) - 1)
+
+    def _places(self) -> Tuple[bool, List[Tuple[StatRow, QRect]]]:
+        short = self._total(False) > self.width()
+        x, places = 0, []
+        for row, width in zip(self._rows, self._widths(short)):
+            if x + width > self.width():
+                break
+            places.append((row, QRect(x, 0, width, self.height())))
+            x += width + self._GAP
+        return short, places
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self._total(False), self._metrics().height() + 2 * THEME.space_xs)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, self.sizeHint().height())
+
+    def tip_at(self, pos: QPoint) -> Optional[Tuple[str, Optional[QRect]]]:
+        return next(((wrap_tooltip(_row_tip(row)), rect) for row, rect in self._places()[1] if rect.contains(pos)), None)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        font = QFont(self.font())
+        font.setPixelSize(THEME.font_size_small)
+        painter.setFont(font)
+        space = painter.fontMetrics().horizontalAdvance(" ")
+        short, places = self._places()
+        for i, (row, rect) in enumerate(places):
+            x = rect.x()
+            if i:
+                painter.fillRect(
+                    x - self._GAP // 2 - 1, THEME.space_xs, 1, self.height() - 2 * THEME.space_xs, QColor(THEME.border_primary)
+                )
+            if row.warn:
+                self._draw_sign(painter, x)
+                x += self._SIGN + THEME.space_xs
+            words = self._words(row, short)
+            for n, word in enumerate(words, 1):
+                color = THEME.warn_amber if row.warn else THEME.text_primary if n == len(words) else THEME.text_secondary
+                painter.setPen(QColor(color))
+                width = painter.fontMetrics().horizontalAdvance(word)
+                painter.drawText(QRect(x, 0, width + 1, self.height()), Qt.AlignmentFlag.AlignVCenter, word)
+                x += width + space
+        if not places and any(row.warn for row in self._rows):
+            self._draw_sign(painter, 0)
+
+    def _draw_sign(self, painter: QPainter, x: int) -> None:
+        sign = qta.icon("ph.warning-fill", color=THEME.warn_amber).pixmap(QSize(self._SIGN, self._SIGN), self.devicePixelRatioF())
+        painter.drawPixmap(x, (self.height() - self._SIGN) // 2, sign)
+
+
 class NegativeStatsWidget(QWidget):
-    """Compact numerical read-out of the negative under the Analysis charts.
+    """Compact numerical read-out of the negative behind the Analysis card's fold.
 
     Two stats share each grid row (name|value|name|value) so the read-out
     claims about half the vertical height of one-stat-per-row.
     """
 
-    _ROWS = 6
+    _ROWS = 4
 
     # True while any stat shows amber.
     warning_changed = pyqtSignal(bool)
@@ -220,13 +322,13 @@ class NegativeStatsWidget(QWidget):
                 self._values[i].setToolTip("")
                 continue
             row = rows[i]
-            tip = _TOOLTIPS.get(row.name, "")
-            if row.detail:
-                tip = f"{tip}\n\n{row.detail}" if tip else row.detail
+            tip = _row_tip(row)
             self._names[i].setText(tr(row.name))
             # A warning stays all amber, so the amber reads.
             self._values[i].setText(channel_markup(row.value.split(" · ")) if row.per_channel and not row.warn else row.value)
-            self._values[i].setStyleSheet(self._warn_css if row.warn else self._value_css)
+            css = self._warn_css if row.warn else self._value_css
+            if self._values[i].styleSheet() != css:
+                self._values[i].setStyleSheet(css)
             # Tooltip per stat (hover its name or value), not merged across the pair.
             self._names[i].setToolTip(tip)
             self._values[i].setToolTip(tip)

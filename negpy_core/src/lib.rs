@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod autocrop;
 pub mod bounds;
 pub mod capture;
+pub mod chart;
 pub mod color;
 pub mod components;
 pub mod contours;
@@ -15,6 +16,7 @@ pub mod fade;
 pub mod filter;
 pub mod finish;
 pub mod flatfield;
+pub mod grain;
 pub mod gray;
 pub mod hdr;
 pub mod heal;
@@ -41,6 +43,7 @@ pub mod register;
 pub mod resize;
 pub mod retouch;
 pub mod rgbscan;
+pub mod scope;
 pub mod seam;
 pub mod sensor;
 pub mod shapes;
@@ -79,6 +82,7 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::process::register(m)?;
     py::phase::register(m)?;
     py::rgbscan::register(m)?;
+    py::scope::register(m)?;
     py::capture::register(m)?;
     py::print_curve::register(m)?;
     py::gray::register(m)?;
@@ -109,5 +113,6 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::zones::register(m)?;
     py::pool::register(m)?;
     py::fade::register(m)?;
+    py::chart::register(m)?;
     py::jpeg::register(m)
 }

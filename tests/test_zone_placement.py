@@ -48,6 +48,12 @@ class TestPlacementSolver(unittest.TestCase):
         self.assertEqual(set(sol.fields), {"density", "auto_exposure"})
         self.assertFalse(sol.fields["auto_exposure"])
 
+    def test_the_highlight_hold_burn_counts(self):
+        metrics = {**METRICS, "metered_anchor": 0.6, "highlight_point": -0.1}
+        held = predicted_zone(self.exposure, None, metrics, -0.1)
+        free = predicted_zone(self.exposure, None, {**metrics, "highlight_point": None}, -0.1)
+        self.assertLess(held, free - 0.05)
+
     def test_two_pins_land_on_both_targets(self):
         pins = [_pin(0.65, 3.0), _pin(0.30, 8.0)]
         sol = solve_placement(self.exposure, None, METRICS, pins)
@@ -359,8 +365,8 @@ class TestZonePlacementLifecycle(unittest.TestCase):
         self.assertTrue(committed.kwargs["persist"])
         self.assertFalse(exposure.auto_exposure)
         self.assertTrue(exposure.auto_normalize_contrast, "one pin must not touch Auto Grade")
-        self.assertGreaterEqual(exposure.density, 0.0)
-        self.assertLessEqual(exposure.density, 2.0)
+        self.assertGreaterEqual(exposure.density, DENSITY_RANGE[0])
+        self.assertLessEqual(exposure.density, DENSITY_RANGE[1])
 
     def test_two_pin_apply_also_writes_grade(self):
         self._place(0.5, 0.2, zone=7.0)
@@ -472,11 +478,47 @@ class TestZonePlacementLifecycle(unittest.TestCase):
 
     def test_arming_a_zone_takes_the_canvas_from_the_strip(self):
         self.controller.toggle_test_strip()
-        mosaics = tuple(np.zeros((8, 8, 3), np.float32) for _ in range(4))
-        self.controller.on_strip_finished(mosaics, (0, 0, 8, 8))
-        self.assertTrue(self.controller.state.test_strip)
+        self.assertIsNotNone(self.controller.state.proof)
         self._arm(5.0)
-        self.assertFalse(self.controller.state.test_strip)
+        self.assertIsNone(self.controller.state.proof)
+
+    def test_the_grain_focuser_toggles_without_a_render_and_outlives_one(self):
+        announced: list = []
+        self.controller.grain_focuser_changed.connect(announced.append)
+        n = len(self.render_tasks)
+        self.controller.toggle_grain_focuser()
+        self.controller.toggle_grain_focuser()
+        self.controller.toggle_grain_focuser(force=True)
+        self.controller.toggle_grain_focuser(force=True)
+        self.assertEqual(announced, [True, False, True, True])
+        self.assertEqual(len(self.render_tasks), n)
+        self.controller.request_render()
+        self.assertTrue(self.controller.state.grain_focuser)
+
+    def test_the_clipping_overlay_and_zone_highlight_never_render(self):
+        clip: list = []
+        highlight: list = []
+        self.controller.clipping_overlay_changed.connect(clip.append)
+        self.controller.zone_highlight_changed.connect(lambda: highlight.append(self.controller.state.zone_highlight))
+        n = len(self.render_tasks)
+        self.controller.toggle_clipping_overlay()
+        self.controller.toggle_clipping_overlay(force=True)
+        self.controller.set_zone_highlight(4)
+        self.controller.set_zone_highlight(4)
+        self.controller.set_zone_highlight(None)
+        self.assertEqual((clip, highlight), ([True, True], [4, None]))
+        self.assertEqual(len(self.render_tasks), n)
+
+    def test_zone_hover_highlight_off_clears_and_ignores_hover(self):
+        highlight: list = []
+        self.controller.zone_highlight_changed.connect(lambda: highlight.append(self.controller.state.zone_highlight))
+        self.controller.set_zone_highlight(3)
+        self.controller.toggle_zone_hover_highlight(force=False)
+        self.controller.set_zone_highlight(5)
+        self.controller.toggle_zone_hover_highlight()
+        self.controller.set_zone_highlight(5)
+        self.assertEqual(highlight, [3, None, 5])
+        self.assertTrue(self.controller.state.zone_hover_highlight)
 
     def test_apply_with_no_pins_commits_nothing(self):
         self._arm()
@@ -560,18 +602,18 @@ class TestZoneStripArming(unittest.TestCase):
         from negpy.desktop.view.widgets.charts import ZoneStripWidget
 
         strip = ZoneStripWidget()
-        strip.resize(110, 24)
+        strip.resize(30, 220)
         strip.update_data(np.full(11, 0.1))
         return strip
 
-    def _click(self, strip, x: float):
+    def _click(self, strip, zone: int):
         from PyQt6.QtCore import QEvent, QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
 
         strip.mousePressEvent(
             QMouseEvent(
                 QEvent.Type.MouseButtonPress,
-                QPointF(x, 12.0),
+                QPointF(12.0, sum(strip._cell_bounds()[zone]) / 2),
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
@@ -583,14 +625,14 @@ class TestZoneStripArming(unittest.TestCase):
         strip._click_timer.stop()
         strip._fire_click()
 
-    def _double_click(self, strip, x: float):
+    def _double_click(self, strip, zone: int):
         from PyQt6.QtCore import QEvent, QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
 
         strip.mouseDoubleClickEvent(
             QMouseEvent(
                 QEvent.Type.MouseButtonDblClick,
-                QPointF(x, 12.0),
+                QPointF(12.0, sum(strip._cell_bounds()[zone]) / 2),
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
@@ -601,8 +643,8 @@ class TestZoneStripArming(unittest.TestCase):
         strip = self._strip()
         zones: list = []
         strip.zone_clicked.connect(zones.append)
-        for n, x in enumerate((5.0, 55.0, 109.0)):  # cells 0, V, X
-            self._click(strip, x)
+        for n, zone in enumerate((0, 5, 10)):
+            self._click(strip, zone)
             self.assertEqual(len(zones), n)  # nothing yet: the double-click interval is still running
             self._settle(strip)
         self.assertEqual(zones, [0, 5, 10])
@@ -613,8 +655,8 @@ class TestZoneStripArming(unittest.TestCase):
         toggles: list = []
         strip.zone_clicked.connect(zones.append)
         strip.zone_double_clicked.connect(lambda: toggles.append(True))
-        self._click(strip, 55.0)  # the first click of the pair
-        self._double_click(strip, 55.0)
+        self._click(strip, 5)  # the first click of the pair
+        self._double_click(strip, 5)
         self._settle(strip)
         self.assertEqual(toggles, [True])
         self.assertEqual(zones, [])
@@ -626,7 +668,11 @@ class TestZoneStripArming(unittest.TestCase):
         strip = self._strip()
         strip.set_overlay_hint("Double-click: Zone Overlay on or off")
         move = QMouseEvent(
-            QEvent.Type.MouseMove, QPointF(55.0, 12.0), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier
+            QEvent.Type.MouseMove,
+            QPointF(12.0, sum(strip._cell_bounds()[5]) / 2),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
         )
         strip.mouseMoveEvent(move)
         self.assertIn("click to place a tone here", strip.toolTip())
@@ -649,10 +695,10 @@ class TestZoneStripArming(unittest.TestCase):
         from negpy.desktop.view.widgets.charts import ZoneStripWidget
 
         strip = ZoneStripWidget()
-        strip.resize(110, 24)
+        strip.resize(30, 220)
         zones: list = []
         strip.zone_clicked.connect(zones.append)
-        self._click(strip, 55.0)
+        self._click(strip, 5)
         self.assertEqual(zones, [])
 
 

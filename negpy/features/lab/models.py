@@ -27,5 +27,6 @@ class LabConfig:
     # On, sharpen_masking is an offset on the grain measured in the buffer being sharpened.
     sharpen_auto_masking: bool = False
     chroma_denoise: float = 2.5
+    grain_reduction: float = 0.0
     glow_amount: float = 0.0
     halation_strength: float = 0.0

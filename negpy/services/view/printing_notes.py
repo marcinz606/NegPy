@@ -11,10 +11,11 @@ from typing import List
 from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, ExposureConfig
 from negpy.features.exposure.papers import resolve_paper
+from negpy.features.exposure.shown_units import shown_change, shown_scale, shown_text
 from negpy.features.finish.models import FinishConfig
 from negpy.features.local.logic import limited_indices
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskKey
-from negpy.kernel.system.i18n import mark, tr
+from negpy.kernel.system.i18n import digital_names, mark, tr
 
 # Vulgar fractions a printer would actually write; anything else prints as a decimal.
 _FRACTIONS = ((0.25, "¼"), (1.0 / 3.0, "⅓"), (0.5, "½"), (2.0 / 3.0, "⅔"), (0.75, "¾"))
@@ -37,13 +38,31 @@ def stops_label(stops: float) -> str:
     return f"{sign}{mag:.2f}"
 
 
+def contrast_label(delta: float) -> str:
+    """A mask's own change under the Digital names, as "Contrast +25"; empty under the Darkroom ones."""
+    scale = shown_scale("mask_grade")
+    return f"{tr('Grade')} {scale.text(delta, signed=True)}" if scale and delta else ""
+
+
 def local_grade_label(grade: float, delta: float) -> str:
-    """The grade a mask actually prints at, as "R95"; empty when it prints at the frame's."""
+    """The grade a mask actually prints at, as "R95" (or `contrast_label`); empty when it prints at the frame's."""
+    if label := contrast_label(delta):
+        return label
     if not delta or grade <= 0.0:
         return ""
     c = EXPOSURE_CONSTANTS
     r = min(max(grade + delta, float(c["iso_r_min"])), float(c["iso_r_max"]))
     return f"R{r:.0f}"
+
+
+def flash_label(flash: float) -> str:
+    scale = shown_scale("mask_flash")
+    return f"{tr('Flash')} {scale.text(flash)}" if scale else tr("flash {value:.2f}", value=flash)
+
+
+def after_kind(kind: str, value: str) -> str:
+    """*value* as it reads after the mask's kind, which may be its name already: "Contrast", then "+25"."""
+    return value.removeprefix(f"{kind} ")
 
 
 def tone_limit_label(mask: LocalMask) -> str:
@@ -100,9 +119,9 @@ class MaskNote:
         if self.stops != "0":
             text += f" {self.stops}"
         if self.local_r:
-            text += f" @ {self.local_r}"
+            text += f" {after_kind(self.kind, self.local_r)}" if digital_names() else f" @ {self.local_r}"
         if self.flash:
-            text += f" {self.flash}"
+            text += f" {after_kind(self.kind, self.flash)}"
         if self.filtration:
             text += f" {self.filtration}"
         if self.key:
@@ -122,7 +141,7 @@ def mask_notes(local: LocalAdjustmentsConfig, grade: float = 0.0) -> List[MaskNo
             is_burn=m.stops > 0,
             stops=stops_label(m.stops),
             local_r=local_grade_label(grade, m.grade),
-            flash=tr("flash {value:.2f}", value=m.flash) if m.flash and i not in limited else "",
+            flash=flash_label(m.flash) if m.flash and i not in limited else "",
             filtration=filtration_label(m),
             key=tone_limit_label(m) if i in limited else "",
         )
@@ -144,26 +163,29 @@ def recipe_lines(
     flags = [tr(name) for name, on in ((mark("Paper White"), exposure.paper_dmin), (mark("Paper Black"), exposure.paper_black)) if on]
     lines.append(" · ".join([paper, *flags]))
 
-    density = tr("Print Density {value}", value=f"{exposure.density:.2f}")
+    density = tr("Print Density {value}", value=shown_text("density", exposure.density, ".2f"))
     if exposure.auto_exposure:
         density += tr(" (auto)")
     lines.append(density)
 
-    if not brief and (exposure.shadow_density or exposure.highlight_density):
-        lines.append(
-            tr(
-                "Zone density: shadows {shadows} · highlights {highlights}",
-                shadows=f"{exposure.shadow_density:+.2f}",
-                highlights=f"{exposure.highlight_density:+.2f}",
-            )
+    if not brief and (exposure.shadow_density or exposure.highlight_density or exposure.highlight_hold):
+        zones = tr(
+            "Zone density: shadows {shadows} · highlights {highlights}",
+            shadows=shown_text("shadow_density", exposure.shadow_density, "+.2f"),
+            highlights=shown_text("highlight_density", exposure.highlight_density, "+.2f"),
         )
+        if exposure.highlight_hold:  # the burn that Bake froze, which no slider shows
+            zones += f" · {tr('Highlight Hold')} {shown_text('highlight_density', exposure.highlight_hold, '+.2f')}"
+        lines.append(zones)
 
-    grade = tr("Grade ISO-R {value}", value=f"{exposure.grade:.0f}")
+    grade = tr("Grade ISO-R {value}", value=shown_text("grade", exposure.grade, ".0f"))
     if exposure.auto_normalize_contrast:
         grade += tr(" (auto)")
     if exposure.shadow_grade or exposure.highlight_grade:
         grade += " · " + tr(
-            "split {shadows}/{highlights}", shadows=f"{exposure.shadow_grade:+.0f}", highlights=f"{exposure.highlight_grade:+.0f}"
+            "split {shadows}/{highlights}",
+            shadows=shown_text("shadow_grade", exposure.shadow_grade, "+.0f"),
+            highlights=shown_text("highlight_grade", exposure.highlight_grade, "+.0f"),
         )
     lines.append(grade)
     if brief:
@@ -181,10 +203,10 @@ def recipe_lines(
         lines.append(tr("Snap {value}", value=f"{exposure.midtone_gamma:+.2f}"))
 
     if exposure.preflash:
-        lines.append(tr("Preflash {value} of threshold", value=f"{exposure.preflash:.2f}"))
+        lines.append(tr("Preflash {value} of threshold", value=shown_text("preflash", exposure.preflash, ".2f")))
 
     if finish.vignette_stops:
-        lines.append(tr("Edge burn {value} stop", value=stops_label(finish.vignette_stops)))
+        lines.append(tr("Edge burn {value} stop", value=stops_label(shown_change("vignette_stops", finish.vignette_stops))))
 
     notes = mask_notes(local, exposure.grade)
     if notes:

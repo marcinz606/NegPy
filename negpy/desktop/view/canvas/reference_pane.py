@@ -21,7 +21,7 @@ class ReferencePane(QWidget):
         self._image: Optional[QImage] = None
         self._name = ""
         self.setMinimumWidth(160)
-        self.close_btn = icon_button("fa5s.times", tr("Close the reference"))
+        self.close_btn = icon_button("ph.x", tr("Close the reference"))
         self.close_btn.setParent(self)
         self.close_btn.clicked.connect(self.closed)
 

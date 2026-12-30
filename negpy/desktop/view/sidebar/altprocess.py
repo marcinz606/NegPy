@@ -5,7 +5,7 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
-from negpy.desktop.view.styles.templates import field_label, hint_label
+from negpy.desktop.view.styles.templates import field_label
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.altprocess.models import AltProcess, Sensitizer
@@ -26,22 +26,22 @@ class AltProcessSidebar(BaseSidebar):
         conf = self.state.config.altproc
 
         self._modes = (
-            (AltProcess.NONE, "fa5s.ban", tr("None"), tr("Print normally, with no alternative process.")),
+            (AltProcess.NONE, "ph.prohibit", tr("None"), tr("Print normally, with no alternative process.")),
             (
                 AltProcess.LITH,
-                "fa5s.fire",
+                "ph.flame",
                 tr("Lith"),
                 tr("Lith print: creamy warm highlights and hard, deep blacks, in the paper's color, with only Selenium and Gold toners."),
             ),
             (
                 AltProcess.CYANOTYPE,
-                "fa5s.sun",
+                "ph.sun",
                 tr("Cyanotype"),
                 tr("Cyanotype: a blue print with green highlights, made in UV light, toned with Bleach and Tannin in place of toners."),
             ),
             (
                 AltProcess.SABATTIER,
-                "fa5s.adjust",
+                "np.tones-reversed",
                 tr("Sabattier"),
                 tr("Sabattier: a flash of light during development reverses the light tones and draws light lines along edges."),
             ),
@@ -50,8 +50,6 @@ class AltProcessSidebar(BaseSidebar):
         for i, (*_rest, tip) in enumerate(self._modes):
             self.mode_btn.set_choice_tooltip(i, tip)
         self.layout.addWidget(self.mode_btn)
-        self.color_hint = hint_label(tr("Black and white film only"))
-        self.layout.addWidget(self.color_hint)
 
         self.lith_block = self._build_lith(conf)
         self.cyano_block = self._build_cyanotype(conf)
@@ -180,8 +178,6 @@ class AltProcessSidebar(BaseSidebar):
         self.block_signals(True)
         try:
             self.mode_btn.setCurrentIndex(next(i for i, (m, *_rest) in enumerate(self._modes) if m == conf.alt_process))
-            self.mode_btn.setEnabled(is_bw)
-            self.color_hint.setVisible(not is_bw)
 
             self.exposure_slider.setValue(conf.lith_exposure)
             self.snatch_slider.setValue(conf.lith_snatch)
@@ -203,7 +199,7 @@ class AltProcessSidebar(BaseSidebar):
 
     def slider_pages(self) -> tuple[SliderPage, ...]:
         # Picking a process is an edit, so Find offers one only where the card lets you pick it.
-        if not self.mode_btn.isEnabled() or hidden_by_gating(self.mode_btn):
+        if hidden_by_gating(self.mode_btn):
             return ()
         blocks = (
             (AltProcess.LITH, (self.exposure_slider, self.snatch_slider, self.abruptness_slider)),

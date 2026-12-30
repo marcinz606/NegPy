@@ -58,7 +58,7 @@ def _put_down(w: "MainWindow") -> None:
     for _ in range(12):
         busy = (
             st.active_tool != ToolMode.NONE,
-            st.test_strip or st.test_strip_pending,
+            st.proof is not None,
             st.negative_peek or st.embedded_peek or st.flat_peek or st.flatfield_peek or st.average_peek,
             st.compare_mode,
             st.grain_focuser,
@@ -125,7 +125,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             BASICS,
             tr("Find Anything"),
             tr("Every slider, card and action is one search away. Type what you want in your own words, and NegPy opens the control."),
-            lambda w: w.drawer.titleBarWidget(),
+            lambda w: w.toolbar.btn_palette if w.toolbar.btn_palette.isVisible() else w.toolbar.btn_overflow,
             task=tr("Press {value} and type a word such as “grade”.", value=_k("command_palette")),
             watch=_palette_open,
         ),
@@ -172,17 +172,17 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Frame or Roll"),
             tr(
-                "Each Roll tab card has a <b>Frame / Roll</b> pair. It follows the roll until you change it on one "
-                "frame. <b>Roll</b> gives the roll this frame's value. A Frame tab card copies with <b>Apply to Frames</b>."
+                "Each Roll tab card shows <b>Frame</b> or <b>Roll</b>. It follows the roll until you change it on one "
+                "frame. Click <b>Roll</b> to choose whose values to keep. A Frame tab card copies with <b>Apply to Frames</b>."
             ),
-            lambda w: cp(w).film_section.roll_btn or cp(w).film_section,
+            lambda w: cp(w).film_section.scope_choice or cp(w).film_section,
         ),
         step(
             ROLL,
             tr("Setup"),
             tr(
-                "Start here. Pick the film (<b>Color</b>, <b>B&amp;W</b> or <b>Slide</b>), what you scanned with, "
-                "and the light. NegPy then shows only the controls your setup uses."
+                "Start here. Pick the film (<b>Color</b>, <b>B&amp;W</b> or <b>Slide</b>). Open <b>Scanned With</b> to set "
+                "the camera or scanner and the light. NegPy then shows only the controls your setup uses."
             ),
             lambda w: cp(w).film_section,
             task=tr("Change the film mode, then set it back."),
@@ -216,7 +216,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Roll Analysis"),
             tr(
-                "The frames of one film should print alike. <b>Reanalyze</b> measures the whole roll and shares "
+                "The frames of one film should print alike. <b>Analyze Roll</b> measures the whole roll and shares "
                 "the result, so the frames match. It crops the frames that wait for Auto Crop first. <b>Scenes</b> "
                 "get their own."
             ),
@@ -231,7 +231,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
                 "<b>Apply</b> keeps it. A film mark on the Film Strip shows the frames that use the average.",
                 value=_k("toggle_average_peek"),
             ),
-            lambda w: w.toolbar.btn_average,
+            lambda w: w.toolbar.btn_average if w.toolbar.btn_average.isVisible() else w.toolbar.source_choice,
         ),
         step(
             FRAMING,
@@ -314,11 +314,13 @@ def build(window: "MainWindow") -> list[TutorialStep]:
         step(
             PRINTING,
             tr("Test Strip"),
-            tr("A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like."),
+            tr(
+                "A <b>test strip</b> puts lighter, darker, softer and harder versions around your photo. Click the one you like, then press Keep."
+            ),
             lambda w: cp(w).tone_section,
             focus=lambda w: cp(w).tone_sidebar.test_strip_btn,
             task=tr("Press {value} to make a test strip.", value=_k("toggle_test_strip")),
-            watch=lambda w: w.state.test_strip,
+            watch=lambda w: w.state.proof is not None,
             offer=_DEMO,
         ),
         step(
@@ -342,11 +344,11 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Filtration"),
             tr(
                 "Correct the color, like the filters of an enlarger. Click <b>Pick WB</b>, then something that "
-                "should be gray, or drag a color slider. {value} opens a grid of color choices.",
+                "should be gray, or drag a color slider. {value} shows color choices around your photo.",
                 value=_k("toggle_ring_around"),
             ),
             lambda w: cp(w).color_section,
-            task=tr("Click Pick WB, then a gray area in the picture, or drag a filter slider."),
+            task=tr("Click Pick WB, then a gray area in the picture, or drag a color slider."),
             watch=lambda w: (w.state.config.exposure.wb_cyan, w.state.config.exposure.wb_magenta, w.state.config.exposure.wb_yellow),
             guide=("color", "Filtration"),
             offer=_DEMO,
@@ -430,7 +432,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             SEEING,
             tr("The Analysis Readout"),
             tr(
-                "The readout above the tabs describes the print: the paper curve with histograms, a strip of zones "
+                "This readout describes the print: the paper curve with histograms, a strip of zones "
                 "from black to white, and warnings when parts go pure black or white."
             ),
             lambda w: rp(w).analysis_section,
@@ -464,10 +466,10 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Presets"),
             tr(
                 "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected "
-                "frames or the whole roll. Presets are on the star tab, with your favorite sliders."
+                "frames or the whole roll. Presets are on the Basic tab, under your favorite sliders."
             ),
             lambda w: cp(w).presets_section,
-            pre_hook=lambda w: rp(w).show_tab_by_key("favourites"),
+            pre_hook=lambda w: rp(w).show_tab_by_key("basic"),
             guide=("presets", "Presets"),
         ),
         step(
@@ -487,7 +489,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Camera, lens and film details go into every export, so photo apps show your film gear. Set them once for the roll."),
             lambda w: rp(w).metadata_sidebar,
             pre_hook=lambda w: rp(w).show_tab_by_key("metadata"),
-            guide=("metadata_gear", "Analog Gear"),
+            guide=("metadata_gear", "Film and Gear"),
         ),
         step(
             OUTPUT,

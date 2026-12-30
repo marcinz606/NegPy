@@ -53,6 +53,7 @@ def _format_key_pair(inc_key: str, dec_key: str) -> str:
 
 
 def _format_step_value(group, value: float) -> str:
+    value = round(group.shown_step(value), 2)
     if group.step_decimals == 0:
         text = str(int(value)) if value == int(value) else str(value)
     else:

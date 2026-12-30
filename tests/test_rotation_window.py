@@ -1,4 +1,5 @@
-"""Fine Rotation in the real window: the sliders, the crop tool's handle, the render thread and the canvas."""
+"""Fine Rotation in the real window: the sliders, the crop tool's handle, the render thread and the canvas. Also what
+a drag of a print slider repaints there."""
 
 import math
 import time
@@ -6,9 +7,10 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from conftest import shut_window
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QPointF, QRect, Qt, QTimer
-from PyQt6.QtGui import QImage, QMouseEvent, QPainter
+from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPainterPath, QPolygonF
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -16,10 +18,13 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import overlay as overlay_module
 from negpy.desktop.view.canvas.film_view import film_to_texture, film_view, print_film_scale
-from negpy.desktop.view.main_window import MainWindow
+from negpy.desktop.view.mac_menu_bar import MacMenuBar
+from negpy.desktop.view.main_window import _PANEL_FITS_TABS_KEY, MainWindow
 from negpy.desktop.view.sidebar.favourites import mirror_slider
 from negpy.desktop.view.sidebar.geometry import GeometrySidebar
+from negpy.desktop.view.sidebar.tone import ToneSidebar
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure.placement import ZonePin
 from negpy.features.finish.models import FinishConfig
 from negpy.features.geometry.logic import carry_rect, fit_crop_to_photo, frame_to_film_matrix, turned_crop
 from negpy.features.geometry.models import GeometryConfig, with_auto_crop
@@ -27,6 +32,7 @@ from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import RgbFrame
 from negpy.infrastructure.storage.repository import StorageRepository
+from negpy.kernel.system.config import APP_CONFIG
 from negpy.services.rendering import gpu_engine, image_processor
 
 
@@ -65,6 +71,7 @@ class _App:
         self.sidebar = self.win.findChildren(GeometrySidebar)[0]
         self.slider = self.sidebar.fine_rot_slider
         self.updates: list = []
+        self.held: list = []
         canvas_update = self.canvas.update_buffer
         self.canvas.update_buffer = lambda *a, **kw: (self.updates.append(kw.get("film")), canvas_update(*a, **kw))
 
@@ -83,6 +90,7 @@ class _App:
         else:
             config = replace(config, geometry=replace(config.geometry, crop_rect=crop, crop_from_auto=False))
         self.ctl.apply_config(config, persist=False)
+        self.ctl._crops_before_turns.clear()  # of the test before, for the same photo
         self.sidebar.sync_ui()
         self.settle()
         self.updates.clear()
@@ -95,6 +103,12 @@ class _App:
         QTest.qWait(60)
         if self.ctl._is_rendering:
             self.settle()
+
+    def let_go(self) -> None:
+        vars(self.ctl).pop("_emit_render", None)
+        if self.held:
+            self.ctl._emit_render(self.held.pop())
+        self.settle()
 
     def turn(self, *angles: float) -> None:
         for angle in angles:
@@ -115,14 +129,14 @@ class _App:
         self.ctl.set_active_tool(ToolMode.CROP_MANUAL)
         self.settle()
 
-    def mouse(self, kind: QEvent.Type, pos: QPointF) -> None:
-        button = Qt.MouseButton.LeftButton
+    def mouse(self, kind: QEvent.Type, pos: QPointF, button=Qt.MouseButton.LeftButton) -> None:
         QTest.qWait(1)
         event = QMouseEvent(kind, pos, pos, button, button, Qt.KeyboardModifier.NoModifier)
         {
             QEvent.Type.MouseButtonPress: self.overlay.mousePressEvent,
             QEvent.Type.MouseMove: self.overlay.mouseMoveEvent,
             QEvent.Type.MouseButtonRelease: self.overlay.mouseReleaseEvent,
+            QEvent.Type.MouseButtonDblClick: self.overlay.mouseDoubleClickEvent,
         }[kind](event)
 
 
@@ -132,17 +146,7 @@ def window(qapp, tmp_path_factory):
         mp.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
         app = _App(tmp_path_factory.mktemp("window"))
         yield app
-    app.win.close()
-    # Not `cleanup`, which destroys the GPU device for the tests after this one.
-    for name, thread in vars(app.ctl).items():
-        if name.endswith("_thread") and thread is not None and thread.isRunning():
-            thread.quit()
-            thread.wait()
-    for owner in (app.ctl, *QApplication.allWidgets()):
-        for timer in vars(owner).values():
-            if isinstance(timer, QTimer) and not sip.isdeleted(timer):
-                timer.stop()
-    sip.delete(app.win)
+    shut_window(app.win, app.ctl)
 
 
 @pytest.fixture
@@ -152,10 +156,18 @@ def app(window):
     st = window.state
     if st.compare_mode:
         window.ctl.toggle_compare()
+    window.ctl.end_compare_hold()
+    window.ctl.toggle_flat_peek(False)
     st.dust_overlay_mode = "off"
+    window.overlay._crop_preview_visible = False
     window.ctl.set_active_tool(ToolMode.NONE)
     window.canvas.set_zoom(1.0)
-    window.settle()
+    window.let_go()
+
+
+def _hold_renders(app, monkeypatch) -> None:
+    """Renders asked for from here on wait until `app.let_go`, or the end of the test."""
+    monkeypatch.setattr(app.ctl, "_emit_render", app.held.append)
 
 
 def _shows(film, geometry) -> bool:
@@ -571,6 +583,755 @@ def test_compare_under_the_hand_shows_both_halves_as_rendered(app):
     assert app.state.compare_mode and app.canvas.gpu_widget._turn() == 0.0
 
 
+def _draw_level(app) -> None:
+    """A line on the canvas along an edge that is off level."""
+    app.ctl.set_active_tool(ToolMode.STRAIGHTEN)
+    at = app.overlay._content_view_rect().center()
+    app.mouse(QEvent.Type.MouseButtonPress, at - QPointF(100.0, -4.0))
+    app.mouse(QEvent.Type.MouseMove, at + QPointF(100.0, -4.0))
+    app.mouse(QEvent.Type.MouseButtonRelease, at + QPointF(100.0, -4.0))
+
+
+def _on_canvas(app) -> np.ndarray:
+    """The picture that the canvas shows, without the marks over it."""
+    picture = app.canvas.gpu_widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+    bits = picture.constBits()
+    bits.setsize(picture.sizeInBytes())
+    return np.frombuffer(bits, np.uint8).reshape(picture.height(), -1, 4)[:, : picture.width(), :3].astype(float)
+
+
+def test_a_level_line_turns_the_photo_before_its_print_is_asked_for(app, monkeypatch):
+    app.open()
+    gpu, order = app.canvas.gpu_widget, []
+    draw = gpu._draw_now
+    monkeypatch.setattr(gpu, "_draw_now", lambda: (order.append(gpu.film), draw()))
+    before, bitmap = app.state.undo_index, gpu._bitmap()
+    asked = lambda task: order.append((task.interactive, task.rotation_view, gpu._bitmap() is not bitmap))  # noqa: E731
+    app.ctl.render_requested.connect(asked)
+    try:
+        _draw_level(app)
+        turned = app.state.config.geometry.fine_rotation
+        assert abs(turned) > 1.0 and app.state.active_tool == ToolMode.NONE and app.state.undo_index == before + 1
+        assert order == [app.canvas.film, (False, False, True)], "drawn first, then one render of the print"
+        assert app.canvas.film is not None and app.slider.value() == pytest.approx(-turned, abs=0.01) and app.overlay._rotation_grid_visible
+        app.settle()
+    finally:
+        app.ctl.render_requested.disconnect(asked)
+    assert app.updates == [None] and app.canvas.film is None and gpu.displayed_angle() == turned
+
+
+@pytest.mark.parametrize("photo", ["auto crop", "crop at the edge", "no crop", "second line", "zoomed in", "off a slider"])
+def test_the_print_after_a_level_line_lands_where_the_photo_already_is(app, monkeypatch, photo):
+    """A turned crop can shrink to stay on the photo. The picture must not grow when the print lands."""
+    app.open(crop=None if photo == "no crop" else (0.02, 0.03, 0.97, 0.98), auto=photo == "auto crop")
+    if photo == "zoomed in":
+        app.canvas.set_zoom(1.6)
+        app.settle()
+    before, rect = _on_canvas(app), app.state.config.geometry.crop_rect
+    waiting = []
+    with monkeypatch.context() as held:
+        held.setattr(app.ctl, "_emit_render", waiting.append)
+        _draw_level(app)
+        if photo == "second line":
+            _draw_level(app)
+        if photo == "off a slider":
+            app.slider.slider.setSliderDown(True)
+            app.slider.slider.setValue(app.slider._to_int(app.slider.value() + 1.5))
+            app.slider.slider.setSliderDown(False)
+        app.canvas.gpu_widget._draw_now()
+        shown, box = _on_canvas(app), app.overlay._film_box()
+    assert waiting and app.canvas.film is not None
+    app.ctl._emit_render(waiting[0])
+    app.settle()
+    assert app.canvas.film is None and (rect is None or app.state.config.geometry.crop_rect != rect), "the crop shrinks"
+    print_ = app.overlay._content_view_rect()
+    assert (box.topLeft() - print_.topLeft()).manhattanLength() < 1.0 and (box.bottomRight() - print_.bottomRight()).manhattanLength() < 1.0
+    landed = _on_canvas(app)
+    assert np.abs(shown - landed).mean() < 0.25 * np.abs(before - landed).mean()
+
+
+@pytest.mark.parametrize("why", ["border", "split", "compare held", "no GPU canvas", "strip in its texture", "retouch tool"])
+def test_a_level_line_waits_for_the_print_where_the_canvas_cannot_turn_the_old_one(app, monkeypatch, why):
+    app.open(border=0.5 if why == "border" else 0.0)
+    if why == "split":
+        app.ctl.toggle_compare()
+    if why == "compare held":
+        app.ctl.begin_compare_hold()
+    if why == "no GPU canvas":
+        monkeypatch.setattr(app.state, "gpu_viewport_failed", "no surface")
+        app.ctl.request_render()
+    app.settle()
+    drawn = []
+    monkeypatch.setattr(app.canvas.gpu_widget, "_draw_now", lambda: drawn.append(True))
+    if why == "strip in its texture":
+        app.ctl._pool_overwrites += 1
+        monkeypatch.setattr(app.canvas.gpu_widget, "keep_ready", lambda: drawn.append(True))
+    _hold_renders(app, monkeypatch)
+    if why == "retouch tool":
+        app.ctl.set_active_tool(ToolMode.DUST_PICK)
+        app.slider.adjust_by(4.0)
+        assert app.overlay._retouch_view_open(), "a click still heals"
+    else:
+        _draw_level(app)
+    held, app.state.compare_hold = app.state.compare_hold, False
+    assert held == (why == "compare held")
+    assert app.state.config.geometry.fine_rotation != 0.0 and app.canvas.film is None and not drawn
+
+
+@pytest.mark.parametrize("kind", ["click", "stroke", "scratch, double click", "scratch, Enter", "scratch, button", "exclusion"])
+def test_a_repair_on_a_print_that_stands_in_goes_where_it_would_on_the_next_print(app, monkeypatch, kind):
+    app.open(crop=(0.1, 0.2, 0.6, 0.9))
+    overlay, edit = app.overlay, app.state.config
+    app.ctl.session.update_config(replace(edit, retouch=replace(edit.retouch, dust_remove=True)), render=False)
+    button = Qt.MouseButton.RightButton if kind == "exclusion" else Qt.MouseButton.LeftButton
+
+    def repair(start: QPointF, end: QPointF) -> list:
+        before = app.state.config
+        app.mouse(QEvent.Type.MouseButtonPress, start, button)
+        if "scratch" in kind:
+            app.mouse(QEvent.Type.MouseButtonRelease, start)
+            for pos in (end, start + QPointF(0.0, 40.0)):  # Backspace takes the last one away
+                app.mouse(QEvent.Type.MouseButtonPress, pos)
+            overlay.handle_retouch_backspace()
+            if "Enter" in kind:
+                overlay.finish_in_progress()
+            elif "button" in kind:
+                overlay.confirm_scratch()
+            else:
+                app.mouse(QEvent.Type.MouseButtonDblClick, end)
+        else:
+            app.mouse(QEvent.Type.MouseMove, end, button)
+            app.mouse(QEvent.Type.MouseButtonRelease, end, button)
+        assert not overlay.has_scratch_points()
+        after = app.state.config.retouch
+        app.ctl.session.update_config(before, render=False)
+        return [points for points, *_ in (*after.manual_heal_strokes, *after.dust_exclusion_strokes)]
+
+    with monkeypatch.context() as held:
+        _hold_renders(app, held)
+        app.slider.adjust_by(4.0)
+        tools = {"scratch": ToolMode.SCRATCH_PICK, "exclusion": ToolMode.NONE}
+        app.ctl.set_active_tool(tools.get(kind.split(",")[0], ToolMode.DUST_PICK))
+        box = overlay._film_box()
+        spot = box.topLeft() + QPointF(box.width() * 0.3, box.height() * 0.7)
+        # A stroke ends at the edge of the crop.
+        line = spot, spot + QPointF(*{"click": (0.0, 0.0), "stroke": (-box.width(), -30.0)}.get(kind, (90.0, -30.0)))
+        ahead = repair(*line)
+        beside = box.topLeft() - QPointF(8.0, -20.0)
+        assert app.canvas.film.paper is not None and not repair(beside, beside)
+        app.let_go()
+    assert app.canvas.film is None
+    landed = repair(*line)
+    assert len(ahead) == len(landed) == 1 and (len(ahead[0]) > 1) is (kind != "click")
+    assert np.allclose(ahead[0], landed[0], atol=0.003)
+
+
+@pytest.mark.parametrize("end", ["let go", "dropped"])
+def test_the_canvas_keeps_drawing_while_a_level_line_is_held(app, monkeypatch, end):
+    app.open()
+    overlay, drawn, draw = app.overlay, [], app.canvas.gpu_widget._draw_frame
+    monkeypatch.setattr(app.canvas.gpu_widget, "_draw_frame", lambda: (drawn.append(overlay._straighten_p1 is not None), draw()))
+    monkeypatch.setattr(app.ctl, "request_render", lambda **_kw: None)
+    assert overlay_module._KEEP_READY_MS < 800, "macOS puts the memory away after about a second"
+    monkeypatch.setattr(overlay_module, "_KEEP_READY_MS", 20)
+    app.ctl.set_active_tool(ToolMode.STRAIGHTEN)
+    at = overlay._content_view_rect().center()
+    asked, keep = [], app.canvas.gpu_widget.keep_ready
+    monkeypatch.setattr(app.canvas.gpu_widget, "keep_ready", lambda: (asked.append(True), keep()))
+    app.mouse(QEvent.Type.MouseButtonPress, at)
+    assert asked, "a short line gets no later chance"
+    _until(lambda: drawn.count(True) >= 3, "the canvas draws with the mouse at rest")
+    if end == "let go":
+        app.mouse(QEvent.Type.MouseMove, at + QPointF(80.0, 5.0))
+        app.mouse(QEvent.Type.MouseButtonRelease, at + QPointF(80.0, 5.0))
+    else:
+        app.ctl.set_active_tool(ToolMode.NONE)
+    app.settle()
+    rest = len(drawn)
+    QTest.qWait(100)
+    assert len(drawn) == rest, "nothing is left to wait for"
+
+
+@pytest.mark.parametrize("print_", ["there", "on its way"])
+def test_an_undo_after_a_level_line_shows_the_print_as_it_was(app, monkeypatch, print_):
+    app.open(crop=(0.1, 0.1, 0.9, 0.9))
+    app.ctl.apply_config(app.state.config, persist=True)
+    app.settle()
+    before = _on_canvas(app)
+    with monkeypatch.context() as held:
+        if print_ == "on its way":
+            _hold_renders(app, held)
+        _draw_level(app)
+        if print_ == "there":
+            app.settle()
+            _hold_renders(app, held)
+        leveled = _on_canvas(app)
+        app.ctl.session.undo()
+        _until(lambda: not app.ctl._render_debounce.isActive(), "a render is asked for")
+        early = _on_canvas(app)
+        inside = np.s_[early.shape[0] // 4 : -early.shape[0] // 4, early.shape[1] // 4 : -early.shape[1] // 4]
+        assert np.abs(early - before)[inside].mean() < 0.3 * np.abs(leveled - before)[inside].mean(), "ahead of any render"
+        app.let_go()
+    assert app.state.config.geometry.fine_rotation == 0.0 == app.canvas.gpu_widget.displayed_angle() and app.canvas.film is None
+
+
+@pytest.mark.parametrize("tool", [ToolMode.NONE, ToolMode.CROP_MANUAL])
+def test_the_slider_turns_a_print_that_stands_in(app, monkeypatch, tool):
+    app.open()
+    _hold_renders(app, monkeypatch)
+    _draw_level(app)
+    app.ctl.set_active_tool(tool)
+    shown = app.canvas.film
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setValue(app.slider._to_int(app.slider.value() + 4.0))
+    film, hand = app.canvas.film, film_view(app.ctl.hand_geometry, (400, 600))
+    # The same print lies under both, so only the turn is between them.
+    turn = np.linalg.inv(shown.to_film) @ film.to_film
+    leveled = film_view(app.state.config.geometry, (400, 600))
+    assert np.allclose(turn, np.linalg.inv(leveled.to_film) @ hand.to_film) and not np.allclose(turn, np.eye(3))
+
+
+@pytest.mark.parametrize("crop", ["wider", "moved", "narrower", "none, from the whole photo"])
+def test_a_turn_with_another_crop_waits_where_the_print_lacks_the_picture(app, monkeypatch, crop):
+    """An undo, a paste or a reset can do both. The edge pixels of a small print would fill the canvas."""
+    before = None if "none" in crop else (0.3, 0.3, 0.6, 0.7)
+    app.open(crop=before)
+    _hold_renders(app, monkeypatch)
+    after = {"wider": None, "moved": (0.6, 0.3, 0.9, 0.7), "narrower": (0.35, 0.35, 0.55, 0.65)}.get(crop)
+    geometry = replace(app.state.config.geometry, crop_rect=after, fine_rotation=40.0 if before is None else 3.0)
+    app.ctl.apply_config(replace(app.state.config, geometry=geometry), persist=False)
+    assert (app.canvas.film is None) == (crop in ("wider", "moved"))
+
+
+def test_the_crop_tool_shows_the_part_of_the_film_that_the_print_has(app, monkeypatch):
+    """The crop can be anywhere on it."""
+    app.open(crop=(0.1, 0.2, 0.3, 0.5))
+    _hold_renders(app, monkeypatch)
+    app.ctl.apply_config(
+        replace(app.state.config, geometry=replace(app.state.config.geometry, crop_rect=(0.6, 0.3, 0.9, 0.7))), persist=False
+    )
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    assert app.canvas.film.covers == pytest.approx((0.2, 0.3), abs=0.01)
+
+
+def _finds_a_crop(monkeypatch) -> dict:
+    """Auto Crop with Square First, on a photo without edges: the geometry it finds."""
+    found = dict(fine_rotation=2.0, crop_rect=(0.1, 0.1, 0.8, 0.8))
+    monkeypatch.setattr(image_processor, "squared_geometry", lambda _img, geometry, _mode: (replace(geometry, fine_rotation=2.0), None))
+    monkeypatch.setattr(image_processor, "resolve_autocrop_rect", lambda *_: found["crop_rect"])
+    return found
+
+
+def test_a_print_with_the_crop_it_found_is_not_turned_again(app, monkeypatch):
+    """An edit that asks for no render, made meanwhile, leaves the print as it is."""
+    app.open(crop=None)
+    found = _finds_a_crop(monkeypatch)
+    _hold_renders(app, monkeypatch)
+    armed = with_auto_crop(replace(app.state.config, geometry=replace(app.state.config.geometry, autocrop_square=True)), True)
+    app.ctl.apply_config(armed, persist=False)
+    process = replace(app.state.config.process, lock_bounds=True)
+    app.ctl.session.update_config(replace(app.state.config, process=process), render=False)
+    app.let_go()
+    app.settle()
+    printed = app.state.last_metrics["render_identity"][1].geometry
+    for geometry in (app.state.config.geometry, printed):
+        assert geometry.fine_rotation == found["fine_rotation"] and geometry.crop_rect == pytest.approx(found["crop_rect"], abs=0.05)
+    assert app.canvas.film is None
+
+
+def test_a_print_is_named_after_the_edit_with_the_crop_it_found(app, monkeypatch):
+    app.open(crop=None)
+    _finds_a_crop(monkeypatch)
+    app.ctl.apply_config(with_auto_crop(app.state.config, True), persist=False)
+    app.settle()
+    assert app.state.config.geometry.crop_rect is not None
+    assert app.state.last_metrics["render_identity"][1] is app.state.config
+
+
+@pytest.mark.parametrize("hand", [False, True], ids=["crop tool", "slider down"])
+def test_the_crop_that_a_dropped_print_found_is_kept(app, monkeypatch, hand):
+    """The crop tool's film is a small proxy, on which Auto Crop can find another one. A drag has its own crop."""
+    app.open(crop=None)
+    _finds_a_crop(monkeypatch)
+    if hand:
+        app.slider.slider.setSliderDown(True)
+        app.turn(1.0)
+        _until(lambda: app.canvas.film is not None, "the film arrives")
+        app.settle()
+    dropped, kept, keep = [], [], app.ctl._freeze_resolved_auto_crop
+    monkeypatch.setattr(app.ctl, "_freeze_resolved_auto_crop", lambda m: (kept.append(bool(m.get("dropped"))), keep(m)))
+    monkeypatch.setattr(app.ctl, "_freeze_resolved_meter", lambda m: dropped.append(bool(m.get("dropped"))))
+    _hold_renders(app, monkeypatch)
+    if hand:
+        app.slider.slider.setSliderDown(False)
+    app.ctl.apply_config(with_auto_crop(app.state.config, True), persist=False)
+    if hand:
+        app.slider.slider.setSliderDown(True)
+        app.turn(3.0)
+    else:
+        app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    app.let_go()
+    assert True in dropped and (True in kept) is not hand
+
+
+@pytest.mark.parametrize("hand", [False, True], ids=["crop tool", "and slider down"])
+def test_the_meters_of_a_print_that_lands_under_the_crop_tool_are_kept(app, monkeypatch, hand):
+    """The Auto Density and Auto Grade sliders read them, and no other print comes while the tool is open."""
+    app.open()
+    app.state.auto_meters.clear()
+    _hold_renders(app, monkeypatch)
+    app.ctl.apply_config(replace(app.state.config, exposure=replace(app.state.config.exposure, density=1.2)), persist=False)
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    if hand:
+        app.slider.slider.setSliderDown(True)
+        app.turn(1.0)
+    app.let_go()
+    assert app.canvas.film.covers == (1.0, 1.0) and app.state.auto_meters["photo"]
+
+
+def test_a_reference_pinned_before_the_film_lands_is_the_print(app, monkeypatch):
+    app.open(crop=(0.1, 0.2, 0.6, 0.9))
+    print_ = app.overlay.shown_frame()
+    _hold_renders(app, monkeypatch)
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    assert app.canvas.film.covers != (1.0, 1.0)
+    assert np.array_equal(app.overlay.shown_frame(), print_)
+
+
+def test_an_edit_that_turns_nothing_leaves_the_print_that_stands_in(app, monkeypatch):
+    """Each step of a Print Density drag would draw the canvas again, and wait for it."""
+    app.open()
+    _hold_renders(app, monkeypatch)
+    _draw_level(app)
+    film, drawn = app.canvas.film, []
+    monkeypatch.setattr(app.canvas.gpu_widget, "_draw_now", lambda: drawn.append(True))
+    app.ctl.apply_config(replace(app.state.config, exposure=replace(app.state.config.exposure, density=1.2)), persist=False)
+    assert app.canvas.film is film and not drawn
+
+
+@pytest.mark.parametrize("next_", ["slider", "crop tool", "undo"])
+def test_a_photo_that_loads_again_keeps_the_print_that_stands_in(app, monkeypatch, next_):
+    """HQ, or a change of photo and back, starts over with no print, while the canvas still shows the last one."""
+    app.open()
+    _hold_renders(app, monkeypatch)
+    _draw_level(app)
+    film = app.canvas.film
+    app.state.last_metrics.pop("render_identity")
+    if next_ == "slider":
+        app.slider.slider.setSliderDown(True)
+        app.turn(5.0)
+    elif next_ == "crop tool":
+        app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    else:
+        app.ctl.apply_config(app.state.config, persist=False)
+    app.win._place_film()
+    assert app.canvas.film is film
+
+
+def test_a_print_never_lands_in_the_texture_that_stands_in_for_it(app, monkeypatch):
+    """A large print has one texture, and the canvas can go on drawing it, turned or in the crop tool."""
+    app.open()
+    small = replace(APP_CONFIG, preview_render_size=64)
+    monkeypatch.setattr(gpu_engine, "APP_CONFIG", small)
+    shown = []
+    for density in (1.0, 1.1):
+        app.ctl.apply_config(replace(app.state.config, exposure=replace(app.state.config.exposure, density=density)), persist=False)
+        app.settle()
+        shown.append(app.state.last_metrics["base_positive"])
+    assert shown[0] is shown[1]
+    x1, y1, x2, y2 = app.state.config.geometry.crop_rect
+    for change in (dict(fine_rotation=0.5), dict(crop_rect=(x1 - 0.1, y1, x2 - 0.1, y2))):
+        last = app.state.last_metrics["base_positive"]
+        app.ctl.apply_config(replace(app.state.config, geometry=replace(app.state.config.geometry, **change)), persist=False)
+        app.settle()
+        assert app.state.last_metrics["base_positive"] is not last, change
+
+
+@pytest.mark.parametrize("ahead_of", ["the film", "the film with a border", "the print"])
+def test_a_navigator_click_before_the_print_lands_goes_to_that_spot(app, monkeypatch, ahead_of):
+    app.open(crop=(0.05, 0.3, 0.5, 0.95), border=1.0 if "border" in ahead_of else 0.0)
+    app.canvas.set_zoom(3.0)
+    app.settle()
+    with monkeypatch.context() as held:
+        if ahead_of == "the print":
+            _hold_renders(app, held)
+            _draw_level(app)
+        else:
+            app.slider.slider.setSliderDown(True)
+            app.turn(2.0)
+            _until(lambda: app.canvas.film is not None, "the film arrives")
+            app.settle()
+            _hold_renders(app, held)
+            app.slider.slider.setSliderDown(False)
+        assert app.canvas.film is not None
+        app.canvas.navigator.center_requested.emit(0.25, 0.75)
+        app.let_go()
+    assert app.canvas.film is None
+    view, middle = app.overlay._view_rect, QPointF(app.canvas.width() / 2.0, app.canvas.height() / 2.0)
+    at = (middle.x() - view.x()) / view.width(), (middle.y() - view.y()) / view.height()
+    assert at == pytest.approx((0.25, 0.75), abs=0.005)
+
+
+def test_a_navigator_click_in_the_crop_tool_goes_to_that_spot_of_the_film(app):
+    app.open(crop=(0.2, 0.3, 0.6, 0.9))
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    app.settle()
+    app.canvas.set_zoom(3.0)
+    app.canvas.navigator.center_requested.emit(0.4, 0.45)
+    middle = QPointF(app.canvas.width() / 2.0, app.canvas.height() / 2.0)
+    assert (app.overlay._norm_to_screen(0.4, 0.45) - middle).manhattanLength() < 1.0
+
+
+@pytest.mark.parametrize("angle", [0.0, 45.0], ids=["level", "at the limit"])
+def test_a_level_line_that_turns_nothing_draws_nothing(app, monkeypatch, angle):
+    app.open()
+    app.ctl.apply_config(replace(app.state.config, geometry=replace(app.state.config.geometry, fine_rotation=angle)), persist=False)
+    app.settle()
+    drawn = []
+    monkeypatch.setattr(app.canvas.gpu_widget, "_draw_now", lambda: drawn.append(True))
+    _hold_renders(app, monkeypatch)
+    app.ctl.set_active_tool(ToolMode.STRAIGHTEN)
+    app.ctl.handle_straighten_completed(angle)
+    assert app.state.config.geometry.fine_rotation == angle and app.canvas.film is None and not drawn
+
+
+def test_maps_and_clicks_go_with_a_print_that_stands_in_and_other_marks_wait(app, monkeypatch):
+    app.open(crop=(0.03, 0.04, 0.7, 0.96))
+    state, overlay, at = app.state, app.overlay, {}
+    mask = LocalMask(vertices=((0.4, 0.4), (0.6, 0.4), (0.6, 0.6)), stops=0.3)
+    turned_before = replace(state.config.geometry, fine_rotation=2.0)
+    app.ctl.apply_config(replace(state.config, geometry=turned_before, local=replace(state.config.local, masks=(mask,))), persist=False)
+    app.settle()
+    for name, value in (("clipping_overlay", True), ("printing_notes", True), ("zone_highlight", 5), ("local_masks_shown", True)):
+        monkeypatch.setattr(state, name, value)
+    pin = ZonePin(0.5, 0.5, (0.5, 0.5, 0.5), 0.5, 5.0)
+    monkeypatch.setattr(state, "zone_pins", [pin])
+    monkeypatch.setattr(state, "dust_overlay_mode", "marked")
+    v = overlay._view_rect
+    spot = lambda: overlay._view_rect.topLeft() + QPointF(0.8 * overlay._view_rect.width(), 0.3 * overlay._view_rect.height())  # noqa: E731
+    monkeypatch.setattr(state, "grain_focuser", True)
+    turning = ("local_masks", "dust_overlay", "clipping_overlay", "zone_spotlight", "zone_map", "notes")
+    waiting = ("zone_pins", "grain_loupe")
+    monkeypatch.setattr(overlay_module, "paint_map", lambda painter, *_: at.update(notes=painter.transform().map(spot())))
+    for name in (name for name in turning + waiting if name != "notes"):
+        monkeypatch.setattr(overlay, f"_draw_{name}", lambda painter, *_, name=name: at.update({name: painter.transform().map(spot())}))
+    _hold_renders(app, monkeypatch)
+
+    def paint() -> None:
+        at.clear()
+        for zones in (False, True):
+            monkeypatch.setattr(state, "zones_overlay", zones)
+            overlay.grab()
+
+    monkeypatch.setattr(overlay, "_mouse_pos", v.center())
+    paint()
+    assert set(at) == {*turning, *waiting} and overlay._retouch_view_open()
+    level = state.config.geometry
+    _draw_level(app)
+    monkeypatch.setattr(overlay, "_mouse_pos", v.center())
+    monkeypatch.setattr(state, "zone_pins", [pin])  # the edit drops them
+    paint()
+
+    (x1, y1, x2, y2), coming = film_view(level, (400, 600)).crop, state.config.geometry
+    turn = np.linalg.inv(frame_to_film_matrix(coming, 600, 400)) @ frame_to_film_matrix(level, 600, 400)
+    u, w, _ = turn @ (x1 + 0.8 * (x2 - x1), y1 + 0.3 * (y2 - y1), 1.0)
+    (x1, y1, x2, y2), box = film_view(coming, (400, 600)).crop, overlay._film_box()
+    expected = box.topLeft() + QPointF((u - x1) / (x2 - x1) * box.width(), (w - y1) / (y2 - y1) * box.height())
+    assert (expected - v.topLeft() - QPointF(0.8 * v.width(), 0.3 * v.height())).manhattanLength() > 5.0
+    assert set(at) == set(turning) and all((point - expected).manhattanLength() < 0.01 for point in at.values()), (expected, at)
+    assert overlay.image_coords_at(expected) == pytest.approx((0.8, 0.3), abs=1e-5)
+    assert overlay._on_shown_picture(expected) == pytest.approx((0.8, 0.3), abs=1e-5)
+    assert (overlay._before_turn(expected) - spot()).manhattanLength() < 0.01
+    assert not overlay._retouch_view_open(), "and so do heals, clones and lines"
+
+
+def test_a_mask_handle_waits_for_the_print_after_a_level_line(app, monkeypatch):
+    """Its other corners would be saved where the turned print shows them."""
+    app.open()
+    mask = LocalMask(vertices=((0.4, 0.4), (0.6, 0.4), (0.6, 0.6)), stops=0.3)
+    app.ctl.apply_config(replace(app.state.config, local=replace(app.state.config.local, masks=(mask,))), persist=False)
+    monkeypatch.setattr(app.state, "local_masks_shown", True)
+    monkeypatch.setattr(app.state, "local_selected_mask", 0)
+    app.settle()
+    _draw_level(app)
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setSliderDown(False)
+    assert app.canvas.film is not None, "a click on a slider changes nothing"
+    app.overlay.grab()
+    corner = QPointF(app.overlay._local_mask_screen_ctrl[0][0])
+    monkeypatch.setattr(app.overlay, "_before_turn", lambda pos: corner)
+    assert app.overlay._try_start_vertex_edit(corner) and app.overlay._local_drag_vertex is None
+    app.settle()
+    app.overlay.grab()
+    corner = QPointF(app.overlay._local_mask_screen_ctrl[0][0])
+    assert app.overlay._try_start_vertex_edit(corner) and app.overlay._local_drag_vertex == 0
+    app.overlay._local_drag_vertex = None
+
+
+def test_a_slider_that_turns_the_print_leaves_its_marks_alone(app, monkeypatch):
+    """The Zone Overlay keeps the whole film away, and its map stays up through a drag and the release."""
+    app.open()
+    _draw_level(app)
+    app.settle()
+    monkeypatch.setattr(app.state, "zones_overlay", True)
+    _hold_renders(app, monkeypatch)
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setValue(app.slider._to_int(app.slider.value() + 4.0))
+    painted = []
+    monkeypatch.setattr(app.overlay, "_draw_zone_map", lambda painter: painted.append(True))
+    for down in (True, False):
+        app.slider.slider.setSliderDown(down)
+        assert app.canvas.gpu_widget._turn() != 0.0 and (app.canvas.film is None) == down
+        painted.clear()
+        app.overlay.grab()
+        assert painted, down
+
+
+def test_a_print_that_lands_in_a_drag_without_the_film_leaves_the_turn_to_the_hand(app, monkeypatch):
+    app.open()
+    monkeypatch.setattr(app.state, "zones_overlay", True)
+    app.slider.slider.setSliderDown(True)
+    with monkeypatch.context() as held:
+        _hold_renders(app, held)
+        app.slider.slider.setValue(app.slider._to_int(3.0))
+        app.ctl.request_render(readback_metrics=False)
+        app.slider.slider.setValue(app.slider._to_int(6.0))
+        app.updates.clear()
+        vars(app.ctl).pop("_emit_render")
+        app.ctl._emit_render(app.held.pop())
+        _until(lambda: app.updates, "the print of an earlier step")
+    assert app.updates[0] is None and app.canvas.film is None
+
+
+def test_the_recipe_stays_in_the_corner_of_a_print_that_stands_in(app, monkeypatch):
+    app.open(crop=(0.1, 0.2, 0.6, 0.9))
+    mask = LocalMask(vertices=((0.4, 0.4), (0.6, 0.4), (0.6, 0.6)), stops=0.3)
+    app.ctl.apply_config(replace(app.state.config, local=replace(app.state.config.local, masks=(mask,))), persist=False)
+    app.settle()
+    monkeypatch.setattr(app.state, "printing_notes", True)
+    corners: list[QPointF] = []
+    monkeypatch.setattr(overlay_module, "paint_card", lambda _painter, corner, _lines: corners.append(corner))
+    _hold_renders(app, monkeypatch)
+    _draw_level(app)
+    app.overlay.grab()
+    early = corners[-1]
+    app.let_go()
+    app.overlay.grab()
+    assert app.canvas.film is None and (early - corners[-1]).manhattanLength() < 1.0
+
+
+def test_the_dust_bands_and_the_cross_lines_go_with_a_print_that_stands_in(app, monkeypatch):
+    app.open(crop=(0.1, 0.2, 0.6, 0.9))
+    retouch = replace(app.state.config.retouch, dust_exclusion_strokes=((((0.4, 0.4), (0.5, 0.5)), 20.0),))
+    app.ctl.apply_config(replace(app.state.config, retouch=retouch), persist=False)
+    app.settle()
+    monkeypatch.setattr(app.state, "dust_overlay_mode", "marked")
+    turns, overlay = [], app.overlay
+    monkeypatch.setattr(overlay, "_fill_brush_band", lambda painter, *_: turns.append(painter.transform().m12()))
+    _hold_renders(app, monkeypatch)
+    app.ctl.set_active_tool(ToolMode.WB_PICK)
+    app.slider.adjust_by(4.0)
+    box = overlay._film_box()
+    monkeypatch.setattr(overlay, "_mouse_pos", box.center())
+    monkeypatch.setattr(overlay, "_exclude_drag_pts", [box.center()])
+    image = QImage(overlay.size(), QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    turns.clear()  # a platform may repaint the overlay as soon as the tool changes
+    painter = QPainter(image)
+    overlay._draw_ui(painter)
+    painter.end()
+    row = [image.pixelColor(x, round(box.center().y())).alpha() for x in range(image.width())]
+    assert any(row[round(box.left()) + 2 : round(box.right()) - 2]) and not any(row[: int(box.left()) - 2] + row[int(box.right()) + 3 :])
+    assert len(turns) == 2 and abs(turns[0]) > 0.01 and turns[1] == 0.0, "the one under the mouse stays under it"
+
+
+def test_a_level_line_places_a_film_that_is_still_up(app, monkeypatch):
+    app.open()
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setValue(app.slider._to_int(3.0))
+    _until(lambda: app.canvas.film is not None, "the film lands")
+    _hold_renders(app, monkeypatch)
+    app.slider.slider.setSliderDown(False)
+    _draw_level(app)
+    assert _shows(app.canvas.film, app.state.config.geometry)
+
+
+@pytest.mark.parametrize("print_", ["there", "on its way"])
+def test_the_crop_tool_opens_on_the_print_and_the_film_comes_in_around_it(app, monkeypatch, print_):
+    """The crop tool draws its frame at once. Inside a picture that is cropped already, it would show the crop twice."""
+    app.open(crop=(0.1, 0.1, 0.9, 0.9))
+    if print_ == "there":
+        _draw_level(app)
+        app.settle()
+    overlay, seen = app.overlay, []
+    with monkeypatch.context() as held:
+        _hold_renders(app, held)
+        if print_ == "on its way":
+            _draw_level(app)
+        app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+        film, geometry = app.canvas.film, app.state.config.geometry
+        assert film.paper is None and film.covers[0] < 1.0 and film.placement == film_view(geometry, (400, 600)).placement
+        assert overlay._crop_rect_norm == geometry.crop_rect
+        frame, early = overlay._film_box(), _on_canvas(app)
+        app.updates.clear()
+        app.let_go()
+        seen = list(app.updates)
+    assert _shows(app.canvas.film, geometry) and app.canvas.film.covers == (1.0, 1.0)
+    assert [film.covers for film in seen] == [(1.0, 1.0)], "the print on its way is not shown"
+    assert overlay._film_box() == frame
+    ratio = early.shape[1] / app.canvas.gpu_widget.width()
+    inside = np.s_[
+        int((frame.top() + 9) * ratio) : int((frame.bottom() - 9) * ratio),
+        int((frame.left() + 9) * ratio) : int((frame.right() - 9) * ratio),
+    ]
+    late = _on_canvas(app)
+    assert np.abs(early - late)[inside].mean() < 0.3 * np.abs(np.roll(early, 12, axis=1) - late)[inside].mean()
+
+
+def test_the_crop_tool_opens_again_on_the_film_that_is_still_up(app, monkeypatch):
+    app.open()
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    app.settle()
+    placement = app.canvas.film.placement
+    _hold_renders(app, monkeypatch)
+    app.ctl.set_active_tool(ToolMode.NONE)
+    assert app.canvas.film.paper is not None
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    assert app.canvas.film.paper is None and app.canvas.film.placement == placement
+
+
+def test_a_print_that_lands_under_the_crop_tool_stands_in_for_the_film(app, monkeypatch):
+    """A quarter turn on its way keeps the print from before it out of the film view."""
+    app.open()
+    with monkeypatch.context() as held:
+        held.setattr(MainWindow, "_on_render_starting", lambda _self: None)
+        _draw_level(app)
+        app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+        app.canvas._set_film(None)
+        app.settle()
+    assert [film.paper for film in app.updates] == [None, None] and [film.covers[0] < 1.0 for film in app.updates] == [True, False]
+
+
+@pytest.mark.parametrize("tool", ["none", "zone overlay"])
+def test_a_key_turns_the_photo_at_once_and_no_older_angle_comes_back(app, monkeypatch, tool):
+    """Each press of a Fine Rotation key asks for renders, which land behind the next presses."""
+    app.open(crop=(0.02, 0.03, 0.97, 0.98))
+    monkeypatch.setattr(app.state, "zones_overlay", tool == "zone overlay")
+    gpu, drawn, order = app.canvas.gpu_widget, [], []
+    draw, now = gpu._draw_frame, gpu._draw_now
+
+    def frame() -> None:
+        edit = app.state.config.geometry.fine_rotation
+        drawn.append(gpu.film is not None or gpu.displayed_angle() == edit)
+        draw()
+
+    monkeypatch.setattr(gpu, "_draw_frame", frame)
+    monkeypatch.setattr(gpu, "_draw_now", lambda: (order.append("draw"), now()))
+    asked = lambda _task: order.append("render")  # noqa: E731
+    app.ctl.render_requested.connect(asked)
+    try:
+        for press in range(8):
+            order.clear()
+            app.slider.adjust_by(0.7)
+            assert app.canvas.film is not None and order[0] == "draw", press
+            turned = replace(app.state.config.geometry, fine_rotation=-app.slider.value())
+            coming = film_view(turned, (400, 600)).crop
+            assert app.canvas.film.crop == pytest.approx(coming) and app.canvas.film.paper is not None
+            QTest.qWait(30)
+        app.settle()
+    finally:
+        app.ctl.render_requested.disconnect(asked)
+    assert (
+        all(drawn) and app.canvas.film is None and gpu.displayed_angle() == app.state.config.geometry.fine_rotation == pytest.approx(-5.6)
+    )
+
+
+def test_the_box_of_the_trimmed_corners_shows_from_the_line_on(app, monkeypatch):
+    """Crop Empty Corners shows for a second what it cuts off, around the print that stands in as around the next."""
+    app.open(crop=None)
+    app.ctl.apply_config(replace(app.state.config, geometry=replace(app.state.config.geometry, crop_to_valid=True)), persist=False)
+    app.settle()
+    boxes = []
+    monkeypatch.setattr(app.overlay, "_draw_crop_preview", lambda _painter, rect: boxes.append(QRectF(rect)))
+    _draw_level(app)
+    app.overlay.grab()
+    assert app.canvas.film is not None and boxes
+    first = boxes[-1]
+    app.settle()
+    app.overlay.grab()
+    last = boxes[-1]
+    assert app.canvas.film is None and (first.topLeft() - last.topLeft()).manhattanLength() < 1.0
+    assert (first.bottomRight() - last.bottomRight()).manhattanLength() < 1.0
+
+
+def _fills_with_red(app, monkeypatch, layer: str):
+    """A layer of marks that would cover the whole canvas, and what is left of it: is this point red?"""
+    everywhere = QRectF(-9999.0, -9999.0, 19999.0, 19999.0)
+    monkeypatch.setattr(app.overlay, layer, lambda painter, *_: painter.fillRect(everywhere, QColor(255, 0, 0)))
+    monkeypatch.setattr(app.state, "local_masks_shown", True)
+    monkeypatch.setattr(app.state, "dust_overlay_mode", "marked")
+
+    def red(at: QPointF) -> bool:
+        picture = app.overlay.grab().toImage()
+        color = picture.pixelColor((at * picture.devicePixelRatio()).toPoint())
+        return color.red() > 200 and color.green() < 60
+
+    return red
+
+
+def test_the_marks_of_a_print_that_stands_in_stay_on_the_print(app, monkeypatch):
+    app.open()
+    mask = LocalMask(vertices=((0.4, 0.4), (0.6, 0.4), (0.6, 0.6)), stops=0.3)
+    app.ctl.apply_config(replace(app.state.config, local=replace(app.state.config.local, masks=(mask,))), persist=False)
+    app.settle()
+    red = _fills_with_red(app, monkeypatch, "_draw_local_masks")
+    _hold_renders(app, monkeypatch)
+    _draw_level(app)
+    v = app.overlay._film_box()
+    assert red(v.center() + QPointF(20.0, 31.0)) and not red(QPointF(v.left() - 6.0, v.center().y()))
+    past = [at + QPointF(dx, dy) for at in (v.topLeft(), v.topRight(), v.bottomLeft(), v.bottomRight()) for dx in (-4, 4) for dy in (-4, 4)]
+    assert not any(red(point) for point in past if not v.contains(point)), "the clip stays level"
+
+
+def test_the_marks_change_with_the_picture_as_the_film_lands_in_the_crop_tool(app, monkeypatch):
+    """The print that stands in is a part of the film, so its marks have another place on it."""
+    app.open()
+    _hold_renders(app, monkeypatch)
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    assert app.canvas.film.covers != (1.0, 1.0)
+    painted, draw = [], app.overlay._draw_ui
+
+    def paint(painter):
+        painted.append((bool(app.state.canvas_value("crop_preview_full")), app.overlay.film))
+        draw(painter)
+
+    monkeypatch.setattr(app.overlay, "_draw_ui", paint)
+    app.let_go()
+    app.overlay.repaint()
+    assert painted[-1][0] and all(mapped_by_film == (view.covers == (1.0, 1.0)) for mapped_by_film, view in painted)
+
+
+def test_the_crop_stays_bright_where_the_picture_ends_at_its_edges(app, monkeypatch):
+    """The crop tool opens on the print, whose edges are those of the crop up to a rounding error. An earlier crop can
+    share three of them."""
+    app.open()
+    overlay, random = app.overlay, np.random.default_rng(1)
+    image = QImage(overlay.size(), QImage.Format.Format_RGB32)
+    for _ in range(40):
+        x, y, w, h = random.uniform((50, 0, 100, 100), (100, 50, 200, 200))
+        window, area = QRectF(x, y, w, h), QPainterPath()
+        corners = np.array([(x - 50, y), (x + w, y), (x + w, y + h), (x - 50, y + h)]) + random.uniform(-1e-12, 1e-12, (4, 2))
+        area.addPolygon(QPolygonF([QPointF(*corner) for corner in corners]))
+        area.closeSubpath()
+        monkeypatch.setattr(overlay, "_shown_area", lambda: area)
+        image.fill(Qt.GlobalColor.white)
+        painter = QPainter(image)
+        overlay._dim_around(painter, window)
+        painter.end()
+        assert image.pixelColor(window.center().toPoint()).lightness() == 255
+        assert image.pixelColor(QPointF(x - 25, y + h / 2).toPoint()).lightness() < 128
+
+
 def test_the_split_turns_both_halves_with_the_render(app):
     app.open()
     app.ctl.toggle_compare()
@@ -580,6 +1341,112 @@ def test_the_split_turns_both_halves_with_the_render(app):
     assert not app.canvas.gpu_widget._turning and app.canvas.gpu_widget._turn() == 0.0
     app.release()
     assert app.updates and not any(app.updates), "the film would cover the other half"
+
+
+@pytest.mark.parametrize("asks_for", ["the split", "a hold", "the flat scan", "film base", "a density drag"])
+def test_the_film_of_a_release_stays_laid_out_as_the_print(app, monkeypatch, asks_for):
+    app.open()
+    app.drag(5.0)
+    app.settle()
+    _hold_renders(app, monkeypatch)
+    app.slider.slider.setSliderDown(False)
+    as_print, ctl = app.canvas.film, app.ctl
+    assert as_print.paper is not None and app.held
+    {
+        "the split": ctl.toggle_compare,
+        "a hold": ctl.begin_compare_hold,
+        "the flat scan": ctl.toggle_flat_peek,
+        "film base": lambda: ctl.set_active_tool(ToolMode.FILM_BASE),
+        "a density drag": lambda: ctl.request_render(readback_metrics=False),
+    }[asks_for]()
+    ctl.film_moved.emit()
+    assert app.canvas.film.same_as(as_print), "it does not zoom out to the whole film"
+    app.let_go()
+    assert app.canvas.film is None
+
+
+@pytest.mark.parametrize("asks_for", ["the split", "film base"])
+def test_the_film_of_the_crop_tool_stays_whole(app, monkeypatch, asks_for):
+    app.open()
+    app.crop_tool()
+    app.settle()
+    _hold_renders(app, monkeypatch)
+    whole = app.canvas.film
+    assert whole.paper is None
+    {"the split": app.ctl.toggle_compare, "film base": lambda: app.ctl.set_active_tool(ToolMode.FILM_BASE)}[asks_for]()
+    assert app.held and app.canvas.film.same_as(whole)
+    app.let_go()
+
+
+@pytest.mark.parametrize("up_for", ["a drag", "the crop tool"])
+def test_the_film_waits_for_a_view_that_took_its_place(app, monkeypatch, up_for):
+    app.open()
+    if up_for == "a drag":
+        app.drag(5.0)
+    else:
+        app.crop_tool()
+    app.settle()
+    _hold_renders(app, monkeypatch)
+    whole = app.canvas.film
+    app.ctl.toggle_flat_peek()
+    app.slider.slider.setSliderDown(False)
+    app.ctl.set_active_tool(ToolMode.NONE)
+    assert app.canvas.film.same_as(whole), "the flat scan lands next, not the print of the edit"
+    app.let_go()
+    assert app.canvas.film is None
+
+
+def test_the_print_of_a_release_is_shown_before_the_scan_of_a_tool(app, monkeypatch):
+    """Its thumbnail comes with it."""
+    app.open()
+    app.drag(5.0)
+    app.settle()
+    _hold_renders(app, monkeypatch)
+    app.slider.slider.setSliderDown(False)
+    printed = app.held.pop()
+    app.ctl.set_active_tool(ToolMode.FILM_BASE)
+    app.ctl.render_requested.emit(printed)
+    _until(lambda: app.held, "the scan is asked for")
+    assert app.canvas.film is None and not app.state.last_metrics.get("crop_preview_full")
+    app.let_go()
+
+
+def test_the_crop_tool_closes_on_the_print_after_quick_quarter_turns(app, monkeypatch):
+    app.open()
+    app.crop_tool()
+    app.settle()
+    _hold_renders(app, monkeypatch)
+    for turns in (1, 2):  # the second one while the film of the first renders
+        geometry = replace(app.state.config.geometry, rotation=turns)
+        app.ctl.session.update_config(replace(app.state.config, geometry=geometry), persist=False, render=False)
+        app.ctl.rotate_active_display(1)
+        app.ctl.request_render()
+    app.let_go()
+    assert app.canvas.film.paper is None
+    _hold_renders(app, monkeypatch)
+    app.ctl.set_active_tool(ToolMode.NONE)
+    assert app.canvas.film.paper is not None
+    app.let_go()
+
+
+@pytest.mark.parametrize("ends", ["the drag", "the crop tool"])
+def test_auto_crop_after_a_turn_leaves_the_canvas_until_its_crop_is_found(app, monkeypatch, ends):
+    app.open()
+    if ends == "the drag":
+        app.drag(5.0)
+    else:
+        app.crop_tool()
+    app.settle()
+    _finds_a_crop(monkeypatch)
+    _hold_renders(app, monkeypatch)
+    app.slider.slider.setSliderDown(False)
+    app.ctl.set_active_tool(ToolMode.NONE)
+    as_print = app.canvas.film
+    assert as_print.paper is not None
+    app.ctl.apply_config(with_auto_crop(app.state.config, True), persist=False)
+    assert app.canvas.film.same_as(as_print), "the whole scan does not flash"
+    app.let_go()
+    assert app.canvas.film is None
 
 
 def test_a_zoomed_drag_keeps_the_navigator(app):
@@ -957,7 +1824,7 @@ def test_other_paints_do_not_wait(app, monkeypatch):
     """A tool cursor asks for its own small part, and a print has no film to wait for."""
     app.open()
     gpu, painted = app.canvas.gpu_widget, _painted(app, monkeypatch)
-    monkeypatch.setattr(gpu, "_film_asked", True)
+    monkeypatch.setattr(gpu, "_draw_asked", True)
     assert app.canvas.film is None and not gpu.film_coming()
     app.slider.slider.setSliderDown(True)
     app.turn(1.0, 4.0)
@@ -965,10 +1832,63 @@ def test_other_paints_do_not_wait(app, monkeypatch):
     _until(lambda: not gpu.film_coming(), "the last picture is there")
     app.canvas.grab()
     painted.clear()
-    monkeypatch.setattr(gpu, "_film_asked", True)
+    monkeypatch.setattr(gpu, "_draw_asked", True)
     app.overlay.update(QRect(10, 10, 40, 40))
     QTest.qWait(30)
     assert painted
+
+
+def test_the_mac_menus_follow_the_real_window(app):
+    """The stub in test_mac_menu_bar cannot notice a rename in the window, the session or the controller."""
+    app.open()
+    win, session = app.win, app.ctl.session
+    bar = win.mac_menus or MacMenuBar(win)
+    session.asset_model.refresh()
+    win.activateWindow()
+    _until(lambda: QApplication.activeWindow() is win, "the window is in front")
+
+    def items(menu) -> dict:
+        menu.aboutToShow.emit()
+        return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+
+    assert items(bar.file_menu)["Export"].isEnabled() and items(bar.view_menu)["Fit to Window"].isEnabled()
+    app.state.clipboard = None
+    assert not items(bar.edit_menu)["Paste Settings…"].isEnabled()
+
+    # The key and the menu item are two shortcuts with one key: it runs once, not never or twice.
+    copied: list = []
+    count = lambda: copied.append(1)  # noqa: E731
+    session.settings_copied.connect(count)
+    try:
+        QTest.keyClick(win, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        assert copied == [1]
+        items(bar.edit_menu)["Copy Settings"].trigger()
+        assert copied == [1, 1]
+    finally:
+        session.settings_copied.disconnect(count)
+    assert items(bar.edit_menu)["Paste Settings…"].isEnabled()
+
+    for text, is_on in (
+        ("Before / After", lambda: app.state.compare_mode),
+        ("Film Strip", win.film_strip_expanded),
+        ("Controls", win.drawer.isVisible),
+        ("Light Table", win.light_table_active),
+        ("Reference View", win.reference_pane.isVisible),
+    ):
+        before = is_on()
+        for expected in (not before, before):
+            items(bar.view_menu)[text].trigger()
+            assert is_on() is expected, text
+            assert items(bar.view_menu)[text].isChecked() is expected, text
+    app.settle()
+
+    acts_on_selection = ("Show in Finder", "Move to Trash…")
+    session.select_file(0)
+    assert all(items(bar.file_menu)[text].isEnabled() for text in acts_on_selection)
+    session.asset_model.set_filter("no such frame", False)
+    win.file_browser._prune_selection_to_visible()
+    assert not any(items(bar.file_menu)[text].isEnabled() for text in (*acts_on_selection, "Contact Sheet…"))
+    assert items(bar.file_menu)["Export"].isEnabled() and not items(bar.edit_menu)["Reset Settings"].isEnabled()
 
 
 @pytest.mark.parametrize("change", ["paper", "to_texture"])
@@ -982,3 +1902,194 @@ def test_the_marks_do_not_wait_for_a_photo_shown_another_way(app, monkeypatch, c
     monkeypatch.setattr(app.canvas.gpu_widget, "film_on_screen", lambda: replace(film, **{change: old}))
     app.canvas.grab()
     assert painted[-1][0] is film
+
+
+def test_escape_while_typing_keeps_the_crop_and_drops_a_typed_angle(app):
+    app.open()
+    app.win.activateWindow()
+    _until(lambda: QApplication.activeWindow() is app.win, "the window is in front")
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    search, angle = app.win.file_browser.search_input, app.slider.spin
+
+    app.win.toolbar.set_mode("photo")
+    app.win.set_film_strip_expanded(False)
+    app.win.focus_search()
+    assert search.hasFocus() and app.win.toolbar.mode() == "roll"
+    QTest.keyClicks(search, "zzz")
+    QTest.keyClick(search, Qt.Key.Key_Escape)
+    assert app.win.canvas.overlay.hasFocus()
+    assert not search.hasFocus() and app.state.active_tool == ToolMode.CROP_MANUAL
+    assert search.text() == "" and app.win.toolbar.mode() == "photo" and not app.win.film_strip_expanded()
+
+    app.win.focus_search()
+    app.ctl.library_search_finished.emit(3)
+    QTest.keyClick(search, Qt.Key.Key_Escape)
+    assert app.win.toolbar.mode() == "roll" and app.win.film_strip_expanded()
+
+    angle.setFocus()
+    angle.selectAll()
+    QTest.keyClicks(angle, "3")
+    QTest.keyClick(angle, Qt.Key.Key_Escape)
+    assert not angle.hasFocus() and app.state.active_tool == ToolMode.NONE
+    app.settle()
+    assert app.state.config.geometry.fine_rotation == 0.0
+
+
+def test_a_layout_from_before_the_tab_row_grew_opens_with_every_tab_once(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
+    # QTest's double click leaves the button down for the tests after it, and a pressed button reads as a drag of the edge.
+    monkeypatch.setattr(QApplication, "mouseButtons", lambda: Qt.MouseButton.NoButton)
+    runs = []
+
+    def start() -> MainWindow:
+        runs.append(_App(tmp_path))
+        QTest.qWait(200)  # Its first events are slow, and the panel gets its width among them.
+        return runs[-1].win
+
+    def quit_at(win: MainWindow, width: int) -> None:
+        win._panel_needs_fit = False  # As after a drag of the panel's edge.
+        win.resizeDocks([win.drawer], [width], Qt.Orientation.Horizontal)
+        QTest.qWait(10)
+        assert win.drawer.width() == width
+        win.close()
+
+    try:
+        win = start()
+        full = win.right_panel.sizeHint().width()
+        quit_at(win, full - 33)
+        runs[-1].ctl.session.repo.save_global_setting(_PANEL_FITS_TABS_KEY, None)
+
+        win = start()
+        _until(lambda: win.drawer.width() == full, "the panel gets its width")
+        assert all(tab.isVisibleTo(win.right_panel.switcher) for tab in win.right_panel.switcher.buttons)
+        quit_at(win, full - 20)
+
+        assert start().drawer.width() == full - 20
+    finally:
+        for run in runs:
+            run.win.close()
+            shut_window(run.win, run.ctl)
+
+
+@pytest.fixture
+def print_drag(app, monkeypatch):
+    """Print Density under the hand, its last picture on screen. Gives a step of the drag."""
+    app.open()
+    gpu, slider = app.canvas.gpu_widget, app.win.findChildren(ToneSidebar)[0].density_slider
+    monkeypatch.setattr(app.overlay, "_late_paint", QTimer(interval=60_000, singleShot=True))  # a slow GPU sets it off
+    shown = []
+    present = gpu.canvas._subwidget._rc_present_bitmap
+    monkeypatch.setattr(gpu.canvas._subwidget, "_rc_present_bitmap", lambda **kw: (present(**kw), shown.append(kw["data"])))
+
+    def step(value: float) -> np.ndarray:
+        before = len(shown)
+        slider.slider.setValue(slider._to_int(value))
+        _until(lambda: len(shown) > before and not gpu.picture_coming(), "the picture arrives")
+        app.settle()
+        return shown[-1]
+
+    slider.slider.setSliderDown(True)
+    for value in (0.9, 0.95):
+        step(value)
+    step.shown = shown
+    yield step
+    slider.slider.setSliderDown(False)
+    app.settle()
+
+
+def test_a_print_drag_paints_the_canvas_once_for_each_picture(app, print_drag, monkeypatch):
+    painted = _painted(app, monkeypatch)
+    app.canvas.grab()
+    painted.clear()
+    pictures = len(print_drag.shown)
+    for value in (1.0, 1.1, 1.2, 1.3):
+        print_drag(value)
+    assert len(painted) == len(print_drag.shown) - pictures >= 4
+
+
+def test_the_canvas_reuses_the_memory_of_its_bitmaps(app, print_drag):
+    first, second = print_drag(1.0), print_drag(1.1)
+    kept = first.copy()
+    assert first is not second and (first != second).any()
+    assert print_drag(1.2) is first and print_drag(1.3) is second
+    np.testing.assert_array_equal(print_drag(1.0), kept)
+    assert (kept[..., 3] == 255).all()
+    assert not app.canvas.gpu_widget.canvas._subwidget._last_image[0].hasAlphaChannel(), "Qt copies it without blending"
+
+
+def test_the_canvas_skips_the_backgrounds_under_its_bitmap(app, print_drag, monkeypatch):
+    """At a fractional scale the bitmap may not cover the last pixel."""
+    gpu = app.canvas.gpu_widget
+    opaque = lambda: gpu.canvas._subwidget.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)  # noqa: E731
+    for scale, covered in ((1.0, True), (1.5, False), (2.0, True)):
+        monkeypatch.setattr(gpu, "devicePixelRatioF", lambda: scale)
+        gpu._sync_opaque()
+        assert opaque() is covered
+    monkeypatch.setattr(gpu.canvas._subwidget, "_last_image", None)
+    gpu._sync_opaque()
+    assert not opaque()
+
+
+def test_a_new_picture_raises_the_overlay_only_from_below(app, print_drag, monkeypatch):
+    raised, up = [], app.overlay.raise_
+    monkeypatch.setattr(app.overlay, "raise_", lambda: (raised.append(1), up()))
+    print_drag(1.0)
+    assert not raised
+    app.canvas.gpu_widget.raise_()
+    print_drag(1.1)
+    assert len(raised) == 1
+    assert app.canvas.children()[-3:] == [app.overlay, app.canvas.navigator, app.canvas.analysis_plate]
+
+
+_MARKS = {
+    "local_masks_shown": True,
+    "compare_mode": True,
+    "dust_overlay_mode": "repairs",
+    "zones_overlay": True,
+    "zone_highlight": 3,
+    "zone_pins": [(0.5, 0.5, 5)],
+    "clipping_overlay": True,
+    "printing_notes": True,
+    "grain_focuser": True,
+    "cursor_probe": True,
+    "negative_peek": True,
+    "embedded_peek": True,
+    "flat_peek": True,
+    "flatfield_peek": True,
+    "export_size_view": True,
+    "canvas_outline": True,
+}
+
+
+@pytest.mark.parametrize("mark", [None, "tool", "marks just gone", *_MARKS])
+def test_an_edit_repaints_the_canvas_at_once_only_under_marks(app, print_drag, monkeypatch, mark):
+    overlay, painted = app.overlay, []
+    app.canvas.grab()
+    assert not overlay._marks_up() and not overlay._marks_painted
+    monkeypatch.setattr(overlay, "update", lambda *_: painted.append(1))
+    with monkeypatch.context() as patched:
+        if mark == "tool":
+            patched.setattr(overlay, "_tool_mode", ToolMode.WB_PICK)
+        elif mark == "marks just gone":
+            patched.setattr(overlay, "_marks_painted", True)
+        elif mark is not None:
+            patched.setattr(app.state, mark, _MARKS[mark])
+            if mark == "local_masks_shown":
+                masks = LocalAdjustmentsConfig(masks=(LocalMask(vertices=((0.1, 0.1), (0.9, 0.1), (0.5, 0.9))),))
+                patched.setattr(app.state, "config", replace(app.state.config, local=masks))
+        overlay.on_config_updated()
+    assert bool(painted) is (mark is not None)
+    assert overlay._late_paint.isActive() is (mark is None), "the next picture may not come"
+    overlay._late_paint.stop()
+
+
+def test_without_marks_the_overlay_paints_nothing(app, print_drag):
+    assert not app.overlay._marks_up()
+    image = QImage(app.overlay.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    painter = QPainter(image)
+    app.overlay._draw_ui(painter)
+    painter.end()
+    blank = QImage(image)
+    blank.fill(0)
+    assert image == blank

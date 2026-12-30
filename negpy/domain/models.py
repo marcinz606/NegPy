@@ -5,7 +5,7 @@ import uuid
 from dataclasses import dataclass, field, asdict, replace
 from typing import Dict, Any, NamedTuple, Optional, TypeVar
 from enum import Enum, StrEnum
-from negpy.features.process.models import ProcessConfig
+from negpy.features.process.models import ProcessConfig, ProcessMode
 from negpy.features.exposure.models import ExposureConfig, RenderIntent
 from negpy.features.geometry.models import (  # noqa: F401  (re-exported: the crop ratios were defined here before they moved beside GeometryConfig)
     CROP_RATIO_CHOICES,
@@ -392,6 +392,10 @@ class WorkspaceConfig:
         # Correction would bend the canvas a second time, around a center no lens had.
         if stitch_active(self.stitch) and self.stitch.stitch_k1 != 0.0 and self.geometry.distortion_k1 != 0.0:
             object.__setattr__(self, "geometry", replace(self.geometry, distortion_k1=0.0))
+        # A burn that Bake froze only prints with Auto Grade off, and never on a slide. No slider shows
+        # it, so where it does nothing it goes, or it would come back with the next switch.
+        if self.exposure.highlight_hold and (self.exposure.auto_normalize_contrast or self.process.process_mode == ProcessMode.E6):
+            object.__setattr__(self, "exposure", replace(self.exposure, highlight_hold=0.0))
         if not hdr_active(self.hdr):
             return
         if self.process.highlight_reconstruction:
@@ -456,8 +460,7 @@ class WorkspaceConfig:
             logger.warning("Dropping unknown config keys: %s", sorted(unknown))
 
         def filter_keys(config_cls: Any, d: Dict[str, Any]) -> Dict[str, Any]:
-            valid = config_cls.__dataclass_fields__.keys()
-            return {k: v for k, v in d.items() if k in valid}
+            return {k: d[k] for k in config_cls.__dataclass_fields__ if k in d}
 
         def _build_local(d: Dict[str, Any]) -> LocalAdjustmentsConfig:
             masks = []

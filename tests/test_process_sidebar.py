@@ -122,7 +122,7 @@ def _row_index_containing(layout, widget) -> int:
 
 
 def test_the_analysis_bar_holds_everything_that_meters_this_frame(qapp):
-    """One ANALYSIS block above the Roll Baseline picker: what the meters read, then
+    """What the meters read, then
     how the measurement is clipped, then the nudge on what came out. The region tool
     comes before the buffer it overrides."""
     _, sidebar = _sidebar()
@@ -134,12 +134,10 @@ def test_the_analysis_bar_holds_everything_that_meters_this_frame(qapp):
             sidebar.analysis_region_btn,
             sidebar.analysis_buffer_slider,
             sidebar.luma_range_clip_slider,
-            sidebar.ch_btn,
-            sidebar.white_point_slider,
         )
     ]
     assert order == sorted(order)
-    assert _row_index_containing(col, sidebar.analysis_header) == 0
+    assert _row_index_containing(col, sidebar.clipping_hint) == 0
     assert _row_index_containing(col, sidebar.reanalyze_frame_btn) == _row_index_containing(col, sidebar.analysis_region_btn)
     assert sidebar.clear_analysis_region_btn.parentWidget() is sidebar.analysis_region_btn
 
@@ -155,28 +153,15 @@ def test_average_toggles_ride_the_baseline_bar_not_the_analysis(qapp):
     in baseline_bar, apart from the metering controls."""
     _, sidebar = _sidebar()
     assert sidebar.baseline_bar.isAncestorOf(sidebar.use_luma_avg_btn)
-    for widget in (sidebar.luma_range_clip_slider, sidebar.white_point_slider):
-        assert not sidebar.baseline_bar.isAncestorOf(widget)
+    assert not sidebar.baseline_bar.isAncestorOf(sidebar.luma_range_clip_slider)
 
 
-def test_lock_bounds_sits_on_the_analysis_header(qapp):
+def test_lock_bounds_shares_the_clipping_row(qapp):
     _, sidebar = _sidebar()
     col = sidebar.analysis_bar.layout()
-    header_i = _row_index_containing(col, sidebar.analysis_header)
-    assert _row_index_containing(col, sidebar.lock_bounds_btn) == header_i
+    assert _row_index_containing(col, sidebar.lock_bounds_btn) == _row_index_containing(col, sidebar.clipping_hint)
     assert sidebar.reanalyze_frame_btn.text().strip() == "Measure Alone"
     assert sidebar.lock_bounds_btn.text().strip() == "Lock"
-
-
-def test_the_point_header_folds_the_channel_row_and_its_sliders(qapp):
-    """The R/G/B selector scopes White/Black Point only, so it sits under their own
-    header, after the clip sliders it does not reach."""
-    _, sidebar = _sidebar()
-    col = sidebar.analysis_bar.layout()
-    header_i = _row_index_containing(col, sidebar.point_header)
-    assert header_i > _row_index_containing(col, sidebar.color_range_clip_slider)
-    assert _row_index_containing(col, sidebar.ch_btn) == header_i + 1
-    assert _row_index_containing(col, sidebar.white_point_slider) == header_i + 1
 
 
 def test_average_toggles_sync_from_config(qapp):
@@ -221,105 +206,6 @@ def test_use_color_average_toggle_reaches_the_controller(qapp):
     controller, sidebar = _sidebar()
     sidebar.use_color_avg_btn.setChecked(True)
     controller.set_roll_average.assert_called_with(use_color_average=True)
-
-
-def test_white_black_point_retarget_and_sync(qapp):
-    """White/Black Point retarget through their own Global/R/G/B selector."""
-    controller, sidebar = _sidebar()
-
-    cfg = controller.state.config
-    controller.state.config = replace(
-        cfg,
-        process=replace(
-            cfg.process,
-            white_point_offset=0.1,
-            black_point_offset=-0.05,
-            white_point_trim_red=0.08,
-            black_point_trim_red=-0.02,
-        ),
-    )
-    sidebar.sync_ui()
-
-    assert sidebar._wp_field() == "white_point_offset"
-    assert sidebar._bp_field() == "black_point_offset"
-    assert abs(sidebar.white_point_slider.value() - 0.1) < 1e-9
-    assert abs(sidebar.black_point_slider.value() - (-0.05)) < 1e-9
-
-    sidebar.ch_btn.setCurrentIndex(1)
-
-    assert sidebar._wp_field() == "white_point_trim_red"
-    assert sidebar._bp_field() == "black_point_trim_red"
-    assert abs(sidebar.white_point_slider.value() - 0.08) < 1e-9
-    assert abs(sidebar.black_point_slider.value() - (-0.02)) < 1e-9
-    assert sidebar.white_point_slider.label.text() == "White Point R"
-    assert sidebar.ch_btn.is_edited(1)
-
-    sidebar.ch_btn.setCurrentIndex(0)
-    assert abs(sidebar.white_point_slider.value() - 0.1) < 1e-9
-    assert sidebar.white_point_slider.label.text() == "White Point"
-
-
-def test_white_black_point_stay_visible_on_the_transparency_transfer(qapp):
-    """They deviate the transfer path's fixed window the same way they deviate a
-    measured one (TransparencyBaseProcessor), unlike the metering
-    controls above, which have nothing to act on there."""
-    controller, sidebar = _sidebar()
-
-    cfg = controller.state.config
-    controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6))
-    sidebar.sync_ui()
-
-    assert not sidebar.white_point_slider.isHidden()
-    assert not sidebar.black_point_slider.isHidden()
-    assert sidebar.analysis_buffer_slider.isHidden()
-
-
-def test_white_black_point_disabled_when_bounds_are_locked(qapp):
-    """Trims shift the frozen bounds themselves, so nudging stops once locked."""
-    controller, sidebar = _sidebar()
-
-    cfg = controller.state.config
-    controller.state.config = replace(cfg, process=replace(cfg.process, lock_bounds=True))
-    sidebar.sync_ui()
-
-    assert not sidebar.white_point_slider.isEnabled()
-    assert not sidebar.black_point_slider.isEnabled()
-
-
-def test_white_black_point_ignore_the_lock_on_the_transparency_transfer(qapp):
-    """The transfer path's window is fixed, never measured, so a Lock Bounds left on
-    from another frame or mode has nothing there to freeze."""
-    controller, sidebar = _sidebar()
-
-    cfg = controller.state.config
-    controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6, lock_bounds=True))
-    sidebar.sync_ui()
-
-    assert sidebar.white_point_slider.isEnabled()
-    assert sidebar.black_point_slider.isEnabled()
-
-
-def test_white_black_point_write_the_normalization_roll_card(qapp):
-    controller, sidebar = _sidebar()
-
-    sidebar._on_white_point_changed(0.15, persist=True)
-    sidebar.ch_btn.setCurrentIndex(2)
-    sidebar._on_black_point_changed(-0.05, persist=True)
-
-    calls = [(c.args[0], c.kwargs) for c in controller.set_roll_default.call_args_list]
-    assert ("process", {"persist": True, "readback_metrics": True, "white_point_offset": 0.15}) in calls
-    assert ("process", {"persist": True, "readback_metrics": True, "black_point_trim_green": -0.05}) in calls
-
-
-def test_white_black_point_are_normalization_roll_defaults():
-    from negpy.services.assets import rolls
-
-    fields = rolls.card_fields("process")
-    for layer in ("red", "green", "blue"):
-        assert f"white_point_trim_{layer}" in fields and f"black_point_trim_{layer}" in fields
-    assert "white_point_offset" in fields and "black_point_offset" in fields
-    assert "use_luma_average" not in fields
-    assert rolls.card_fields("baseline") == ("use_luma_average", "use_color_average", "use_cast_average")
 
 
 def test_reanalyze_frame_measures_the_selection_again(qapp):
@@ -461,9 +347,42 @@ def test_hand_picks_gray_out_while_the_frame_prints_on_the_roll_average(qapp):
     sidebar.sync_ui()
 
     assert not sidebar.dmin_btn.isEnabled() and not sidebar.dmax_btn.isEnabled()
-    assert "roll average" in sidebar.dmin_hint.text()
+    assert "roll average" in sidebar.pick_hint.text() and not sidebar.pick_hint.isHidden()
 
     controller.state.config = replace(cfg, process=replace(cfg.process, use_luma_average=True, use_color_average=False))
     sidebar.sync_ui()
 
     assert sidebar.dmin_btn.isEnabled() and sidebar.dmax_btn.isEnabled()
+
+
+def test_a_pick_by_hand_reads_only_once_it_is_made(qapp):
+    controller, sidebar = _sidebar()
+    sidebar.sync_ui()
+    assert sidebar.pick_hint.isHidden()
+
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, manual_dmax=(-1.5, -1.6, -1.7)))
+    sidebar.sync_ui()
+    assert not sidebar.pick_hint.isHidden()
+    assert sidebar.pick_hint.text().startswith("Dmax picked: ") and "Dmin" not in sidebar.pick_hint.text()
+
+
+def test_a_frame_the_analysis_left_out_says_why(qapp):
+    """The status bar names it once; the card keeps saying it."""
+    from negpy.services.assets import rolls
+
+    controller, sidebar = _sidebar()
+    controller.state.active_roll_id, controller.state.current_file_hash = "r1", "h1"
+    saved = ({"axis": None, "outliers": ("h1",)}, "roll:r1")
+
+    def shown(defaults: dict, hash_: str = "h1") -> bool:
+        controller.state.current_file_hash = hash_
+        with patch.object(rolls, "frame_saved_baseline", return_value=saved), patch.object(rolls, "roll_defaults", return_value=defaults):
+            sidebar.sync_ui()
+        return not sidebar.baseline_source_hint.isHidden()
+
+    assert shown({"use_luma_average": True})
+    assert "far from the roll" in sidebar.baseline_source_hint.text()
+    assert sidebar.baseline_source_hint.property("hint") == "warning"
+    assert not shown({"use_luma_average": True}, "h2"), "a frame inside the average"
+    assert not shown({}), "a roll that does not print on its average leaves nothing out"

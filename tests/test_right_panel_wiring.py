@@ -5,17 +5,29 @@ _paint_negative_peek emits image_updated only, never metrics_available, so the
 image_updated path must refresh the histograms itself or entering Peek Negative
 leaves the chart in print mode.
 
-Stubs on the unbound methods throughout: no test in this repo constructs a real
-RightPanel, since it pulls in a full chain of sidebars that need a real controller.
+Most tests call the unbound methods on stubs; the layout and focus tests build a real panel.
 """
 
 from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QColor
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QAbstractScrollArea, QHeaderView
 
+from conftest import FakeController, FakeRepo
 from negpy.desktop.session import AppState
+from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.right_panel import RightPanel, saved_group_key
+from negpy.desktop.view.styles.templates import load_stylesheet
+from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.collapsible import CollapsibleSection
+from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
+from negpy.features.exposure.logic import auto_highlight_from_metrics
 
 
 def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicMock:
@@ -25,6 +37,7 @@ def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicM
     panel._clip_fracs = (None, None)
     # Nothing is being soft-proofed in these stubs, so the printability row is absent.
     panel._gamut_fraction.return_value = None
+    panel._lost_shares.return_value = None
     return panel
 
 
@@ -35,6 +48,31 @@ def test_update_analysis_refreshes_histograms() -> None:
     RightPanel._update_analysis(panel)
 
     panel._update_histograms.assert_called_once_with(metrics)
+
+
+def test_update_analysis_hands_the_chart_the_highlight_hold_burn() -> None:
+    metrics = {"norm_density_range": 1.4, "metered_anchor": 0.6, "highlight_point": -0.1}
+    panel = _panel_stub(metrics)
+
+    RightPanel._update_analysis(panel)
+
+    state = panel.controller.state
+    hold = auto_highlight_from_metrics(state.config.exposure, state.config.process.process_mode, metrics)
+    assert hold > 0.1
+    assert panel.curve_widget.update_curve.call_args.kwargs["highlight_hold"] == pytest.approx(hold)
+
+
+def test_the_step_wedge_prints_the_highlight_hold_burn(monkeypatch) -> None:
+    seen = []
+    monkeypatch.setattr("negpy.services.rendering.engine.print_wedge", lambda config, curve: seen.append(curve) or curve)
+    for point in (None, -0.1):
+        metrics = {"norm_density_range": 1.4, "metered_anchor": 0.6, "highlight_point": point}
+        panel = _panel_stub(metrics)
+        panel.controller.display_transform_params.return_value = (None, None, None)
+        exposure = panel.controller.state.config.exposure
+        RightPanel._update_step_wedge(panel, exposure, "Color Negative", 3.0, 0.3, metrics)
+
+    assert (seen[0] - seen[1]).max() > 1e-2
 
 
 def test_update_analysis_tracks_mid_gesture_frames() -> None:
@@ -116,11 +154,63 @@ def test_only_an_expanded_analysis_drag_sets_the_saved_height():
     assert panel._analysis_expanded_size == 300
     panel.controller.session.repo.save_global_setting.assert_not_called()
 
-    panel.splitter.sizes.return_value = [500, 400]
     panel.analysis_section.toggle_button.isChecked.return_value = True
-    RightPanel._on_analysis_splitter_moved(panel)
-    assert panel._analysis_expanded_size == 500
-    panel.controller.session.repo.save_global_setting.assert_called_once_with("analysis_splitter_sizes", [500, 400])
+    for pane, sizes in ((0, [500, 400]), (1, [400, 500])):
+        panel._analysis_expanded_size = 300
+        panel.splitter.indexOf.return_value = pane
+        panel.splitter.sizes.return_value = sizes
+        RightPanel._on_analysis_splitter_moved(panel)
+        assert panel._analysis_expanded_size == 500
+        panel.controller.session.repo.save_global_setting.assert_called_with("analysis_splitter_sizes", [500, 400])
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_analysis_moves_between_the_top_and_the_bottom_of_the_panel(qapp, below) -> None:
+    controller = FakeController(FakeRepo(analysis_splitter_sizes=[300, 600]))
+    controller.session.state.analysis_below = below
+    right = RightPanel(controller)
+    right._switch_group(right._group_keys.index("frame"))
+    right.resize(500, 1000)
+    right.show()
+    right.analysis_section.set_expanded(True)
+    qapp.processEvents()
+
+    for place in (below, not below, below):
+        right._place_analysis(place)
+        qapp.processEvents()
+        analysis, tabs = right.analysis_section.geometry(), right.group_stack.geometry()
+        assert (analysis.top() > tabs.bottom()) is place
+        assert analysis.height() == 300
+        assert not any(right.splitter.isCollapsible(i) for i in range(2))
+
+        right.analysis_section.set_expanded(False)
+        qapp.processEvents()
+        assert right.analysis_section.height() < 60
+        assert not right.splitter.handle(1).isEnabled()
+        right.analysis_section.set_expanded(True)
+        qapp.processEvents()
+        assert right.analysis_section.height() == 300
+        assert right.splitter.handle(1).isEnabled()
+    right.close()
+
+
+def test_analysis_is_a_card_in_line_with_the_cards_of_the_tabs(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    right.setStyleSheet(load_stylesheet())
+    right._switch_group(right._group_keys.index("frame"))
+    right._switch_tab(right._section_tab_index["tone_section"])
+    right.resize(500, 1000)
+    right.show()
+    right.analysis_section.set_expanded(True)
+    qapp.processEvents()
+
+    analysis, tone = right.analysis_section, right.controls_panel.tone_section
+    assert analysis.toggle_button.mapTo(right, QPoint()).x() == tone.toggle_button.mapTo(right, QPoint()).x()
+    image = right.grab().toImage()
+    header, body, well = analysis.toggle_button, analysis.content_area, right.chart_well
+    for widget, at in ((header, QPoint(3, header.height() // 2)), (body, QPoint(3, body.height() // 2)), (well, QPoint(0, 0))):
+        assert image.pixelColor(widget.mapTo(right, at)).name() == QColor(THEME.bg_card).name(), widget
+    right.close()
 
 
 def test_analysis_split_waits_for_the_first_show():
@@ -286,7 +376,6 @@ def test_chart_colors_follow_color_vision() -> None:
     panel.waveform_widget.set_clip_colors.assert_called_once_with(*palette_for("tritan").pair)
     panel.parade_widget.set_clip_colors.assert_called_once_with(*palette_for("tritan").pair)
     panel.zone_strip.set_clip_colors.assert_called_once_with(*palette_for("tritan").pair)
-    panel.clipping_btn.setIcon.assert_called_once()
 
 
 def test_the_tone_card_histogram_follows_color_vision() -> None:
@@ -334,10 +423,7 @@ def test_a_saved_tab_opens_by_key_or_by_its_index_in_the_tab_order(saved, opens)
 
 
 def test_a_line_or_mask_tool_waits_while_another_tab_shows(qapp) -> None:
-    from conftest import FakeController, FakeRepo
-
     from negpy.desktop.session import ToolMode
-    from negpy.desktop.view.sidebar.right_panel import RightPanel
 
     right = RightPanel(FakeController(FakeRepo()))
     controller = right.controller
@@ -360,3 +446,71 @@ def test_a_line_or_mask_tool_waits_while_another_tab_shows(qapp) -> None:
         controller.state.active_tool = ToolMode.NONE
         right._switch_group(right._group_keys.index("frame"))
         assert right._suspended_tool is None
+
+
+def test_the_panel_is_never_narrower_than_its_widest_page(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    needs = [scroll.least_width() for scroll in right.findChildren(PageScroll)]
+    assert len(needs) > 10
+    assert right.minimumSizeHint().width() >= max(needs)
+
+
+def test_the_mouse_wheel_glides_everything_in_the_panel_that_scrolls(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    # A combo box's menu is a window of its own.
+    areas = [a for a in right.findChildren(QAbstractScrollArea) if a.window() is right and not isinstance(a, QHeaderView)]
+    # A list without a scroll bar is as tall as its rows, and the page scrolls it.
+    areas = [a for a in areas if a.verticalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff]
+    assert len(areas) > 10
+    assert [a for a in areas if a.verticalScrollBar().findChild(WheelGlide) is None] == []
+
+
+def test_the_library_guide_button_sits_on_its_toolbar(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    library = next(s for s in right.findChildren(CollapsibleSection) if right.library_tree in s.findChildren(LibraryTree))
+    assert library.toggle_button.isHidden()
+    assert library.info_btn.parent() is right.library_tree.more_btn.parent()
+
+
+def test_a_click_on_a_page_ends_typing_and_one_on_a_tab_keeps_the_focus(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    right._switch_group(right._group_keys.index("frame"))
+    right._switch_tab(right._section_tab_index["tone_section"])
+    right.resize(500, 900)
+    right.show()
+    right.activateWindow()
+    qapp.processEvents()
+    page = right.stack.currentWidget().findChild(PageScroll)
+    box = page.findChild(CompactSlider).spin
+    on_page = (page.widget(), right.controls_panel.tone_section.title_label)
+    beside = (right.analysis_section.title_label, right.switcher, right.switcher.buttons[right._active_index])
+    for place in (*on_page, *beside):
+        box.setFocus()
+        assert box.hasFocus()
+        QTest.mouseClick(place, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+        assert box.hasFocus() is (place in beside), place
+
+
+def test_no_control_takes_the_focus_when_analysis_leaves_with_its_tab(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    right._switch_group(right._group_keys.index("frame"))
+    right.resize(500, 900)
+    right.show()
+    right.activateWindow()
+    qapp.processEvents()
+    right.analysis_section.toggle_button.setFocus()
+    assert qapp.focusWidget() is right.analysis_section.toggle_button
+    right._switch_group(right._group_keys.index("metadata"))
+    qapp.processEvents()
+    assert isinstance(qapp.focusWidget(), PageStack)
+
+
+def test_scan_stays_above_the_scrolling_cards_for_either_scanner(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    card = right.scan_source_section
+    assert not any(scroll.isAncestorOf(card) for scroll in right.findChildren(PageScroll))
+    assert card.isAncestorOf(card.info_btn)
+    scan, cam = right.scan_sidebar, right.scanlight_sidebar
+    for source, shown, hidden in (("film", scan, cam), ("camera", cam, scan)):
+        right.show_scan_source(source)
+        assert shown.scan_btn.isVisibleTo(card) and not hidden.scan_btn.isVisibleTo(card)

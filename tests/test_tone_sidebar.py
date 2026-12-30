@@ -137,7 +137,7 @@ def _metered_sidebar():
     controller.state = AppState()
     controller.state.current_file_hash = "frame"
     controller.state.auto_meters["frame"] = {
-        "metered_anchor": 0.55,
+        "metered_anchor": 0.6,
         "textural_range": 1.1,
         "norm_density_range": 1.4,
         "shadow_point": 0.9,
@@ -147,16 +147,30 @@ def _metered_sidebar():
     return controller, ToneSidebar(controller)
 
 
-def test_auto_driven_sliders_show_what_prints(qapp):
+def test_print_density_range_matches_its_mirrors(qapp):
+    from negpy.features.exposure.placement import DENSITY_RANGE
+    from negpy.features.pickbetter.models import PICK_PARAMS
+
+    _, sidebar = _metered_sidebar()
+    spin = sidebar.density_slider.spin
+    pick = next(p for p in PICK_PARAMS if p.field == "density")
+
+    assert (spin.minimum(), spin.maximum()) == DENSITY_RANGE == (pick.lo, pick.hi) == (-1.0, 3.0)
+
+
+@pytest.mark.parametrize("tone_version", [1, 2])
+def test_auto_driven_sliders_show_what_prints(qapp, tone_version):
     from negpy.desktop.auto_sliders import shown_values
 
     controller, sidebar = _metered_sidebar()
+    conf = controller.state.config
+    controller.state.config = replace(conf, exposure=replace(conf.exposure, tone_version=tone_version))
     sidebar.sync_ui()
     shown = shown_values(controller.state.config, controller.state.auto_meters["frame"])
 
     assert sidebar.density_slider.value() == pytest.approx(shown["density"], abs=0.005)
     assert sidebar.grade_slider.value() == pytest.approx(shown["grade"], abs=0.5)
-    assert sidebar.highlight_density_slider.value() == pytest.approx(shown["highlight_density"], abs=0.005)
+    assert sidebar.highlight_density_slider.value() == pytest.approx(shown.get("highlight_density", 0.0), abs=0.005)
     # The meter's own choice is the default, so an untouched frame reads as unedited.
     for slider in (sidebar.density_slider, sidebar.grade_slider, sidebar.highlight_density_slider):
         assert not slider.property("edited")
@@ -254,7 +268,8 @@ def test_bake_writes_shown_values_and_turns_both_autos_off(qapp):
     baked = controller.apply_config.call_args.args[0].exposure
     assert not baked.auto_exposure
     assert not baked.auto_normalize_contrast
-    for field in ("density", "grade", "shadow_density", "highlight_density"):
+    assert "highlight_hold" in shown
+    for field in ("density", "grade", "shadow_density", "highlight_density", "highlight_hold"):
         if field in shown:
             assert getattr(baked, field) == pytest.approx(shown[field], abs=0.005)
 
@@ -333,3 +348,73 @@ def test_flat_negative_shows_the_softest_grade_hint(qapp):
 
     sidebar.ch_btn.setCurrentIndex(1)
     assert not warns()
+
+
+def _point_sidebar(flat=False, **process):
+    controller = MagicMock()
+    controller.state = AppState()
+    controller.state.flat_peek = flat
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, **process))
+    sidebar = ToneSidebar(controller)
+    sidebar.sync_ui()
+    return controller, sidebar
+
+
+def test_the_channel_selector_retargets_the_points(qapp):
+    _controller, sidebar = _point_sidebar(
+        white_point_offset=0.1, black_point_offset=-0.05, white_point_trim_red=0.08, black_point_trim_red=-0.02
+    )
+    assert sidebar.white_point_slider.value() == pytest.approx(0.1)
+    assert sidebar.black_point_slider.value() == pytest.approx(-0.05)
+
+    sidebar.ch_btn.setCurrentIndex(1)
+    assert sidebar.white_point_slider.value() == pytest.approx(0.08)
+    assert sidebar.black_point_slider.value() == pytest.approx(-0.02)
+    assert sidebar.white_point_slider.label.text() == "White Point R"
+    assert sidebar.ch_btn.is_edited(1)
+    assert not sidebar.ch_btn.is_edited(2)
+
+    sidebar.ch_btn.setCurrentIndex(0)
+    assert sidebar.white_point_slider.value() == pytest.approx(0.1)
+    assert sidebar.white_point_slider.label.text() == "White Point"
+
+
+def test_the_points_write_the_frame_not_a_roll_default(qapp):
+    controller, sidebar = _point_sidebar()
+
+    sidebar.white_point_slider.valueChanged.emit(0.1)
+    dragged = controller.apply_config.call_args
+    assert dragged.args[0].process.white_point_offset == 0.1
+    assert dragged.kwargs == {"persist": False, "readback_metrics": False}
+
+    sidebar.ch_btn.setCurrentIndex(2)
+    sidebar.black_point_slider.valueCommitted.emit(-0.05)
+    committed = controller.apply_config.call_args
+    assert committed.args[0].process.black_point_trim_green == -0.05
+    assert committed.kwargs == {"persist": True, "readback_metrics": True}
+    controller.set_roll_default.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", [ProcessMode.C41, ProcessMode.E6])
+def test_lock_bounds_leaves_the_points_live(qapp, mode):
+    """The offsets apply after the bounds, so a locked frame can still move them."""
+    _controller, sidebar = _point_sidebar(process_mode=mode, lock_bounds=True)
+    for slider in (sidebar.white_point_slider, sidebar.black_point_slider):
+        assert not slider.isHidden()
+        assert slider.isEnabled()
+
+
+@pytest.mark.parametrize("channel", [0, 1])
+def test_flat_scan_leaves_only_the_points_and_the_selector_live(qapp, channel):
+    _controller, sidebar = _point_sidebar(flat=True)
+    sidebar.ch_btn.setCurrentIndex(channel)
+    assert all(w.isEnabled() for w in (sidebar.white_point_slider, sidebar.black_point_slider, sidebar.ch_btn))
+    print_only = (
+        *sidebar._global_only,
+        sidebar.grade_slider,
+        sidebar.grade_trim_slider,
+        sidebar.split_grade_fold.content,
+        sidebar.aids_fold.content,
+    )
+    assert not any(w.isEnabled() for w in print_only)

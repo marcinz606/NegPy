@@ -10,18 +10,28 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.session import found_rotation, turned_by_hand
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
 from negpy.desktop.view.styles.color_vision import palette_for
-from negpy.desktop.view.styles.templates import gradient_icon, header_actions, hint_label, section_subheader, set_hint_kind, wrap_tooltip
-from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, NO_ROLL_SCOPE_HINT, CollapsibleSection, make_section
+from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
+    gradient_icon,
+    header_actions,
+    hint_label,
+    labeled_action,
+    section_subheader,
+    wrap_tooltip,
+)
+from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, CollapsibleSection, header_icon, make_section
 from negpy.desktop.view.widgets.charts import MiniCurveWidget, MiniHistogramWidget, MiniRGBHistogramWidget
 from negpy.desktop.view.styles.theme import THEME
 from negpy.domain.models import reaches_flat_master
 from negpy.features.lab.models import LabConfig
 from negpy.features.altprocess.models import AltProcessConfig
 from negpy.features.toning.models import ToningConfig
+from negpy.features.proof.logic import ProofKind
 from negpy.features.geometry.logic import has_manual_crop
-from negpy.features.process.models import FADE_METER_FIELDS, auto_meter_for_mode, cast_removal_for_mode
+from negpy.features.process.models import FADE_METER_FIELDS, ProcessMode, auto_meter_for_mode, cast_removal_for_mode
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
@@ -34,12 +44,16 @@ from negpy.desktop.settings_catalog import (
     FRAME_CARD_FIELDS,
     GEOMETRY_FIELDS,
     PAPER_FIELDS,
+    POINT_FIELDS,
     TONE_FIELDS,
     frame_card_rows,
     roll_card_rows,
     unused_in_mode,
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
+from negpy.desktop.view.widgets.fold import group_fold
+from negpy.desktop.view.widgets.sliders import BaseSlider
+from negpy.desktop.view.widgets.sub_tabs import held_page, tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader
 
 # Sidebar Components
@@ -63,6 +77,7 @@ from negpy.desktop.view.sidebar.lab import LabSidebar
 from negpy.desktop.view.sidebar.altprocess import AltProcessSidebar
 from negpy.desktop.view.sidebar.toning import ToningSidebar
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
+from negpy.features.retouch.models import IR_ICE
 from negpy.desktop.view.sidebar.local import LocalSidebar
 from negpy.desktop.view.sidebar.finish import FinishSidebar
 
@@ -105,14 +120,6 @@ _METERING_FIELDS = (
     "lock_bounds",
     "luma_range_clip",
     "color_range_clip",
-    "white_point_offset",
-    "black_point_offset",
-    "white_point_trim_red",
-    "white_point_trim_green",
-    "white_point_trim_blue",
-    "black_point_trim_red",
-    "black_point_trim_green",
-    "black_point_trim_blue",
 )
 _BASELINE_FIELDS = (
     "use_luma_average",
@@ -142,17 +149,21 @@ _SECTION_CARDS: dict[str, tuple[str, ...]] = {
 }
 
 
-# Cards whose whole body only changes the print: the config section and fields each one owns.
-# The mixed cards (Filtration, Paper Response) gate their own controls.
-_PRINT_ONLY_CARDS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "tone_section": ("exposure", TONE_FIELDS),
-    "local_section": ("local", ()),
-    "lab_section": ("lab", ()),
-    "altproc_section": ("altproc", ()),
-    "toning_section": ("toning", ()),
-    "retouch_section": ("retouch", ()),
-    "finish_section": ("finish", ()),
+# Cards whose whole body only changes the print, and the config section each one owns.
+# The mixed cards (Tone, Filtration, Paper Response) gate their own controls.
+_PRINT_ONLY_CARDS: dict[str, str] = {
+    "local_section": "local",
+    "lab_section": "lab",
+    "altproc_section": "altproc",
+    "toning_section": "toning",
+    "retouch_section": "retouch",
+    "finish_section": "finish",
 }
+
+
+def _open_asset(state) -> dict:
+    index, files = state.selected_file_idx, state.uploaded_files
+    return files[index] if 0 <= index < len(files) else {}
 
 
 def _default_exposure_field(field: str, process_mode: str):
@@ -189,7 +200,7 @@ class ControlsPanel(QWidget):
             tr("Presets"),
             "presets",
             self.presets_sidebar,
-            icon_name="fa5s.magic",
+            icon_name="ph.cards",
         )
 
         self.geometry_sidebar = GeometrySidebar(self.controller)
@@ -197,7 +208,7 @@ class ControlsPanel(QWidget):
             tr("Straighten"),
             "geometry",
             self.geometry_sidebar,
-            icon_name="fa5s.ruler",
+            icon_name="ph.ruler",
         )
 
         self.autocrop_sidebar = AutocropSidebar(self.controller)
@@ -206,7 +217,7 @@ class ControlsPanel(QWidget):
             tr("Crop"),
             "autocrop",
             self.autocrop_sidebar,
-            icon_name="fa5s.crop-alt",
+            icon_name="ph.crop",
         )
 
         # The scanning optics: lens warp and light falloff. One card, still two roll cards
@@ -217,7 +228,8 @@ class ControlsPanel(QWidget):
         optics_layout = QVBoxLayout(optics_body)
         optics_layout.setContentsMargins(0, 0, 0, 0)
         optics_layout.setSpacing(THEME.space_sm)
-        optics_layout.addWidget(section_subheader(tr("LENS CORRECTION")))
+        optics_body.setProperty("fields_to_edge", True)
+        optics_layout.addWidget(section_subheader(tr("LENS CORRECTION"), top=0))
         optics_layout.addWidget(self.lens_sidebar)
         optics_layout.addLayout(
             header_actions(
@@ -229,25 +241,38 @@ class ControlsPanel(QWidget):
             tr("Optics"),
             "optics",
             optics_body,
-            icon_name="fa5s.circle-notch",
+            icon_name="np.lens",
         )
 
         self.scan_setup_sidebar = ScanSetupSidebar(self.controller)
         self.process_sidebar = ProcessSidebar(self.controller)
         # Always expanded (no chevron): the first choices of every edit, and the ones
         # every other Roll-tab card's fields assume are already settled. The roll shares
-        # the film mode; the scanning setup is one setting for the app.
+        # the film mode; the scanning setup is each scan's own, and its fold's row sums it up.
         setup_body = QWidget()
         setup_layout = QVBoxLayout(setup_body)
         setup_layout.setContentsMargins(0, 0, 0, 0)
-        setup_layout.setSpacing(THEME.space_lg)
+        setup_layout.setSpacing(THEME.space_sm)
         setup_layout.addWidget(self.process_sidebar.mode_bar)
-        setup_layout.addWidget(self.scan_setup_sidebar)
+        scan_row, scan_fold = group_fold("scan_setup", tr("Scanned With"), self.scan_setup_sidebar)
+        # The summary elides before the fold's name does.
+        scan_fold.button.setMinimumWidth(scan_fold.button.sizeHint().width())
+        scan_fold.button.toggled.connect(lambda opened: self.scan_setup_sidebar.summary.setVisible(not opened))
+        scan_row.addWidget(self.scan_setup_sidebar.summary)
+        setup_layout.addLayout(scan_row)
+        setup_layout.addWidget(scan_fold)
+        self.orient_roll_btn = labeled_action(
+            "ph.compass",
+            tr("Auto Orient Roll"),
+            tr("Auto Orient Roll: turn every frame upright. A frame with no clear way up stays as it is."),
+        )
+        self.orient_roll_btn.clicked.connect(lambda: self.controller.request_batch_auto_orient())
+        setup_layout.addWidget(self.orient_roll_btn)
         self.film_section = self._make_section(
             tr("Setup"),
             "film",
             setup_body,
-            icon_name="mdi6.film",
+            icon_name="np.film-roll",
             collapsible=False,
         )
         # Each roll keeps its own Trichrome and Half Frame state, so neither has a scope pair.
@@ -263,7 +288,7 @@ class ControlsPanel(QWidget):
             tr("Frame Assembly"),
             "assembly",
             assembly_body,
-            icon_name="mdi.view-split-vertical",
+            icon_name="np.frame-split",
         )
 
         # Where this frame's bounds come from: the Use Luma/Color Average switches, then the
@@ -273,6 +298,8 @@ class ControlsPanel(QWidget):
         baseline_layout = QVBoxLayout(baseline_body)
         baseline_layout.setContentsMargins(0, 0, 0, 0)
         baseline_layout.setSpacing(THEME.space_sm)
+        self.baseline_slide_hint = hint_label(tr("A slide is not measured against the roll, so this card has no effect on it."))
+        baseline_layout.addWidget(self.baseline_slide_hint)
         baseline_layout.addWidget(self.roll_sidebar.no_roll_hint)
         baseline_layout.addWidget(self.process_sidebar.baseline_bar)
         baseline_layout.addWidget(self.roll_sidebar)
@@ -280,7 +307,7 @@ class ControlsPanel(QWidget):
             tr("Roll Analysis"),
             "baseline",
             baseline_body,
-            icon_name="mdi6.filmstrip",
+            icon_name="np.film-strip-fill",
         )
 
         # How this frame measures its own bounds, and what nudges the result. The persisted
@@ -296,18 +323,19 @@ class ControlsPanel(QWidget):
             tr("Metering"),
             "process",
             metering_body,
-            icon_name="fa5s.tachometer-alt",
-            background_widget=self.metering_histogram,
+            icon_name="ph.gauge",
+            header_chart=self.metering_histogram,
         )
 
         self.sensor_sidebar = SensorSidebar(self.controller)
+        self.sensor_sidebar.setProperty("fields_to_edge", True)
         self.sensor_section = self._make_section(
             # Bare name: it holds the crosstalk matrix and Hue Trim as well as the sensor unmix. The
             # persisted "sensor" section key stays.
             tr("Calibration"),
             "sensor",
             self.sensor_sidebar,
-            icon_name="fa5s.vials",
+            icon_name="ph.swatches",
         )
 
         self.fade_sidebar = FadeSidebar(self.controller)
@@ -315,7 +343,7 @@ class ControlsPanel(QWidget):
             tr("Fade Restoration"),
             "fade",
             self.fade_sidebar,
-            icon_name="mdi6.image-filter-vintage",
+            icon_name="np.image-fade",
         )
 
         self.demosaic_sidebar = DemosaicSidebar(self.controller)
@@ -324,16 +352,12 @@ class ControlsPanel(QWidget):
             tr("Raw Decode"),
             "demosaic",
             self.demosaic_sidebar,
-            icon_name="mdi6.grid",
+            icon_name="np.grid-nine",
         )
 
-        # One-line answer to "roll-wide or this frame's own": which Roll-tab cards
-        # (if any) this frame overrides. RightPanel places
-        # it above every Roll-tab card; _sync_roll_locks keeps it current.
-        self.roll_override_summary = hint_label("", "muted")
-        self.roll_override_summary.setVisible(False)
         # The Roll tab's own copy of the Flat Scan hint, placed by RightPanel.
         self.roll_flat_scan_hint = hint_label(FLAT_SCAN_HINT)
+        self.roll_flat_scan_hint.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
         self.roll_flat_scan_hint.setVisible(False)
 
         self.color_sidebar = ColorSidebar(self.controller)
@@ -343,8 +367,8 @@ class ControlsPanel(QWidget):
             tr("Filtration"),
             "color",
             self.color_sidebar,
-            icon_name="fa5s.palette",
-            background_widget=self.color_histogram,
+            icon_name="ph.palette",
+            header_chart=self.color_histogram,
         )
 
         self.tone_sidebar = ToneSidebar(self.controller)
@@ -353,8 +377,8 @@ class ControlsPanel(QWidget):
             tr("Tone"),
             "tone",
             self.tone_sidebar,
-            icon_name="fa5s.sun",
-            background_widget=self.tone_histogram,
+            icon_name="ph.circle-half",
+            header_chart=self.tone_histogram,
         )
 
         self.paper_sidebar = PaperSidebar(self.controller)
@@ -363,8 +387,8 @@ class ControlsPanel(QWidget):
             tr("Paper Response"),
             "paper",
             self.paper_sidebar,
-            icon_name="fa5s.scroll",
-            background_widget=self.paper_curve,
+            icon_name="np.scroll",
+            header_chart=self.paper_curve,
         )
 
         self.lab_sidebar = LabSidebar(self.controller)
@@ -372,7 +396,7 @@ class ControlsPanel(QWidget):
             tr("Lab"),
             "lab",
             self.lab_sidebar,
-            icon_name="fa5s.flask",
+            icon_name="ph.flask",
         )
 
         self.altproc_sidebar = AltProcessSidebar(self.controller)
@@ -380,7 +404,7 @@ class ControlsPanel(QWidget):
             tr("Alternative Processes"),
             "altproc",
             self.altproc_sidebar,
-            icon_name="fa5s.fire",
+            icon_name="ph.flame",
         )
 
         self.toning_sidebar = ToningSidebar(self.controller)
@@ -388,7 +412,7 @@ class ControlsPanel(QWidget):
             tr("Toning"),
             "toning",
             self.toning_sidebar,
-            icon_name="fa5s.tint",
+            icon_name="ph.drop",
         )
 
         self.retouch_sidebar = RetouchSidebar(self.controller)
@@ -396,7 +420,7 @@ class ControlsPanel(QWidget):
             tr("Retouch"),
             "retouch",
             self.retouch_sidebar,
-            icon_name="fa5s.brush",
+            icon_name="np.bandage",
         )
 
         self.local_sidebar = LocalSidebar(self.controller)
@@ -404,7 +428,7 @@ class ControlsPanel(QWidget):
             tr("Dodge & Burn"),
             "local",
             self.local_sidebar,
-            icon_name="fa5s.adjust",
+            icon_name="np.dodge",
         )
 
         self.finish_sidebar = FinishSidebar(self.controller)
@@ -412,13 +436,13 @@ class ControlsPanel(QWidget):
             tr("Finishing"),
             "finish",
             self.finish_sidebar,
-            icon_name="fa5s.paint-brush",
+            icon_name="ph.paint-brush",
         )
 
         # Group the sections into workflow pages (each becomes a tab in RightPanel). Calibration,
         # Demosaic, Roll Analysis and Normalization are roll-wide facts, not per-frame edits --
         # RightPanel builds them into its own top-level Roll tab instead of a page here, and
-        # places Presets on its Favorites tab.
+        # places Presets on its Basic tab.
         groups = [
             (
                 "geometry",
@@ -454,45 +478,40 @@ class ControlsPanel(QWidget):
         self.flat_scan_hints: dict[str, QWidget] = {}
         self.tab_headers: list[TabHeader] = []
         for key, tooltip, title, sections, section_attrs in groups:
-            page = QWidget()
-            page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
-            page_layout.setSpacing(THEME.space_lg)
+            above: list[QWidget] = []
             # A one-card tab has no header: that card's own is already the whole tab's.
             header = (
                 self._make_tab_header(title, sections, [a.removesuffix("_section") for a in section_attrs]) if len(sections) > 1 else None
             )
             if header is not None:
-                page_layout.addWidget(header)
+                above.append(header)
             if any(a in _PRINT_ONLY_CARDS for a in section_attrs):
                 hint = hint_label(FLAT_SCAN_HINT)
+                hint.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
                 hint.setVisible(False)
-                page_layout.addWidget(hint)
+                above.append(hint)
                 self.flat_scan_hints[key] = hint
             if header is not None:
                 if key == "tone":
                     self._add_pick_better(header)
                     self._add_auto_mirror(header)
                 elif key == "geometry":
-                    self.auto_crop_mirror_btn = header.add_mirror(self.autocrop_sidebar.auto_frame_btn)
+                    self.auto_crop_mirror_btn = header.add_mirror(self.autocrop_sidebar.auto_frame_btn, header_icon("ph.magic-wand"))
                     self.square_to_film_mirror_btn = header.add_mirror(
                         self.geometry_sidebar.auto_skew_btn,
-                        qta.icon("fa5s.ruler-combined", color=THEME.text_hint, color_disabled=THEME.text_muted),
+                        qta.icon("np.angle-bold", color=THEME.text_hint, color_disabled=THEME.text_muted),
                     )
                 elif key == "color":
-                    self.auto_masking_mirror_btn = header.add_mirror(self.lab_sidebar.auto_masking_btn)
+                    self.auto_masking_mirror_btn = header.add_mirror(self.lab_sidebar.auto_masking_btn, header_icon("ph.magic-wand"))
                 elif key == "finish":
-                    self.optical_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.auto_dust_btn)
-                    self.ir_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.ir_dust_btn)
-            for section in sections:
-                page_layout.addWidget(section)
-            page_layout.addStretch(1)
+                    self.optical_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.auto_dust_btn, header_icon("ph.eraser"))
+                    self.ir_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.ir_dust_btn, header_icon("np.heat-waves"))
             self.pages.append(
                 {
                     "key": key,
                     "label": title,
                     "tooltip": tooltip,
-                    "widget": page,
+                    "widget": held_page(tab_page(*sections), *above),
                     "sections": section_attrs,
                     "header": header,
                 }
@@ -509,15 +528,15 @@ class ControlsPanel(QWidget):
 
     def _add_pick_better(self, header: TabHeader) -> None:
         """Pick Better tunes Filtration, Tone and Paper Response, so it sits on the Exposure tab's header."""
-        self.pick_better_btn = header.add_lead_toggle(gradient_icon("fa5s.balance-scale"), self._pick_better_tooltip())
+        self.pick_better_btn = header.add_lead_toggle(gradient_icon("ph.scales-bold"), self._pick_better_tooltip())
         self.pick_better_btn.clicked.connect(lambda checked: self.controller.toggle_pick_better(force=checked))
         # Session state, not config, so the button follows the controller rather than sync_ui.
-        self.controller.pick_better_changed.connect(self._sync_pick_better_btn)
+        self.controller.proof_changed.connect(self._sync_pick_better_btn)
 
     def _add_auto_mirror(self, header: TabHeader) -> None:
         """The Tone card's Auto button again on the tab's header: the one menu, so both stay in step."""
         auto = self.tone_sidebar.auto_btn
-        icon = qta.icon("fa5s.magic", color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
+        icon = qta.icon("ph.magic-wand-bold", color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
         self.auto_mirror_btn = header.add_lead_toggle(icon, auto.plain_tooltip)
         self.auto_mirror_btn.setMenu(auto.choice_menu)
         self.auto_mirror_btn.setChecked(auto.isChecked())
@@ -525,22 +544,16 @@ class ControlsPanel(QWidget):
         auto.toggled.connect(self.auto_mirror_btn.setChecked)
 
     @staticmethod
-    def _pick_better_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing Pick Better…")
+    def _pick_better_tooltip() -> str:
         return tooltip_with_shortcut(
             tr("Pick Better: shows two versions beside your edit, and each click on the better one tunes one control."),
             "toggle_pick_better",
         )
 
-    def _sync_pick_better_btn(self, _up: bool) -> None:
-        """ponytail: Pick Better is one job with no per-pair progress — the button is
-        icon-only, so it goes dead with a 'printing' tooltip rather than changing its
-        label. Per-pair progress if the endless refinement ever feels slow."""
+    def _sync_pick_better_btn(self) -> None:
         state = self.controller.state
-        self.pick_better_btn.setChecked(state.pick_better or state.pick_better_pending)
-        self.pick_better_btn.setEnabled(not state.pick_better_pending and not state.flat_peek)
-        self.pick_better_btn.setToolTip(wrap_tooltip(self._pick_better_tooltip(printing=state.pick_better_pending)))
+        self.pick_better_btn.setChecked(state.proof is not None and state.proof.kind is ProofKind.PICK)
+        self.pick_better_btn.setEnabled(not state.flat_peek)
 
     def _apply_tab(self, card_keys: tuple) -> None:
         """Every card on the tab in one picker: a one-time copy to other frames."""
@@ -555,7 +568,7 @@ class ControlsPanel(QWidget):
         key: str,
         widget: QWidget,
         icon_name: str,
-        background_widget=None,
+        header_chart=None,
         collapsible: bool = True,
     ) -> CollapsibleSection:
         return make_section(
@@ -565,7 +578,7 @@ class ControlsPanel(QWidget):
             widget,
             icon_name,
             default_expanded=THEME.sidebar_expanded_defaults.get(key, False),
-            background_widget=background_widget,
+            header_chart=header_chart,
             collapsible=collapsible,
         )
 
@@ -574,7 +587,8 @@ class ControlsPanel(QWidget):
         self._sync_debounce.setSingleShot(True)
         self._sync_debounce.setInterval(150)
         self._sync_debounce.timeout.connect(self._sync_all_sidebars)
-        self.controller.config_updated.connect(self._sync_debounce.start)
+        self.controller.config_updated.connect(self._on_config_updated)
+        self.controller.session.slider_values_due.connect(BaseSlider.end_gesture)
         self.controller.flat_peek_changed.connect(lambda _on: self._sync_all_sidebars())
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
         # The histogram only changes on render completion, so refresh there, not on every resync.
@@ -610,6 +624,8 @@ class ControlsPanel(QWidget):
             )
             eye.released.connect(self.controller.end_card_compare)
 
+        self.controller.half_frame_mode_changed.connect(lambda _on: self._sync_card_status())
+        self.controller.rgb_scan_mode_changed.connect(lambda _on: self._sync_card_status())
         self.controller.batch_started.connect(lambda *_: self._sync_crop_block())
         self.controller.batch_finished.connect(self._sync_crop_block)
 
@@ -618,12 +634,19 @@ class ControlsPanel(QWidget):
             section.roll_revert_requested.connect(lambda k=key: self.controller.revert_to_roll(_SECTION_CARDS.get(k, (k,))))
         for key, section in self._frame_sections():
             apply_btn = section.add_header_button(
-                "fa5s.clone", tr("Apply to Frames: copy this card to the selected frames or the whole roll…"), on_hover=True
+                "ph.copy-simple", tr("Apply to Frames: copy this card to the selected frames or the whole roll…")
             )
             apply_btn.clicked.connect(lambda _=False, k=key: open_apply_dialog(self, self.controller.session, rows=frame_card_rows(k)))
         for key, section in self._roll_sections() + self._frame_sections():
             section.toggle_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             section.toggle_button.customContextMenuRequested.connect(lambda pos, k=key, s=section: self._show_card_menu(k, s, pos))
+
+    def _on_config_updated(self) -> None:
+        # The debounce outlasts a slider's steps. After a change from elsewhere, one that waits or follows would
+        # put the old value back over a reset or a preset, or on the next photo.
+        if BaseSlider.ahead_of_panels():
+            self._sync_all_sidebars()
+        self._sync_debounce.start()
 
     def _show_card_menu(self, key: str, section: CollapsibleSection, pos) -> None:
         menu = QMenu(self)
@@ -663,7 +686,9 @@ class ControlsPanel(QWidget):
             (self.flatfield_sidebar.check_btn, "toggle_flatfield_peek"),
             (self.autocrop_sidebar.auto_frame_btn, "auto_crop"),
             (self.autocrop_sidebar.square_btn, "auto_crop_square"),
+            (self.autocrop_sidebar.orient_btn, "auto_crop_orient"),
             (self.autocrop_sidebar.auto_crop_all_btn, "batch_autocrop"),
+            (self.orient_roll_btn, "batch_orient"),
             (self.tone_sidebar.auto_density_action, "toggle_auto_density"),
             (self.tone_sidebar.auto_grade_action, "toggle_auto_grade"),
             (self.tone_sidebar.auto_both_action, "toggle_auto_both"),
@@ -805,6 +830,7 @@ class ControlsPanel(QWidget):
         for btn, text, action_id in (
             (geo.rot_l_btn, tr("Rotate 90° counter-clockwise."), "rotate_ccw"),
             (geo.rot_r_btn, tr("Rotate 90° clockwise."), "rotate_cw"),
+            (geo.auto_orient_btn, tr("Auto Orient: turn the picture upright."), "auto_orient"),
             (geo.flip_h_btn, tr("Flip the picture left to right."), "flip_h"),
             (geo.flip_v_btn, tr("Flip the picture top to bottom."), "flip_v"),
         ):
@@ -880,15 +906,17 @@ class ControlsPanel(QWidget):
                 ["color_range_clip_inc", "color_range_clip_dec"],
             )
         )
-        proc.white_point_slider.setToolTip(
+        exp.white_point_slider.setToolTip(
             tooltip_with_shortcut(
-                tr("Moves the white point: positive brightens the print, and negative brings back highlights."),
+                tr(
+                    "White Point: how early the highlights reach white, as a printer sets with exposure; higher is brighter, lower brings back detail."
+                ),
                 ["white_point_inc", "white_point_dec"],
             )
         )
-        proc.black_point_slider.setToolTip(
+        exp.black_point_slider.setToolTip(
             tooltip_with_shortcut(
-                tr("Moves the black point: positive lifts the blacks, and negative makes them deeper."),
+                tr("Black Point: how early the shadows reach maximum black; higher lifts the blacks, lower makes them deeper."),
                 ["black_point_inc", "black_point_dec"],
             )
         )
@@ -947,6 +975,7 @@ class ControlsPanel(QWidget):
         )
         lab.sharpen_radius_slider.setToolTip(tr("Size of the detail to sharpen, in pixels: small for fine grain, larger for soft scans."))
         lab.sharpen_masking_slider.setToolTip(tr("Sharpens only edges, so sky, skin and grain stay smooth."))
+        lab.grain_slider.setToolTip(tr("Smooths the film grain and keeps edges sharp, at the full size of the scan."))
         lab.glow_slider.setToolTip(
             tooltip_with_shortcut(
                 tr("A soft glow around bright areas, like the soft focus of a minilab scanner."),
@@ -1072,11 +1101,13 @@ class ControlsPanel(QWidget):
 
     def _sync_all_sidebars(self) -> None:
         """Force all sidebar panels to update their widgets from current AppState."""
+        BaseSlider.stepped = False
         from negpy.features.process.path import is_mono
 
         self._set_read_only(self.controller.active_diptych() is not None)
         process = self.controller.state.config.process
         self.color_section.setVisible(not is_mono(process) or bool(process.source_color))
+        self.altproc_section.setVisible(process.process_mode == ProcessMode.BW)
         self.process_sidebar.sync_ui()
         self.roll_sidebar.sync_ui()
         self.color_sidebar.sync_ui()
@@ -1100,6 +1131,7 @@ class ControlsPanel(QWidget):
         self.demosaic_sidebar.sync_ui()
         self.scan_setup_sidebar.sync_ui()
         self._sync_scan_setup()
+        self._sync_card_status()
         # Scope first: the tab headers refresh at the end of the modified pass and read
         # each card's Reset to Roll state.
         self._sync_scope_buttons()
@@ -1113,14 +1145,14 @@ class ControlsPanel(QWidget):
         """
         flat = self.controller.state.flat_peek
         blocked = set()
-        for attr, (section, fields) in _PRINT_ONLY_CARDS.items():
-            card_blocked = flat and not reaches_flat_master(section, *fields)
+        for attr, section in _PRINT_ONLY_CARDS.items():
+            card_blocked = flat and not reaches_flat_master(section)
             getattr(self, attr).content_area.setEnabled(not card_blocked)
             if card_blocked:
                 blocked.add(attr)
-        self._sync_pick_better_btn(False)
+        self._sync_pick_better_btn()
         self.roll_flat_scan_hint.setVisible(flat and not self.process_sidebar.use_cast_avg_btn.isHidden())
-        self.auto_mirror_btn.setEnabled("tone_section" not in blocked)
+        self.auto_mirror_btn.setEnabled(not self.tone_sidebar.flat_blocked("exposure", *TONE_FIELDS))
         for page in self.pages:
             hint = self.flat_scan_hints.get(page["key"])
             if hint is not None:
@@ -1140,7 +1172,12 @@ class ControlsPanel(QWidget):
             (camera and light == "narrowband") or bool(self.controller.rgb_scan_mode_for_roll(state.active_roll_id))
         )
         self.sensor_section.setVisible(self.sensor_sidebar.has_controls())
-        self.fade_section.setVisible(render_path(cfg.process) is not RenderPath.PRINT)
+        slide = render_path(cfg.process) is not RenderPath.PRINT
+        self.fade_section.setVisible(slide)
+        self.baseline_slide_hint.setVisible(slide)
+        self.process_sidebar.baseline_bar.setVisible(not slide)
+        self.roll_sidebar.setVisible(not slide)
+        self.roll_sidebar.no_roll_hint.setVisible(not slide and not state.active_roll_id)
         raw_decode_edited = cfg.process.highlight_reconstruction != _DEFAULT_PROCESS.highlight_reconstruction
         locked_cards = self.controller.locked_roll_cards()
         optics_edited = (
@@ -1157,8 +1194,6 @@ class ControlsPanel(QWidget):
         self.demosaic_section.setVisible(camera or raw_decode_edited or (bool(file_hash) and file_hash == self._raw_decode_held_by))
         self.optics_section.setVisible(camera or optics_edited or (bool(file_hash) and file_hash == self._optics_held_by))
 
-    _ROLL_CARD_LABELS = AppController._ROLL_CARD_LABELS
-
     def _roll_sections(self) -> tuple:
         return (
             ("film", self.film_section),
@@ -1171,44 +1206,45 @@ class ControlsPanel(QWidget):
         )
 
     def _sync_scope_buttons(self) -> None:
-        """Each card's Frame/Roll pair and Reset to Roll, and roll_override_summary's one-line
-        answer to "roll-wide or this frame's own" alongside them, from each Roll-tab card's lock.
+        """Each card's Frame | Roll choice, from each Roll-tab card's lock.
 
         Frames that are not one roll (a library search's results, several folders at once)
         read Frame with Roll disabled: every value there is the frame's own, since no roll
         spans them to hold a shared one. Saving them as a roll gives them one."""
         has_roll = self.controller.state.active_roll_id is not None
-        overridden = []
         locked_cards = self.controller.locked_roll_cards()
         roll_sections = self._roll_sections()
         revertible = self.controller.roll_revert_cards([card for key, _ in roll_sections for card in _SECTION_CARDS.get(key, (key,))])
         for section_key, section in roll_sections:
             cards = _SECTION_CARDS.get(section_key, (section_key,))
             locked = any(card in locked_cards for card in cards)
-            label = self._ROLL_CARD_LABELS[cards[0]]
-            section.set_scope_buttons(
-                True,
-                "frame" if locked or not has_roll else "roll",
-                roll_tooltip=(
-                    tr("{value} follows the roll: click to give the roll this frame's value", value=label)
-                    if has_roll
-                    else NO_ROLL_SCOPE_HINT
-                ),
-                frame_tooltip=tr("{value} follows this frame alone", value=label)
-                if has_roll
-                else tr("{value} is this frame's own", value=label),
-                roll_enabled=has_roll,
-            )
+            section.set_scope_buttons(True, "frame" if locked or not has_roll else "roll", roll_enabled=has_roll)
             section.set_roll_revert(any(card in revertible for card in cards))
-            if locked:
-                overridden.append(label)
 
-        if overridden:
-            set_hint_kind(self.roll_override_summary, "muted")
-            self.roll_override_summary.setText(tr("Keeps its own value on: {value}", value=", ".join(overridden)))
-        else:
-            self.roll_override_summary.setText("")
-        self.roll_override_summary.setVisible(bool(overridden))
+    def _sync_card_status(self) -> None:
+        """What each closed rig card holds, on its header."""
+        state = self.controller.state
+        cfg = state.config
+        assembly = [
+            name
+            for name, on in (
+                (tr("Trichrome"), self.controller.rgb_scan_mode_for_roll(state.active_roll_id)),
+                (tr("Half Frame"), self.controller.half_frame_mode_for_roll(state.active_roll_id)),
+            )
+            if on
+        ]
+        optics = [
+            name
+            for name, on in (
+                (tr("Lens"), any(getattr(cfg.geometry, f) != getattr(_DEFAULT_GEOMETRY, f) for f in _LENS_FIELDS)),
+                (tr("Flat Field"), cfg.flatfield.apply),
+            )
+            if on
+        ]
+        self.assembly_section.set_status(" · ".join(assembly) or tr("Off"))
+        self.optics_section.set_status(" · ".join(optics) or tr("Off"))
+        self.demosaic_section.set_status(self.demosaic_sidebar.summary())
+        self.sensor_section.set_status(self.sensor_sidebar.summary())
 
     def revert_cards_to_roll(self, section_keys) -> None:
         """Every live card among *section_keys* back to the roll, as one undo step. A card
@@ -1268,7 +1304,11 @@ class ControlsPanel(QWidget):
         fields = {"color": COLOR_FIELDS, "tone": TONE_FIELDS, "paper": PAPER_FIELDS}.get(key)
         if fields is not None:
             mode = cfg.process.process_mode
-            return replace(cfg, exposure=replace(cfg.exposure, **{f: _default_exposure_field(f, mode) for f in fields}))
+            cfg = replace(cfg, exposure=replace(cfg.exposure, **{f: _default_exposure_field(f, mode) for f in fields}))
+            if key == "tone":
+                cfg = replace(cfg, exposure=replace(cfg.exposure, tone_version=_DEFAULT_EXPOSURE.tone_version))
+                cfg = replace(cfg, process=replace(cfg.process, **{f: getattr(_DEFAULT_PROCESS, f) for f in POINT_FIELDS}))
+            return cfg
         return replace(cfg, **{key: getattr(_DEFAULT_CONFIG, key)})
 
     def _reset_film_fields(self) -> None:
@@ -1284,7 +1324,7 @@ class ControlsPanel(QWidget):
             self.controller.set_process_mode(_DEFAULT_PROCESS.process_mode)
 
     def _reset_tone_fields(self) -> None:
-        self._reset_exposure_fields(TONE_FIELDS)
+        self.controller.session.update_config(self._card_off_config("tone"), persist=True)
 
     def _reset_process_fields(self, fields, cards=()) -> None:
         """Calibration, Demosaic and Normalization all live on ProcessConfig, so each
@@ -1306,16 +1346,19 @@ class ControlsPanel(QWidget):
     def _sync_crop_block(self) -> None:
         """Crop controls are disabled while Auto-crop all frames runs (controller.crop_edits_blocked)."""
         enabled = not self.controller.crop_edits_blocked()
-        for widget in (self.autocrop_sidebar, self.autocrop_section.reset_btn, self.autocrop_section.roll_revert_btn):
+        for widget in (self.autocrop_sidebar, self.autocrop_section.reset_btn):
             widget.setEnabled(enabled)
 
     def _reset_geometry_fields(self) -> None:
         """Geometry's own fields alone: a plain session.reset_section("geometry") would
-        take Crop and Lens Correction with it."""
+        take Crop and Lens Correction with it. A photo that Auto Orient turned stays upright."""
         from dataclasses import replace
 
         cfg = self.controller.state.config
-        new_geo = replace(cfg.geometry, **{f: getattr(_DEFAULT_GEOMETRY, f) for f in GEOMETRY_FIELDS})
+        defaults = {f: getattr(_DEFAULT_GEOMETRY, f) for f in GEOMETRY_FIELDS} | {
+            "rotation": found_rotation(_open_asset(self.controller.state))
+        }
+        new_geo = replace(cfg.geometry, rotated_by_hand=False, **defaults)
         new_geo = self.controller.keep_crop_on_photo(new_geo)
         self.controller.apply_config(replace(cfg, geometry=new_geo), persist=True)
 
@@ -1360,6 +1403,7 @@ class ControlsPanel(QWidget):
         shown_color = ("bw_filter",) if is_mono(cfg.process) else tuple(f for f in COLOR_FIELDS if f != "bw_filter")
         color_count = sum(getattr(exp, f) != _default_exposure_field(f, mode) for f in shown_color)
         tone_count = sum(getattr(exp, f) != _default_exposure_field(f, mode) for f in TONE_FIELDS)
+        tone_count += sum(getattr(cfg.process, f) != getattr(_proc, f) for f in POINT_FIELDS)
         paper_count = sum(
             getattr(exp, f) != _default_exposure_field(f, mode) and not unused_in_mode("exposure", f, cfg) for f in PAPER_FIELDS
         )
@@ -1376,6 +1420,7 @@ class ControlsPanel(QWidget):
                 lab.clahe_strength != _lab.clahe_strength,
                 lab.sharpen != _lab.sharpen,
                 lab.chroma_denoise != _lab.chroma_denoise and not unused_in_mode("lab", "chroma_denoise", cfg),
+                lab.grain_reduction != _lab.grain_reduction,
                 lab.glow_amount != _lab.glow_amount,
                 lab.halation_strength != _lab.halation_strength,
             ]
@@ -1416,7 +1461,8 @@ class ControlsPanel(QWidget):
         )
 
         geo = cfg.geometry
-        geometry_count = sum(getattr(geo, f) != getattr(_geo, f) for f in GEOMETRY_FIELDS)
+        geometry_count = sum(getattr(geo, f) != getattr(_geo, f) for f in GEOMETRY_FIELDS if f != "rotation")
+        geometry_count += turned_by_hand(geo, _open_asset(self.controller.state))
         # A rect counts once, as a hand-drawn crop; an auto rect is Auto Crop's result.
         autocrop_count = sum(getattr(geo, f) != getattr(_geo, f) for f in CROP_FIELDS if f not in ("crop_rect", "crop_detect_key"))
         autocrop_count += has_manual_crop(geo)
@@ -1443,6 +1489,7 @@ class ControlsPanel(QWidget):
         # Every repair that reaches the pixels, and each setting while it steers one. The Clone
         # brush settings only set the next stroke, which keeps its own copy.
         ir_on = ret.ir_dust_remove and self.controller.state.has_ir
+        ice_on = ir_on and self.controller.state.ice_readable and ret.ir_engine == IR_ICE
         retouch_count = sum(
             [
                 ret.dust_remove,
@@ -1457,7 +1504,9 @@ class ControlsPanel(QWidget):
                     if ret.dust_remove
                     else ()
                 ),
-                ir_on and ret.ir_threshold != _ret.ir_threshold,
+                ir_on and not ice_on and ret.ir_threshold != _ret.ir_threshold,
+                ice_on and ret.ice_threshold != _ret.ice_threshold,
+                ice_on and ret.ice_fine,
                 bool(ret.scratch_lines) and ret.scratch_threshold != _ret.scratch_threshold,
             ]
         )
@@ -1482,7 +1531,8 @@ class ControlsPanel(QWidget):
 
         self.film_section.set_modified(film_count)
         self.color_section.set_modified(color_count)
-        self.tone_section.set_modified(tone_count)
+        older_tone = render_path(cfg.process) is RenderPath.PRINT and exp.tone_version != _exp.tone_version
+        self.tone_section.set_modified(tone_count, older_tone)
         self.paper_section.set_modified(paper_count)
         self.lab_section.set_modified(lab_count)
         self.altproc_section.set_modified(altproc_count)

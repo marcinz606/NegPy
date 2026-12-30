@@ -1,15 +1,17 @@
 from negpy.kernel.system.i18n import tr
+import math
 from dataclasses import dataclass
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
-from PyQt6.QtGui import QActionGroup, QColor, QCursor, QIcon, QPainter, QPen
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QCursor, QIcon, QPainter
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLayout,
+    QLineEdit,
     QMenu,
     QPushButton,
     QSizePolicy,
@@ -20,7 +22,8 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.controller import AppController
-from negpy.desktop.session import ZONE_STYLES, ToolMode, flipped_config, rotated_config
+from negpy.desktop.proof_session import ProofSession
+from negpy.desktop.session import ZONE_STYLES, ToolMode, flipped_config, hand_rotated_config
 from negpy.desktop.view.canvas.hud import INFO_LEVEL_LABELS
 from negpy.desktop.view.canvas.overlay import zone_colors
 from negpy.desktop.view.canvas.zone_legend import ZoneLegend
@@ -33,12 +36,17 @@ from negpy.desktop.view.styles.templates import (
     BAR_TRACK_BUTTON_HEIGHT,
     BAR_TRACK_PAD,
     BAR_ICON_SIZE,
+    TOP_ROW_HEIGHT,
     CornerDot,
+    bar_icon,
+    bar_inks,
     default_button_height,
     field_label,
+    field_label_qss,
     hint_label,
     icon_button,
     icon_text,
+    ink_on,
     labeled_action,
     section_subheader,
     set_hint_kind,
@@ -48,11 +56,11 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.split_button import make_split_button
-from negpy.desktop.view.widgets.step_combo import StepCombo
-from negpy.features.exposure.papers import resolve_paper
 from negpy.features.process.models import ProcessMode
 from negpy.features.process.path import RenderPath, render_path
+from negpy.features.proof.logic import ProofKind
 from negpy.services.assets import rolls
+from negpy.kernel.system.paths import get_resource_path
 from negpy.kernel.system.text import count_of
 
 # The index is what is saved, so a new color goes at the end; Preferences shows them darkest first.
@@ -76,20 +84,20 @@ class ToolbarItem:
 # and the separators, so a reordered row still gets dividers where the kinds change.
 TOOLBAR_ITEMS: tuple[ToolbarItem, ...] = (
     ToolbarItem("prev", tr("Navigation"), tr("Previous")),
-    ToolbarItem("position", tr("Navigation"), tr("Frame Counter")),
     ToolbarItem("next", tr("Navigation"), tr("Next")),
-    ToolbarItem("zoom", tr("Zoom"), tr("Zoom")),
-    ToolbarItem("rot_l", tr("Geometry"), tr("Rotate CCW")),
-    ToolbarItem("rot_r", tr("Geometry"), tr("Rotate CW")),
-    ToolbarItem("flip_h", tr("Geometry"), tr("Flip Horizontal")),
-    ToolbarItem("flip_v", tr("Geometry"), tr("Flip Vertical")),
-    ToolbarItem("tools", tr("Tools"), tr("Tools")),
-    ToolbarItem("undo", tr("Edit"), tr("Undo")),
-    ToolbarItem("redo", tr("Edit"), tr("Redo")),
+    ToolbarItem("zoom", tr("View"), tr("Zoom")),
     ToolbarItem("source", tr("View"), tr("Print or Peek")),
     ToolbarItem("average", tr("View"), tr("Roll Average")),
     ToolbarItem("overlays", tr("View"), tr("Overlays")),
     ToolbarItem("reference", tr("View"), tr("Reference View")),
+    ToolbarItem("rot_l", tr("Edit"), tr("Rotate CCW")),
+    ToolbarItem("rot_r", tr("Edit"), tr("Rotate CW")),
+    ToolbarItem("flip_h", tr("Edit"), tr("Flip Horizontal")),
+    ToolbarItem("flip_v", tr("Edit"), tr("Flip Vertical")),
+    ToolbarItem("tools", tr("Edit"), tr("Tools")),
+    ToolbarItem("undo", tr("Edit"), tr("Undo")),
+    ToolbarItem("redo", tr("Edit"), tr("Redo")),
+    ToolbarItem("export", tr("Export"), tr("Export")),
     ToolbarItem("copy", tr("Settings"), tr("Copy Settings")),
     ToolbarItem("copy_bounds", tr("Settings"), tr("Copy Settings + Bounds")),
     ToolbarItem("paste", tr("Settings"), tr("Paste Settings…")),
@@ -100,27 +108,24 @@ TOOLBAR_ITEMS: tuple[ToolbarItem, ...] = (
     ToolbarItem("palette", tr("App"), tr("Find Control or Action…")),
     ToolbarItem("preferences", tr("App"), tr("Preferences…")),
     ToolbarItem("shortcuts", tr("App"), tr("Keyboard Shortcuts…")),
-    ToolbarItem("export", tr("Export"), tr("Export")),
 )
 
 TOOLBAR_ITEM_BY_ID = {item.id: item for item in TOOLBAR_ITEMS}
 
+# The order of the work: pick a frame, look at it, change it, export it.
 DEFAULT_TOOLBAR_IDS: tuple[str, ...] = (
     "prev",
-    "position",
     "next",
     "zoom",
+    "source",
+    "average",
+    "overlays",
     "rot_l",
     "rot_r",
-    "flip_h",
-    "flip_v",
     "tools",
     "undo",
     "redo",
-    "source",
-    "average",
     "export",
-    "overlays",
 )
 
 # Buttons folded into one menu control, so a stored row keeps what it showed.
@@ -143,25 +148,20 @@ _TOOLBAR_SETTING_KEY = "toolbar_items"
 _ADDED_IDS = {"tools": "undo", "export": "overlays", "average": "export"}
 _ADDED_SETTING_KEY = "toolbar_added_items"
 
-# A narrow bar hides these first to last; items not listed (menu actions put on the row) go
-# before them, from the end of the user's order.
+# A narrow bar hides these first to last, a pair at once; items not listed (menu actions put on
+# the row) go before them, from the end of the user's order.
 _COLLAPSE_ORDER = (
-    "flip_v",
-    "flip_h",
-    "rot_r",
-    "rot_l",
-    "reference",
-    "overlays",
-    "average",
-    "redo",
-    "undo",
-    "tools",
-    "export",
-    "source",
-    "zoom",
-    "position",
-    "next",
-    "prev",
+    ("flip_h", "flip_v"),
+    ("reference",),
+    ("average",),
+    ("undo", "redo"),
+    ("overlays",),
+    ("prev", "next"),
+    ("rot_l", "rot_r"),
+    ("zoom",),
+    ("source",),
+    ("tools",),
+    ("export",),
 )
 
 _ZOOM_PRESETS = (25, 50, 100, 200, 400)
@@ -172,46 +172,52 @@ _MODE_SETTING_KEY = "toolbar_mode"
 
 # (state flag, icon, label, shortcut id, tooltip); index 0 is the edit itself.
 _VIEW_SOURCES: tuple[tuple[str, str, str, str, str], ...] = (
-    ("", "fa5s.image", tr("Print"), "", tr("The edit, as it prints")),
+    ("", "ph.image", tr("Print"), "", tr("The edit, as it prints")),
     (
         "export_size_view",
-        "fa5s.ruler-combined",
+        "np.resize",
         tr("Export Size"),
         "toggle_export_size_view",
         tr("The frame as it exports, at the size the Export panel sets, to judge sharpening and grain"),
     ),
-    ("compare_mode", "fa5s.adjust", tr("Before / After"), "toggle_compare", tr("Split against the default conversion; drag the divider")),
+    (
+        "compare_mode",
+        "np.square-split-horizontal",
+        tr("Before / After"),
+        "toggle_compare",
+        tr("Split against the default conversion; drag the divider"),
+    ),
     (
         "negative_peek",
-        "fa5s.film",
+        "np.film-strip",
         tr("Negative"),
         "toggle_negative_peek",
         tr("The scan as loaded, before inversion and edits."),
     ),
     (
         "average_peek",
-        "mdi6.filmstrip",
+        "np.film-strip-fill",
         tr("Roll Average"),
         "toggle_average_peek",
         tr("This frame printed on the roll's average, to try it before you apply it"),
     ),
     (
         "flat_peek",
-        "fa5s.eye",
+        "ph.eye",
         tr("Flat Scan"),
         "toggle_flat_peek",
         tr("The flat master: the scan as a log-encoded digital intermediate, with no print curve"),
     ),
     (
         "embedded_peek",
-        "fa5s.camera",
+        "ph.camera",
         tr("Embedded"),
         "toggle_embedded_peek",
         tr("The camera's own JPEG of this shot, for comparison."),
     ),
     (
         "flatfield_peek",
-        "fa5s.lightbulb",
+        "np.vignette",
         tr("Flat Field"),
         "toggle_flatfield_peek",
         tr("Flat Field check: how evenly the Flat Field profile from Optics corrects the light"),
@@ -253,10 +259,9 @@ _TOOL_ROWS: dict[ToolMode, tuple[str, str, str]] = {
 _CLONE_SOURCE_HINT = tr("Click the photo to pick the area to copy from")
 
 # The Tools menu, in panel order: a panel section's title, then its tools as (tool, action id, sidebar button
-# path from MainWindow). Zone Placement has no entry: it arms only with a zone picked on the zone strip.
+# path from MainWindow). Film Base, a button on the Analysis card, goes with the other density picks. Zone
+# Placement has no entry: it arms only with a zone picked on the zone strip.
 _CANVAS_TOOLS: tuple[tuple[ToolMode, str, str] | str, ...] = (
-    tr("Analysis"),
-    (ToolMode.FILM_BASE, "film_base", "right_panel.film_base_btn"),
     tr("Crop"),
     (ToolMode.CROP_MANUAL, "manual_crop", "controls_panel.autocrop_sidebar.manual_crop_btn"),
     tr("Straighten"),
@@ -264,6 +269,7 @@ _CANVAS_TOOLS: tuple[tuple[ToolMode, str, str] | str, ...] = (
     (ToolMode.KEYSTONE_LINES, "keystone_lines", "controls_panel.geometry_sidebar.keystone_lines_btn"),
     tr("Metering"),
     (ToolMode.ANALYSIS_DRAW, "analysis_draw", "controls_panel.process_sidebar.analysis_region_btn"),
+    (ToolMode.FILM_BASE, "film_base", "right_panel.film_base_btn"),
     (ToolMode.DMIN_PICK, "dmin_pick", "controls_panel.process_sidebar.dmin_btn"),
     (ToolMode.DMAX_PICK, "dmax_pick", "controls_panel.process_sidebar.dmax_btn"),
     tr("Filtration"),
@@ -289,19 +295,8 @@ def _icon(name: str, checkable: bool = False) -> QIcon:
     return qta.icon(name, color=THEME.text_primary, color_disabled=THEME.text_muted)
 
 
-def frame_position(model, actual_idx: int) -> str:
-    """n / total in the Film Strip's order and filter, the one Next and Previous follow."""
-    total = model.rowCount()
-    row = model.actual_to_display(actual_idx)
-    return f"{row + 1} / {total}" if total > 1 and row >= 0 else ""
-
-
 def _migrate_retired(stored: list[str]) -> list[str]:
-    out: list[str] = []
-    for item_id in stored:
-        new_ids = [_RETIRED_IDS.get(item_id, item_id)] + (["position"] if item_id == "prev" else [])
-        out.extend(new_id for new_id in new_ids if new_id not in out)
-    return out
+    return list(dict.fromkeys(_RETIRED_IDS.get(item_id, item_id) for item_id in stored))
 
 
 def _add_new_items(stored: list[str], added: list[str]) -> list[str]:
@@ -318,7 +313,6 @@ def load_toolbar_items(repo) -> list[str]:
     stored = repo.get_global_setting(_TOOLBAR_SETTING_KEY)
     if not isinstance(stored, list):
         return list(DEFAULT_TOOLBAR_IDS)
-    # Saved back at once, so the frame counter a migration adds is not re-added after a removal.
     if any(item_id in _RETIRED_IDS for item_id in stored):
         stored = _migrate_retired(stored)
         repo.save_global_setting(_TOOLBAR_SETTING_KEY, stored)
@@ -331,14 +325,19 @@ def load_toolbar_items(repo) -> list[str]:
 
 
 class ActionToolbar(QWidget):
-    """The bar under the Film Strip: the photo's tools or, in Roll mode, the strip's own row."""
+    """The bar above the canvas: the photo's tools or, in Roll mode, the Film Strip's own row."""
+
+    custom_routing_requested = pyqtSignal()
 
     def __init__(self, controller: AppController):
         super().__init__()
         self.controller = controller
         self.session = controller.session
 
+        self._ground = THEME.bg_panel
+        self._inks = bar_inks(self._ground)
         self._init_ui()
+        self.set_ground(self._ground)
         self._connect_signals()
         self._update_ui_state()
 
@@ -355,9 +354,12 @@ class ActionToolbar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         # The window sets the width, never the buttons: set_available_width hides what does not fit.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        # Two rows show for a moment when one takes the other's place; the canvas must not resize for it.
+        self.setFixedHeight(TOP_ROW_HEIGHT)
         main_layout = QHBoxLayout(self)
         main_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
-        main_layout.setContentsMargins(THEME.space_lg, THEME.space_lg, THEME.space_lg, THEME.space_lg)
+        # The last track reaches past its buttons; its edge lines up with the info line's text.
+        main_layout.setContentsMargins(THEME.space_xl, THEME.space_md, THEME.space_xl + math.ceil(BAR_TRACK_PAD), THEME.space_md)
         main_layout.setSpacing(THEME.space_md)
 
         self._rows = QWidget()
@@ -372,7 +374,7 @@ class ActionToolbar(QWidget):
         row_layout = QHBoxLayout(self._view_row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(THEME.space_md)
-        v_layout.addWidget(self._view_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._view_row, 0, Qt.AlignmentFlag.AlignRight)
 
         icon_size = QSize(BAR_ICON_SIZE, BAR_ICON_SIZE)
         btn_height = BAR_TRACK_BUTTON_HEIGHT
@@ -381,59 +383,44 @@ class ActionToolbar(QWidget):
 
         saved_mode = self.session.repo.get_global_setting(_MODE_SETTING_KEY, _MODES[0])
         self._mode = saved_mode if saved_mode in _MODES else _MODES[0]
+        self._mode_before_search: str | None = None
         mode_tip = tr("What the toolbar shows: the photo's tools, or the roll's filter, sort and actions")
-        self.mode_switch = SegmentedChoice((("fa5s.image", tr("Photo")), ("fa5s.film", tr("Roll"))), mode_tip, data=_MODES)
+        self.mode_switch = SegmentedChoice((("ph.image", tr("Photo")), ("np.film-strip", tr("Roll"))), mode_tip, data=_MODES)
         self._tip(self.mode_switch, mode_tip, "toggle_toolbar_mode")
         self.mode_switch.setCurrentIndex(_MODES.index(self._mode))
         self.mode_switch.setFixedHeight(BAR_BUTTON_HEIGHT)
         self.mode_switch.currentChanged.connect(lambda _i: self.set_mode(self.mode_switch.currentData()))
 
-        # Not checkable: an open panel is the resting state, and the checked look means armed.
-        self.btn_toggle_strip = QToolButton()
-        self._tip(self.btn_toggle_strip, tr("Collapse or expand the Film Strip"), "toggle_film_strip")
-        self.set_strip_expanded(True)
-        self.btn_toggle_right = QToolButton()
-        self.btn_toggle_right.setIcon(_icon("fa5s.sliders-h"))
-        self._tip(self.btn_toggle_right, tr("Toggle Controls Panel"), "toggle_right_panel")
-
         self.btn_prev = QToolButton()
-        self.btn_prev.setIcon(_icon("fa5s.chevron-left"))
+        self.btn_prev.setIcon(_icon("ph.caret-left"))
         self._tip(self.btn_prev, tr("Previous"), "prev_file")
         self.btn_next = QToolButton()
-        self.btn_next.setIcon(_icon("fa5s.chevron-right"))
+        self.btn_next.setIcon(_icon("ph.caret-right"))
         self._tip(self.btn_next, tr("Next"), "next_file")
 
-        # Undo and Redo live in the main toolbar (mdi arrows, distinct from the rotate icons'
+        # Undo and Redo live in the main toolbar (curved arrows, distinct from the rotate icons'
         # file-with-arrow glyphs below).
         self.btn_undo = QToolButton()
-        self.btn_undo.setIcon(_icon("mdi.undo"))
+        self.btn_undo.setIcon(_icon("ph.arrow-u-up-left"))
         self._tip(self.btn_undo, tr("Undo"), "undo")
         self.btn_redo = QToolButton()
-        self.btn_redo.setIcon(_icon("mdi.redo"))
+        self.btn_redo.setIcon(_icon("ph.arrow-u-up-right"))
         self._tip(self.btn_redo, tr("Redo"), "redo")
 
         self.btn_rot_l = QToolButton()
-        self.btn_rot_l.setIcon(_icon("mdi6.file-rotate-left"))
+        self.btn_rot_l.setIcon(_icon("np.rotate-left"))
         self._tip(self.btn_rot_l, tr("Rotate CCW"), "rotate_ccw")
         self.btn_rot_r = QToolButton()
-        self.btn_rot_r.setIcon(_icon("mdi6.file-rotate-right"))
+        self.btn_rot_r.setIcon(_icon("np.rotate-right"))
         self._tip(self.btn_rot_r, tr("Rotate CW"), "rotate_cw")
         self.btn_flip_h = QToolButton()
         self.btn_flip_h.setCheckable(True)
-        self.btn_flip_h.setIcon(_icon("fa5s.arrows-alt-h", checkable=True))
+        self.btn_flip_h.setIcon(_icon("np.flip-horizontal", checkable=True))
         self._tip(self.btn_flip_h, tr("Flip Horizontal"), "flip_h")
         self.btn_flip_v = QToolButton()
         self.btn_flip_v.setCheckable(True)
-        self.btn_flip_v.setIcon(_icon("fa5s.arrows-alt-v", checkable=True))
+        self.btn_flip_v.setIcon(_icon("np.flip-vertical", checkable=True))
         self._tip(self.btn_flip_v, tr("Flip Vertical"), "flip_v")
-
-        self.position_label = QLabel()
-        self.position_label.setFixedHeight(btn_height)
-        self.position_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.position_label.setStyleSheet(
-            f"color: {THEME.text_secondary}; font-size: {THEME.font_size_header}px; padding: 0 {THEME.space_xs}px;"
-        )
-        self.position_label.setToolTip(tr("This frame's place in the Film Strip's order and filter"))
 
         # The zoom readout opens the presets, since users zoom directly on the canvas.
         self.btn_zoom = MenuButton(tr("Zoom: at 100%, one scan pixel fills one screen pixel"))
@@ -479,6 +466,7 @@ class ActionToolbar(QWidget):
             self.source_choice.setText(icon_text(label))
             source_width = max(source_width, self.source_choice.sizeHint().width())
         self.source_choice.setMinimumWidth(source_width)
+        self._shown_source: int | None = None
         self._show_source(0)
 
         # Mirrors the Export panel's button once MainWindow calls mirror_export.
@@ -487,18 +475,16 @@ class ActionToolbar(QWidget):
         self._export_scope = 0
         self._export_menu = QMenu(self)
         self._export_menu.setToolTipsVisible(True)
-        self.export_split, self.btn_export, self.btn_export_menu = make_split_button(
-            tr("Export"), "mdi6.export-variant", self._export_menu, primary=True
-        )
+        self.export_split, self.btn_export, self.btn_export_menu = make_split_button(tr("Export"), "ph.export", self._export_menu)
         self.export_split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.btn_export.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-        self.overlays_menu = ToggleMenuButton("fa5s.layer-group", "", tr("Overlays: marks drawn over the frame that never change the edit"))
+        self.overlays_menu = ToggleMenuButton("ph.stack", "", tr("Overlays: marks drawn over the frame that never change the edit"))
         self._overlay_actions = {}
         for flag, icon, label, key, tip, toggle in (
             (
                 "zones_overlay",
-                "mdi6.numeric-5-box-outline",
+                "np.square-v",
                 tr("Zone Overlay"),
                 "toggle_zones",
                 tr("Show which Adams zone each part of the print falls in"),
@@ -506,7 +492,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "clipping_overlay",
-                "fa5s.adjust",
+                "np.zebra",
                 tr("Clipping Overlay"),
                 "toggle_clipping_overlay",
                 tr("Mark paper black and paper white on the frame"),
@@ -514,7 +500,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "printing_notes",
-                "mdi.playlist-edit",
+                "np.list-pencil",
                 tr("Printing Notes"),
                 "toggle_printing_notes",
                 tr("The dodge and burn map and the print recipe"),
@@ -522,7 +508,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "grain_focuser",
-                "fa5s.search-plus",
+                "ph.magnifying-glass-plus",
                 tr("Grain Focuser"),
                 "toggle_grain_focuser",
                 tr("Grain focuser: shows the exported pixels at the pointer at their true size, with a sharpness number to compare areas."),
@@ -530,7 +516,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "cursor_probe",
-                "fa5s.crosshairs",
+                "ph.crosshair-simple",
                 tr("Probe at Cursor"),
                 "toggle_cursor_probe",
                 tr("Zone, print density and ΔD of the pixel under the pointer"),
@@ -555,11 +541,12 @@ class ActionToolbar(QWidget):
             action.triggered.connect(lambda _checked=False, level=level: self.controller.set_canvas_info_level(level))
             self._info_actions.append(action)
         self._info_actions[0].setToolTip(tr("No corner pills"))
-        self._info_actions[1].setToolTip(tr("File name, scan size and film mode"))
-        self._info_actions[2].setToolTip(tr("Adds the frame's place in the strip, film, camera and lens, the proof and the export size"))
+        self._info_actions[1].setToolTip(tr("Frame count, file name, scan size and film mode"))
+        self._info_actions[2].setToolTip(tr("Adds the film, camera and lens, the proof and the export size"))
 
         # Opens the Roll Average row; checked while the frame uses an average.
-        self._average_icon = _icon("mdi6.filmstrip", checkable=True)
+        self._average_icon = _icon("np.film-strip-fill", checkable=True)
+        self._average_warning: str | None = None
         self.btn_average = self._action_button(
             self._average_icon,
             tr("Roll Average: try the average on this frame; right-click turns every average on or off."),
@@ -571,47 +558,47 @@ class ActionToolbar(QWidget):
         self._average_right_click.toggledAll.connect(self._on_use_all_averages)
 
         self.btn_tools = MenuButton(tr("Tools: crop, straighten, the pickers, masks and retouching, each with its own row here"))
-        self.btn_tools.setIcon(_icon("fa5s.tools"))
+        self.btn_tools.setIcon(_icon("np.tools"))
         self._show_tools_name(True)
         self._fill_tools_menu(self.btn_tools.choice_menu)
 
         # One-shot actions that otherwise live only in the ⋯ menu.
         self.btn_reference = self._action_button(
-            _icon("fa5s.thumbtack"),
+            _icon("ph.push-pin"),
             tr("Reference view: pin this frame beside the canvas, to match others to it"),
             "toggle_reference",
             self._toggle_reference,
         )
         self.btn_light_table = self._action_button(
-            _icon("fa5s.th", checkable=True),
+            _icon("np.squares-nine", checkable=True),
             tr("Light Table: the whole roll in rows, in place of the canvas"),
             "toggle_light_table",
             self._toggle_light_table,
         )
         self.btn_light_table.setCheckable(True)
         self.btn_copy = self._action_button(
-            _icon("fa5s.copy"), tr("Copy this frame's settings to the clipboard"), "copy", self.session.copy_settings
+            _icon("np.pages"), tr("Copy this frame's settings to the clipboard"), "copy", self.session.copy_settings
         )
         self.btn_copy_bounds = self._action_button(
-            _icon("fa5s.clone"),
+            _icon("np.pages-plus"),
             tr("Copy settings plus the metering/normalization bounds"),
             "copy_with_bounds",
             self.session.copy_settings_with_bounds,
         )
         self.btn_paste = self._action_button(
-            _icon("fa5s.paste"),
+            _icon("ph.clipboard"),
             tr("Paste the copied settings onto this frame, or every selected frame"),
             "paste",
             lambda: open_paste_dialog(self, self.controller),
         )
         self.btn_sync_bounds = self._action_button(
-            _icon("fa5s.crosshairs"),
+            _icon("ph.arrows-in-line-horizontal"),
             tr("Sync Bounds: give other frames this frame's measured black and white points, and nothing else"),
             "sync_bounds",
             lambda: open_sync_bounds_dialog(self, self.session),
         )
         self.btn_reset = self._action_button(
-            _icon("fa5s.history"),
+            _icon("ph.arrow-counter-clockwise"),
             tr("Reset Settings: discard all edits and return this frame to its default look"),
             None,
             self.session.reset_settings,
@@ -623,25 +610,25 @@ class ActionToolbar(QWidget):
             self.controller.revert_frame_to_roll,
         )
         self.btn_unload = self._action_button(
-            _icon("fa5s.times-circle"),
+            _icon("ph.x-circle"),
             tr("Unload: remove this frame from the session and keep its saved edit"),
             None,
             self._on_overflow_unload,
         )
         self.btn_palette = self._action_button(
-            _icon("fa5s.search"),
+            _icon("ph.magnifying-glass"),
             tr("Find any slider, card or action by name, and open it"),
             "command_palette",
             self._show_palette,
         )
         self.btn_preferences = self._action_button(
-            _icon("fa5s.cog"),
+            _icon("np.gear"),
             tr("Preferences: interface, performance and storage settings for the whole app"),
             "open_preferences",
             self._show_preferences,
         )
         self.btn_shortcuts = self._action_button(
-            _icon("fa5s.keyboard"),
+            _icon("ph.keyboard"),
             tr("Show the full keyboard shortcuts reference"),
             "show_shortcuts",
             self._show_shortcuts,
@@ -649,7 +636,7 @@ class ActionToolbar(QWidget):
 
         self.btn_overflow = QToolButton()
         self.btn_overflow.setObjectName("toolbar_overflow")
-        self.btn_overflow.setIcon(_icon("fa5s.ellipsis-h"))
+        self.btn_overflow.setIcon(_icon("np.dots"))
         self.btn_overflow.setToolTip(tr("More actions"))
         self.btn_overflow.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
 
@@ -657,19 +644,20 @@ class ActionToolbar(QWidget):
         overflow_menu.setToolTipsVisible(True)  # so the GPU action can surface its backend/status
 
         # The menu holds every action, whatever the row shows at the current width.
-        find_action = overflow_menu.addAction(_icon("fa5s.search"), tr("Find Control or Action…"), self._show_palette)
+        find_action = overflow_menu.addAction(_icon("ph.magnifying-glass"), tr("Find Control or Action…"), self._show_palette)
         self._label(find_action, tr("Find Control or Action…"), "command_palette")
         find_action.setToolTip(tr("Find any slider, card or action by name, and open it"))
-        self._fill_tools_menu(overflow_menu.addMenu(_icon("fa5s.tools"), tr("Tools")))
+        self._fill_tools_menu(overflow_menu.addMenu(_icon("np.tools"), tr("Tools")))
 
-        # What the canvas shows, in the groups the row's own Zoom, Print and Overlays menus use.
-        view_menu = overflow_menu.addMenu(_icon("fa5s.eye"), tr("View"))
+        # What the canvas shows, in the groups the row's own Zoom, Print and Overlays menus use. The
+        # views are the Print menu's own actions.
+        view_menu = overflow_menu.addMenu(_icon("ph.eye"), tr("View"))
         view_menu.setToolTipsVisible(True)
         self._menu_section(view_menu, tr("Zoom"))
         self._ov_hq_action = view_menu.addAction(tr("HQ Preview"))
         self._ov_hq_action.setCheckable(True)
         self._menu_tip(self._ov_hq_action, tr("Toggle high-quality (full-resolution) preview"), "toggle_hq")
-        self._ov_fit_action = view_menu.addAction(_icon("fa5s.expand"), tr("Fit to Window"))
+        self._ov_fit_action = view_menu.addAction(_icon("ph.corners-out"), tr("Fit to Window"))
         self._menu_tip(self._ov_fit_action, tr("Fit to Window"), "fit_view")
         self._ov_original_action = view_menu.addAction(tr("Original Size (1:1)"))
         self._ov_original_action.setCheckable(True)
@@ -678,38 +666,13 @@ class ActionToolbar(QWidget):
             tr("Original size (100%): one scan pixel per screen pixel, with exact fine detail only in HQ"),
             "zoom_100",
         )
+        self._menu_section(view_menu, tr("Show"))
+        view_menu.addActions(self._source_actions)
         self._menu_section(view_menu, tr("Compare"))
-        self._ov_compare_action = view_menu.addAction(tr("Before / After"))
-        self._ov_compare_action.setCheckable(True)
-        self._menu_tip(
-            self._ov_compare_action, tr("Before / After: split against the default conversion; drag the divider"), "toggle_compare"
-        )
         reference_action = view_menu.addAction(tr("Reference View"), self._toggle_reference)
         self._menu_tip(reference_action, tr("Reference view: pin this frame beside the canvas, to match others to it"), "toggle_reference")
         light_table_action = view_menu.addAction(tr("Light Table"), self._toggle_light_table)
         self._menu_tip(light_table_action, tr("Light Table: the whole roll in rows, in place of the canvas"), "toggle_light_table")
-        self._menu_section(view_menu, tr("Peek"))
-        self._ov_flat_peek_action = view_menu.addAction(tr("Peek Flat Scan"))
-        self._ov_flat_peek_action.setCheckable(True)
-        self._menu_tip(
-            self._ov_flat_peek_action,
-            tr("Peek flat scan: show the flat master, with no change to your edit"),
-            "toggle_flat_peek",
-        )
-        self._ov_negative_peek_action = view_menu.addAction(tr("Peek Negative"))
-        self._ov_negative_peek_action.setCheckable(True)
-        self._menu_tip(
-            self._ov_negative_peek_action,
-            tr("Peek Negative: the scan as loaded, before inversion and edits."),
-            "toggle_negative_peek",
-        )
-        self._ov_embedded_peek_action = view_menu.addAction(tr("Peek Embedded Preview"))
-        self._ov_embedded_peek_action.setCheckable(True)
-        self._menu_tip(
-            self._ov_embedded_peek_action,
-            tr("Peek Embedded Preview: the camera's own JPEG of this shot, for comparison."),
-            "toggle_embedded_peek",
-        )
         self._menu_section(view_menu, tr("Overlays"))
         overlay_icon = {flag: action.icon() for flag, action in self._overlay_actions.items()}
         self._ov_zones_action = view_menu.addAction(overlay_icon["zones_overlay"], tr("Zone Overlay"))
@@ -731,51 +694,68 @@ class ActionToolbar(QWidget):
         self._ov_notes_action = view_menu.addAction(overlay_icon["printing_notes"], tr("Printing Notes"))
         self._ov_notes_action.setCheckable(True)
         self._menu_tip(self._ov_notes_action, tr("The dodge and burn map and the print recipe"), "toggle_printing_notes")
+        view_menu.addMenu(info_menu)
+        # The window runs these two and sets their check marks.
+        self._menu_section(view_menu, tr("Panels"))
+        self.film_strip_action = view_menu.addAction(tr("Film Strip"))
+        self.film_strip_action.setCheckable(True)
+        self._menu_tip(self.film_strip_action, tr("Collapse or expand the Film Strip"), "toggle_film_strip")
+        self.controls_action = view_menu.addAction(tr("Controls"))
+        self.controls_action.setCheckable(True)
+        self._menu_tip(self.controls_action, tr("Toggle Controls Panel"), "toggle_right_panel")
         overflow_menu.addSeparator()
 
-        self._ov_undo_action = overflow_menu.addAction(_icon("mdi.undo"), tr("Undo"))
+        self._ov_prev_action = overflow_menu.addAction(_icon("ph.caret-left"), tr("Previous Frame"))
+        self._menu_tip(self._ov_prev_action, tr("Previous Frame"), "prev_file")
+        self._ov_next_action = overflow_menu.addAction(_icon("ph.caret-right"), tr("Next Frame"))
+        self._menu_tip(self._ov_next_action, tr("Next Frame"), "next_file")
+        overflow_menu.addSeparator()
+
+        self._ov_undo_action = overflow_menu.addAction(_icon("ph.arrow-u-up-left"), tr("Undo"))
         self._menu_tip(self._ov_undo_action, tr("Undo"), "undo")
-        self._ov_redo_action = overflow_menu.addAction(_icon("mdi.redo"), tr("Redo"))
+        self._ov_redo_action = overflow_menu.addAction(_icon("ph.arrow-u-up-right"), tr("Redo"))
         self._menu_tip(self._ov_redo_action, tr("Redo"), "redo")
         overflow_menu.addSeparator()
 
-        self._ov_rot_l_action = overflow_menu.addAction(_icon("mdi6.file-rotate-left"), tr("Rotate CCW"))
+        self._ov_rot_l_action = overflow_menu.addAction(_icon("np.rotate-left"), tr("Rotate CCW"))
         self._menu_tip(self._ov_rot_l_action, tr("Rotate CCW"), "rotate_ccw")
-        self._ov_rot_r_action = overflow_menu.addAction(_icon("mdi6.file-rotate-right"), tr("Rotate CW"))
+        self._ov_rot_r_action = overflow_menu.addAction(_icon("np.rotate-right"), tr("Rotate CW"))
         self._menu_tip(self._ov_rot_r_action, tr("Rotate CW"), "rotate_cw")
         # Actions, like Rotate, so they carry the row buttons' icons; the row's buttons show the flip state.
-        self._ov_flip_h_action = overflow_menu.addAction(_icon("fa5s.arrows-alt-h"), tr("Flip Horizontal"))
+        self._ov_flip_h_action = overflow_menu.addAction(_icon("np.flip-horizontal"), tr("Flip Horizontal"))
         self._menu_tip(self._ov_flip_h_action, tr("Flip Horizontal"), "flip_h")
-        self._ov_flip_v_action = overflow_menu.addAction(_icon("fa5s.arrows-alt-v"), tr("Flip Vertical"))
+        self._ov_flip_v_action = overflow_menu.addAction(_icon("np.flip-vertical"), tr("Flip Vertical"))
         self._menu_tip(self._ov_flip_v_action, tr("Flip Vertical"), "flip_v")
         overflow_menu.addSeparator()
 
-        self._action_copy = overflow_menu.addAction(_icon("fa5s.copy"), tr("Copy Settings"), self.session.copy_settings)
+        self._action_copy = overflow_menu.addAction(_icon("np.pages"), tr("Copy Settings"), self.session.copy_settings)
         self._label(self._action_copy, tr("Copy Settings"), "copy")
         self._action_copy.setToolTip(tr("Copy this frame's settings to the clipboard"))
         self._action_copy_bounds = overflow_menu.addAction(
-            _icon("fa5s.copy"),
+            _icon("np.pages-plus"),
             tr("Copy Settings + Bounds"),
             self.session.copy_settings_with_bounds,
         )
         self._label(self._action_copy_bounds, tr("Copy Settings + Bounds"), "copy_with_bounds")
         self._action_copy_bounds.setToolTip(tr("Copy settings plus the metering/normalization bounds"))
         self._action_paste = overflow_menu.addAction(
-            _icon("fa5s.paste"),
+            _icon("ph.clipboard"),
             tr("Paste Settings…"),
             lambda: open_paste_dialog(self, self.controller),
         )
         self._label(self._action_paste, tr("Paste Settings…"), "paste")
         self._action_paste.setToolTip(tr("Paste the copied settings onto this frame, or every selected frame"))
         self._action_sync_bounds = overflow_menu.addAction(
-            _icon("fa5s.crosshairs"),
+            _icon("ph.arrows-in-line-horizontal"),
             tr("Sync Bounds…"),
             lambda: open_sync_bounds_dialog(self, self.session),
         )
         self._label(self._action_sync_bounds, tr("Sync Bounds…"), "sync_bounds")
         self._action_sync_bounds.setToolTip(tr("Give other frames this frame's metering bounds, and nothing else"))
         overflow_menu.addSeparator()
-        reset_settings_action = overflow_menu.addAction(_icon("fa5s.history"), tr("Reset Settings"), self.session.reset_settings)
+        reset_settings_action = overflow_menu.addAction(
+            _icon("ph.arrow-counter-clockwise"), tr("Reset Settings"), self.session.reset_settings
+        )
         reset_settings_action.setToolTip(tr("Discard all edits and return this frame to its default look"))
         self._action_reset_to_roll = overflow_menu.addAction(
             roll_revert_icon(THEME.text_primary), tr("Reset to Roll Settings"), self.controller.revert_frame_to_roll
@@ -783,32 +763,34 @@ class ActionToolbar(QWidget):
         self._label(self._action_reset_to_roll, tr("Reset to Roll Settings"), "reset_to_roll")
         self._action_reset_to_roll.setToolTip(tr("Return every card that differs from the roll to the roll's settings"))
         overflow_menu.aboutToShow.connect(lambda: self._action_reset_to_roll.setEnabled(self.controller.can_revert_frame_to_roll()))
-        unload_action = overflow_menu.addAction(_icon("fa5s.times-circle"), tr("Unload…"), self._on_overflow_unload)
+        unload_action = overflow_menu.addAction(_icon("ph.x-circle"), tr("Unload…"), self._on_overflow_unload)
         unload_action.setToolTip(tr("Remove this frame from the session and keep its saved edit"))
         overflow_menu.addSeparator()
+        self._ov_export_action = overflow_menu.addAction(_icon("ph.export"), tr("Export"))
+        overflow_menu.addSeparator()
 
-        prefs_action = overflow_menu.addAction(_icon("fa5s.sliders-h"), tr("Preferences…"), self._show_preferences)
+        prefs_action = overflow_menu.addAction(_icon("np.gear"), tr("Preferences…"), self._show_preferences)
         self._label(prefs_action, tr("Preferences…"), "open_preferences")
         prefs_action.setToolTip(tr("Interface, performance and storage settings for the whole app"))
-        self._help_menu = overflow_menu.addMenu(_icon("fa5s.question-circle"), tr("Help"))
+        self._help_menu = overflow_menu.addMenu(_icon("ph.question"), tr("Help"))
         self._help_menu.setToolTipsVisible(True)
-        tour_action = self._help_menu.addAction(_icon("fa5s.map-signs"), tr("Take the Tour"), self._show_tour)
+        tour_action = self._help_menu.addAction(_icon("np.signposts"), tr("Take the Tour"), self._show_tour)
         self._label(tour_action, tr("Take the Tour"), "show_tour")
         tour_action.setToolTip(tr("Replay the guided feature tour"))
-        shortcuts_action = self._help_menu.addAction(_icon("fa5s.keyboard"), tr("Keyboard Shortcuts…"), self._show_shortcuts)
+        shortcuts_action = self._help_menu.addAction(_icon("ph.keyboard"), tr("Keyboard Shortcuts…"), self._show_shortcuts)
         self._label(shortcuts_action, tr("Keyboard Shortcuts…"), "show_shortcuts")
         shortcuts_action.setToolTip(tr("Show the full keyboard shortcuts reference"))
         self._help_menu.addSeparator()
-        self._update_action = self._help_menu.addAction(_icon("fa5s.sync-alt"), tr("Check for Updates…"), self._check_for_updates)
-        about_action = self._help_menu.addAction(_icon("fa5s.info-circle"), tr("About NegPy…"), self._show_about)
+        self._update_action = self._help_menu.addAction(_icon("ph.arrows-clockwise"), tr("Check for Updates…"), self._check_for_updates)
+        about_action = self._help_menu.addAction(_icon("ph.info"), tr("About NegPy…"), self._show_about)
         about_action.setToolTip(tr("Version and project page"))
         self.btn_overflow.setMenu(overflow_menu)
 
         standard_buttons = [
-            self.btn_toggle_strip,
-            self.btn_toggle_right,
             self.btn_prev,
             self.btn_next,
+            self.btn_rot_l,
+            self.btn_rot_r,
             self.btn_flip_h,
             self.btn_flip_v,
             self.btn_undo,
@@ -834,15 +816,6 @@ class ActionToolbar(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(wrap_tooltip(btn.toolTip()))
 
-        # The file-rotate glyphs (page plus arrow) read as a blob at the standard icon size.
-        # A touch larger keeps the page and arrow legible without changing the button's own
-        # footprint, since btn_height still applies.
-        rotate_icon_size = QSize(BAR_ICON_SIZE + 4, BAR_ICON_SIZE + 4)
-        for btn in (self.btn_rot_l, self.btn_rot_r):
-            btn.setIconSize(rotate_icon_size)
-            btn.setFixedHeight(btn_height)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setToolTip(wrap_tooltip(btn.toolTip()))
         for btn in (
             self.btn_zoom,
             self.btn_tools,
@@ -858,7 +831,6 @@ class ActionToolbar(QWidget):
         self._row_layout = row_layout
         self._row_widgets: dict[str, QWidget] = {
             "prev": self.btn_prev,
-            "position": self.position_label,
             "next": self.btn_next,
             "zoom": self.btn_zoom,
             "rot_l": self.btn_rot_l,
@@ -891,17 +863,17 @@ class ActionToolbar(QWidget):
         self._rebuild_row()
 
         self._build_tool_row(v_layout, icon_size, btn_height)
-        self._build_paper_row(v_layout, btn_height)
+        self._build_proof_row(v_layout, btn_height)
         self._build_zone_row(v_layout)
         self._build_average_row(v_layout)
-        self._build_light_table_row(v_layout, icon_size, rotate_icon_size, btn_height)
+        self._build_light_table_row(v_layout, icon_size, btn_height)
 
         main_layout.addWidget(self.mode_switch)
         main_layout.addWidget(self._create_separator())
         main_layout.addWidget(self._rows, 1)
         main_layout.addWidget(self._create_separator())
-        for btn in (self.btn_light_table, self.btn_overflow, self.btn_toggle_right, self.btn_toggle_strip):
-            main_layout.addWidget(btn)
+        main_layout.addWidget(self.btn_light_table)
+        main_layout.addWidget(self.btn_overflow)
         self._adopt_row(self)
         self._sync_rows()
 
@@ -926,107 +898,123 @@ class ActionToolbar(QWidget):
         self.tool_hint = hint_label()
         self.tool_hint.setWordWrap(False)
         self.btn_tool_undo = QToolButton()
-        self.btn_tool_undo.setIcon(_icon("mdi.undo"))
+        self.btn_tool_undo.setIcon(_icon("ph.arrow-u-up-left"))
         self._tip(self.btn_tool_undo, tr("Undo"), "undo")
-        self.btn_tool_undo.clicked.connect(self.session.undo)
+        self.btn_tool_undo.clicked.connect(self.controller.undo)
         self.btn_tool_redo = QToolButton()
-        self.btn_tool_redo.setIcon(_icon("mdi.redo"))
+        self.btn_tool_redo.setIcon(_icon("ph.arrow-u-up-right"))
         self._tip(self.btn_tool_redo, tr("Redo"), "redo")
         self.btn_tool_redo.clicked.connect(self.session.redo)
         for btn in (self.btn_tool_undo, self.btn_tool_redo):
             btn.setIconSize(icon_size)
             btn.setFixedHeight(btn_height)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_tool_done = labeled_action("fa5s.check", tr("Done"), "", primary=True)
+        self.btn_tool_done = labeled_action("ph.check", tr("Done"), "", primary=True)
         self.btn_tool_done.setToolTip(wrap_tooltip(tr("Finish the line or shape in progress and leave the tool, keeping its changes")))
-        self.btn_tool_done.setFixedHeight(BAR_BUTTON_HEIGHT)
+        self.btn_tool_done.setFixedHeight(btn_height)
         # A narrow bar lays out at minimum widths, which would cut the label down to the icon.
         self.btn_tool_done.setMinimumWidth(self.btn_tool_done.sizeHint().width())
         self.btn_tool_done.clicked.connect(self._on_tool_done)
 
-        layout.addWidget(self.tool_name)
+        self.tool_hint.setContentsMargins(0, 0, THEME.space_sm, 0)
         layout.addWidget(self.tool_hint)
+        layout.addWidget(self.tool_name)
+        layout.addWidget(self._create_separator())
         self._tool_slider_index = layout.count()
         layout.addWidget(self._create_separator())
         layout.addWidget(self.btn_tool_undo)
         layout.addWidget(self.btn_tool_redo)
+        layout.addWidget(self._create_separator())
         layout.addWidget(self.btn_tool_done)
-        v_layout.addWidget(self._tool_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._tool_row, 0, Qt.AlignmentFlag.AlignRight)
 
-    def _build_paper_row(self, v_layout: QVBoxLayout, btn_height: int) -> None:
-        """While the paper test strip is up the bar names it; once a band is shown full frame it
-        steps between papers and keeps one."""
-        self._paper_row = QWidget()
-        self._paper_row.hide()
-        layout = QHBoxLayout(self._paper_row)
+    def _build_proof_row(self, v_layout: QVBoxLayout, btn_height: int) -> None:
+        """While the proof view is open the bar names it and holds its step, its range and its exits."""
+        self._proof_folds: list[tuple[QWidget, bool]] = []
+        self._proof_row = QWidget()
+        self._proof_row.hide()
+        layout = QHBoxLayout(self._proof_row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_md)
-        self.paper_layout = SegmentedChoice(
-            (("mdi.view-column-outline", tr("Strip")), ("mdi.view-grid-outline", tr("Grid"))),
-            tr("Strip shows a band of the frame per paper; Grid shows every paper on the whole frame, small."),
-            data=("bands", "grid"),
+        self.proof_name = field_label("")
+        self.proof_title = hint_label("")
+        self.proof_title.setWordWrap(False)
+        self.proof_step = SegmentedChoice(
+            (("", tr("Fine")), ("", tr("Medium")), ("", tr("Coarse"))),
+            tr("How far each version around the center is from it."),
         )
-        self.paper_layout.currentChanged.connect(lambda _i: self.controller.set_paper_strip_layout(self.paper_layout.currentData()))
-        self.paper_strip_hint = hint_label(tr("Click a paper to see it on the whole frame"))
-        self.paper_strip_hint.setWordWrap(False)
-        self.paper_strip_combo = StepCombo()
-        self._tip(
-            self.paper_strip_combo,
-            tr("The paper shown full frame: the arrows step to the neighbor paper, the name opens the list"),
-            ("prev_file", "next_file"),
+        self.proof_step.currentChanged.connect(self.controller.set_proof_step)
+        self.proof_region = SegmentedChoice(
+            (("ph.globe", tr("Global")), ("ph.moon", tr("Shadows")), ("ph.sun", tr("Highlights"))),
+            tr("Change the color of the whole picture, or mostly of its dark or bright parts."),
         )
-        self.paper_strip_combo.currentIndexChanged.connect(self.controller.show_paper_strip)
-        self._paper_separator = self._create_separator()
-        self.btn_paper_back = labeled_action("fa5s.arrow-left", tr("Strip"), "")
-        self._tip(self.btn_paper_back, tr("Back to every paper"), "cancel_tool")
-        self.btn_paper_back.clicked.connect(lambda: self.controller.show_paper_strip(None))
-        self.btn_paper_keep = labeled_action("fa5s.check", tr("Keep"), tr("Print on this paper: make it the Print stock"), primary=True)
-        self.btn_paper_keep.clicked.connect(lambda: self.controller.keep_paper_strip())
-        self.btn_paper_back.setFixedHeight(btn_height)
-        self.btn_paper_keep.setFixedHeight(BAR_BUTTON_HEIGHT)
-        for btn in (self.btn_paper_back, self.btn_paper_keep):
+        self.proof_region.currentChanged.connect(self.controller.set_proof_region)
+        self.btn_proof_routing = labeled_action(
+            "ph.path", tr("Custom Routing…"), tr("Set the order in which the rounds visit the controls")
+        )
+        self.btn_proof_routing.clicked.connect(lambda: self.custom_routing_requested.emit())
+        self.btn_proof_undo = icon_button("ph.arrow-u-up-left", "")
+        self._tip(self.btn_proof_undo, tr("Go back to the version before the last click"), "undo")
+        self.btn_proof_undo.clicked.connect(lambda: self.controller.undo_proof_pick())
+        self.btn_proof_skip = labeled_action("", tr("Skip"), "")
+        self._tip(self.btn_proof_skip, tr("Change nothing and go on to the next control"), "skip_pick_better")
+        self.btn_proof_skip.clicked.connect(lambda: self.controller.skip_proof_round())
+        self.btn_proof_cancel = labeled_action("", tr("Cancel"), "")
+        self._tip(self.btn_proof_cancel, tr("Close and go back to the edit you started with"), "cancel_tool")
+        self.btn_proof_cancel.clicked.connect(lambda: self.controller.cancel_proof())
+        self.btn_proof_keep = labeled_action("ph.check", tr("Keep"), tr("Keep the marked version (Enter)"), primary=True)
+        self.btn_proof_keep.clicked.connect(lambda: self.controller.keep_proof())
+        for widget in (self.proof_step, self.proof_region):
+            widget.setFixedHeight(BAR_BUTTON_HEIGHT)
+        labeled = (self.btn_proof_routing, self.btn_proof_skip, self.btn_proof_cancel, self.btn_proof_keep)
+        for btn in (*labeled, self.btn_proof_undo):
+            btn.setFixedHeight(btn_height)
+            # The arrow keys, Space and Enter belong to the view.
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for btn in labeled:
             # A narrow bar lays out at minimum widths, which would cut the label down to the icon.
             btn.setMinimumWidth(btn.sizeHint().width())
-        self.btn_paper_close = icon_button("fa5s.times", tr("Close the Paper Test Strip"))
-        self.btn_paper_close.clicked.connect(lambda: self.controller.toggle_paper_strip(force=False))
-        for widget in (self.paper_layout, self.paper_strip_combo):
-            widget.setFixedHeight(BAR_BUTTON_HEIGHT)
-        self.btn_paper_close.setFixedHeight(btn_height)
-        layout.addWidget(field_label(tr("Paper test strip")))
         for widget in (
-            self.paper_layout,
-            self.paper_strip_hint,
-            self.paper_strip_combo,
-            self._paper_separator,
-            self.btn_paper_back,
-            self.btn_paper_keep,
-            self.btn_paper_close,
+            self.proof_name,
+            self.proof_title,
+            self.proof_step,
+            self.proof_region,
+            self._create_separator(),
+            self.btn_proof_routing,
+            self.btn_proof_undo,
+            self.btn_proof_skip,
+            self._create_separator(),
+            self.btn_proof_cancel,
+            self.btn_proof_keep,
         ):
             layout.addWidget(widget)
-        v_layout.addWidget(self._paper_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._proof_row, 0, Qt.AlignmentFlag.AlignRight)
 
-    def _sync_paper_row(self) -> None:
-        combo = self.paper_strip_combo
-        labels = [tr(resolve_paper(key).label) for key in self.controller.paper_strip_keys()]
-        state = self.session.state
-        shown = state.test_strip_expanded
-        self.paper_layout.blockSignals(True)
-        self.paper_layout.setCurrentIndex(max(0, self.paper_layout.findData(state.test_strip_layout)))
-        self.paper_layout.blockSignals(False)
-        self.btn_paper_back.setText(icon_text(tr("Grid") if state.test_strip_layout == "grid" else tr("Strip")))
-        self.btn_paper_back.setMinimumWidth(self.btn_paper_back.sizeHint().width())
-        combo.blockSignals(True)
-        if [combo.itemText(i) for i in range(combo.count())] != labels:
-            combo.clear()
-            combo.addItems(labels)
-            combo.setMinimumWidth(combo.sizeHint().width())
-        if shown is not None:
-            combo.setCurrentIndex(shown)
-        combo.blockSignals(False)
-        self.paper_layout.setVisible(shown is None)
-        self.paper_strip_hint.setVisible(shown is None)
-        for widget in (combo, self._paper_separator, self.btn_paper_back, self.btn_paper_keep):
-            widget.setVisible(shown is not None)
+    def _sync_proof_row(self, proof: ProofSession) -> None:
+        self.proof_name.setText(
+            {
+                ProofKind.TONE: tr("Test Strip"),
+                ProofKind.COLOR: tr("Ring-around"),
+                ProofKind.PAPER: tr("Paper Test Strip"),
+                ProofKind.PICK: tr("Pick Better"),
+            }[proof.kind]
+        )
+        self.proof_title.setText(proof.title)
+        self.proof_title.setMinimumWidth(self.proof_title.sizeHint().width())
+        for choice, index in ((self.proof_step, proof.step), (self.proof_region, proof.region)):
+            choice.blockSignals(True)
+            choice.setCurrentIndex(index)
+            choice.blockSignals(False)
+        # In the order a narrow bar drops them.
+        self._proof_folds = [
+            (self.proof_name, True),
+            (self.btn_proof_routing, proof.kind is ProofKind.PICK),
+            (self.proof_title, bool(self.proof_title.text())),
+            (self.proof_region, proof.kind is ProofKind.COLOR),
+            (self.btn_proof_skip, proof.kind is ProofKind.PICK),  # a click on the center skips too
+            (self.proof_step, proof.kind is not ProofKind.PAPER),
+        ]
+        self.btn_proof_undo.setEnabled(bool(proof.picks))
         self._relayout()
 
     def _build_zone_row(self, v_layout: QVBoxLayout) -> None:
@@ -1037,14 +1025,14 @@ class ActionToolbar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_md)
         self.zone_style = SegmentedChoice(
-            tuple(zip(("fa5s.palette", "mdi6.gradient-horizontal", "mdi.grid"), ZONE_STYLES.values())),
+            tuple(zip(("ph.palette", "np.gradient-square", "np.grid-nine"), ZONE_STYLES.values())),
             tr("Zone Overlay look: a color per zone, eleven gray steps, or zone numbers on a grid."),
             data=tuple(ZONE_STYLES),
         )
         self.zone_style.currentChanged.connect(lambda _i: self.controller.set_zones_style(self.zone_style.currentData()))
         self.zone_legend = ZoneLegend()
         self.zone_legend.zone_hovered.connect(self.controller.highlight_zone)
-        self.btn_zone_close = icon_button("fa5s.times", tr("Close the Zone Overlay"))
+        self.btn_zone_close = icon_button("ph.x", tr("Close the Zone Overlay"))
         self.btn_zone_close.clicked.connect(lambda: self.controller.toggle_zones_overlay(force=False))
         self.zone_style.setFixedHeight(BAR_BUTTON_HEIGHT)
         self.btn_zone_close.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
@@ -1054,7 +1042,7 @@ class ActionToolbar(QWidget):
         layout.addWidget(self._create_separator())
         layout.addWidget(self.zone_legend)
         layout.addWidget(self.btn_zone_close)
-        v_layout.addWidget(self._zone_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._zone_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _build_average_row(self, v_layout: QVBoxLayout) -> None:
         """While the Roll Average peek is up the bar names the baseline, holds the averages it
@@ -1066,7 +1054,7 @@ class ActionToolbar(QWidget):
         layout.setSpacing(THEME.space_md)
         self._average_label = field_label(tr("Roll average"))
         self.average_scope = SegmentedChoice(
-            (("mdi6.select-group", tr("Scene")), ("fa5s.film", tr("Roll"))),
+            (("np.images", tr("Scene")), ("np.film-strip", tr("Roll"))),
             tr("Which average the peek prints with: the scene's or the roll's"),
             data=("scene", "roll"),
         )
@@ -1078,33 +1066,34 @@ class ActionToolbar(QWidget):
         self.average_hint.setWordWrap(False)
         self._average_toggles = {
             "use_luma_average": tool_toggle(
-                "mdi6.brightness-6", tr("Luma"), tr("The roll's average black and white points; right-click turns every average on or off.")
+                "np.sun-half", tr("Luma"), tr("The roll's average black and white points; right-click turns every average on or off.")
             ),
-            "use_color_average": tool_toggle("mdi6.palette-outline", tr("Color"), tr("The roll's average color balance.")),
-            "use_cast_average": tool_toggle("mdi6.scale-balance", tr("Cast"), tr("The roll's gray balance for Cast Removal.")),
+            "use_color_average": tool_toggle("ph.palette", tr("Color"), tr("The roll's average color balance.")),
+            "use_cast_average": tool_toggle("ph.scales", tr("Cast"), tr("The roll's gray balance for Cast Removal.")),
         }
         for field_name, toggle in self._average_toggles.items():
-            toggle.setFixedHeight(BAR_BUTTON_HEIGHT)
+            toggle.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
             toggle.toggled.connect(lambda on, f=field_name: self.controller.set_average_peek_axes(**{f: on}))
         self._average_row_right_click = RightClickToggleAll(list(self._average_toggles.values()))
         self._average_row_right_click.toggledAll.connect(self._on_average_all)
-        self.btn_average_keep = labeled_action("fa5s.check", tr("Apply"), "", primary=True)
+        self.btn_average_keep = labeled_action("ph.check", tr("Apply"), "", primary=True)
         self.btn_average_keep.setToolTip(wrap_tooltip(tr("Apply these averages to this frame, as one edit")))
         self.btn_average_keep.setMinimumWidth(self.btn_average_keep.sizeHint().width())
         self.btn_average_keep.clicked.connect(self.controller.keep_average_peek)
-        self.btn_average_close = icon_button("fa5s.times", tr("Leave the frame as it was"))
+        self.btn_average_close = icon_button("ph.x", tr("Leave the frame as it was"))
         self.btn_average_close.clicked.connect(lambda: self.controller.toggle_average_peek(force=False))
-        self.btn_average_keep.setFixedHeight(BAR_BUTTON_HEIGHT)
+        self.btn_average_keep.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
         self.btn_average_close.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
         layout.addWidget(self._average_label)
         layout.addWidget(self.average_scope)
         layout.addWidget(self.average_hint)
+        layout.addWidget(self._create_separator())
         for toggle in self._average_toggles.values():
             layout.addWidget(toggle)
         layout.addWidget(self._create_separator())
         layout.addWidget(self.btn_average_keep)
         layout.addWidget(self.btn_average_close)
-        v_layout.addWidget(self._average_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._average_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _on_average_all(self, on: bool) -> None:
         shown = {f: on for f, t in self._average_toggles.items() if not t.isHidden() and t.isEnabled()}
@@ -1150,12 +1139,14 @@ class ActionToolbar(QWidget):
         h = state.current_file_hash or ""
         return bool({h, rolls.unforked_hash(h)} & set(found[0].get("outliers", ())))
 
-    def _build_light_table_row(self, v_layout: QVBoxLayout, icon_size: QSize, rotate_icon_size: QSize, btn_height: int) -> None:
+    def _build_light_table_row(self, v_layout: QVBoxLayout, icon_size: QSize, btn_height: int) -> None:
         """While the Light Table is open, Photo mode acts on the selected frames: Keep and Reject,
-        turn, Auto Crop and Export, the rest of the frame menu behind ⋯, then the frame size."""
+        turn, Auto Crop and Export, the whole frame menu behind Selected, then the frame size."""
         from negpy.desktop.view.widgets.sliders import CompactSlider
 
         self._light_table = False
+        # Owns the actions the Selected menu shows.
+        self._frame_menu: QMenu | None = None
         self._light_table_row = QWidget()
         self._light_table_row.hide()
         layout = QHBoxLayout(self._light_table_row)
@@ -1165,29 +1156,35 @@ class ActionToolbar(QWidget):
         self.selection_count.setWordWrap(False)
         self.selection_count.setToolTip(tr("A click selects a frame, and a double-click or Enter opens it"))
 
-        self.btn_lt_keep = tool_toggle("mdi6.check-circle-outline", tr("Keep"), "")
+        self.btn_lt_keep = tool_toggle("ph.check-circle", tr("Keep"), "")
         self._tip(self.btn_lt_keep, tr("Keep the selected frames"), "toggle_keep")
         self.btn_lt_keep.clicked.connect(lambda: self._mark_selection("keeper"))
-        self.btn_lt_reject = tool_toggle("mdi6.close-circle-outline", tr("Reject"), "")
+        self.btn_lt_reject = tool_toggle("ph.x-circle", tr("Reject"), "")
         self._tip(self.btn_lt_reject, tr("Reject the selected frames: batch export skips them"), "toggle_reject")
         self.btn_lt_reject.clicked.connect(lambda: self._mark_selection("excluded"))
         turn = [
-            self._action_button(_icon("mdi6.file-rotate-left"), tr("Rotate CCW"), "rotate_ccw", lambda: self.rotate(1)),
-            self._action_button(_icon("mdi6.file-rotate-right"), tr("Rotate CW"), "rotate_cw", lambda: self.rotate(-1)),
-            self._action_button(_icon("fa5s.arrows-alt-h"), tr("Flip Horizontal"), "flip_h", lambda: self.flip("horizontal")),
-            self._action_button(_icon("fa5s.arrows-alt-v"), tr("Flip Vertical"), "flip_v", lambda: self.flip("vertical")),
+            self._action_button(
+                _icon("ph.compass"),
+                tr("Auto Orient"),
+                "auto_orient",
+                lambda: self.controller.request_batch_auto_orient(assets=self._selected_frames()),
+            ),
+            self._action_button(_icon("np.rotate-left"), tr("Rotate CCW"), "rotate_ccw", lambda: self.rotate(1)),
+            self._action_button(_icon("np.rotate-right"), tr("Rotate CW"), "rotate_cw", lambda: self.rotate(-1)),
+            self._action_button(_icon("np.flip-horizontal"), tr("Flip Horizontal"), "flip_h", lambda: self.flip("horizontal")),
+            self._action_button(_icon("np.flip-vertical"), tr("Flip Vertical"), "flip_v", lambda: self.flip("vertical")),
         ]
-        for btn, size in zip(turn, (rotate_icon_size, rotate_icon_size, icon_size, icon_size)):
-            btn.setIconSize(size)
-        self.btn_lt_auto_crop = labeled_action("fa5s.magic", tr("Auto Crop"), "")
+        for btn in turn:
+            btn.setIconSize(icon_size)
+        self.btn_lt_auto_crop = labeled_action("ph.crop", tr("Auto Crop"), "")
         self._tip(self.btn_lt_auto_crop, tr("Auto Crop the selected frames; crops you drew stay"), None)
         self.btn_lt_auto_crop.clicked.connect(lambda: self.controller.request_batch_auto_crop(assets=self._selected_frames()))
-        self.btn_lt_export = labeled_action("mdi6.export-variant", tr("Export"), "")
+        self.btn_lt_export = labeled_action("ph.export", tr("Export"), "")
         self._tip(self.btn_lt_export, tr("Export the selected frames with the Export tab's settings, skipping rejected frames"), None)
         self.btn_lt_export.clicked.connect(self.controller.request_export_selected)
-        self.btn_lt_more = self._action_button(
-            _icon("fa5s.ellipsis-h"), tr("More actions for the selected frames"), None, self._show_frame_menu
-        )
+        self.btn_lt_more = MenuButton(tr("More actions for the selected frames"))
+        self.btn_lt_more.setText(tr("Selected"))
+        self.btn_lt_more.choice_menu.aboutToShow.connect(self._fill_frame_menu)
         self._lt_labeled = [
             (btn, btn.text(), btn.styleSheet()) for btn in (self.btn_lt_keep, self.btn_lt_reject, self.btn_lt_auto_crop, self.btn_lt_export)
         ]
@@ -1197,18 +1194,18 @@ class ActionToolbar(QWidget):
 
         # Inverted, so the frames grow to the right like the + key's.
         self.frames_per_row = CompactSlider(tr("Frames per Row"), 1, 2, 1, step=1, precision=1, inverted=True)
+        self.frames_per_row.slider.plus_right = True
         self._tip(
             self.frames_per_row,
             tr("Light Table: the frames to a row; fewer frames are larger"),
             ("light_table_zoom_in", "light_table_zoom_out"),
         )
-        # An icon in place of the name, which keeps the name's drag and double-click reset.
-        self.frames_per_row.label.setPixmap(qta.icon("mdi6.resize", color=THEME.text_secondary).pixmap(icon_size))
+        # An icon in place of the name, which keeps the name's double-click reset.
         self.frames_per_row.setFixedHeight(default_button_height())
         self.frames_per_row.slider.setMinimumWidth(self.frames_per_row.slider.sizeHint().width())
 
         # A narrow bar folds these away in order, each with the separator that leads it: the
-        # count, then the turn buttons (their keys stay), then Auto Crop and Export (Export stays in ⋯).
+        # count, then the turn buttons (their keys stay), then Auto Crop and Export (Export stays in Selected).
         self._lt_folds: list[list[QWidget]] = [[self.selection_count]]
         for group in (
             (self.btn_lt_keep, self.btn_lt_reject),
@@ -1226,7 +1223,7 @@ class ActionToolbar(QWidget):
             for widget in group:
                 layout.addWidget(widget)
         layout.insertWidget(0, self.selection_count)
-        v_layout.addWidget(self._light_table_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._light_table_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _selected_frames(self) -> list[dict]:
         state = self.session.state
@@ -1246,13 +1243,17 @@ class ActionToolbar(QWidget):
             btn.setChecked(bool(frames) and all(f.get(mark) for f in frames))
             btn.blockSignals(False)
 
-    def _show_frame_menu(self) -> None:
+    def _fill_frame_menu(self) -> None:
+        """The Film Strip's right-click menu, built for the selection of this moment."""
         from negpy.desktop.view.main_window import MainWindow
 
         win = self.window()
         if isinstance(win, MainWindow):
-            menu = win.file_browser.build_frame_menu()
-            menu.exec(self.btn_lt_more.mapToGlobal(QPoint(0, -menu.sizeHint().height())))
+            if self._frame_menu is not None:
+                self._frame_menu.deleteLater()
+            self._frame_menu = win.file_browser.build_frame_menu()
+            self.btn_lt_more.choice_menu.clear()
+            self.btn_lt_more.choice_menu.addActions(self._frame_menu.actions())
 
     def _name_light_table_buttons(self, named: bool) -> None:
         for btn, text, sheet in self._lt_labeled:
@@ -1289,7 +1290,7 @@ class ActionToolbar(QWidget):
         if spec is not None:
             name, hint, _path = spec
             button = self._find_widget(_TOOL_BUTTON_PATHS.get(mode, ""))
-            self.tool_name.setIcon(button.icon() if button is not None else QIcon())
+            self.tool_name.setIcon(self._bar_icon(self.tool_name, button.icon()) if button is not None else QIcon())
             self.tool_name.setText(icon_text(name) if button is not None else name)
             self.tool_name.setMinimumWidth(self.tool_name.sizeHint().width())
             self.tool_hint.setText(_CLONE_SOURCE_HINT if mode == ToolMode.CLONE and state.clone_picking else hint)
@@ -1301,13 +1302,13 @@ class ActionToolbar(QWidget):
         if swapped:
             self._shown_tool = mode
             self._swap_tool_slider(spec[2] if spec else "")
-        # An armed tool outranks the paper strip, which outranks the Zone Overlay, which outranks
+        # An armed tool outranks the proof view, which outranks the Zone Overlay, which outranks
         # the view row.
-        paper = spec is None and state.test_strip_kind == "paper" and bool(state.test_strip)
-        average = spec is None and not paper and state.average_peek
-        rows = (spec is not None, paper, spec is None and not paper and not average and bool(state.zones_overlay), average)
-        if paper:
-            self._sync_paper_row()
+        proof = state.proof if spec is None else None
+        average = spec is None and proof is None and state.average_peek
+        rows = (spec is not None, proof is not None, spec is None and proof is None and not average and bool(state.zones_overlay), average)
+        if proof is not None:
+            self._sync_proof_row(proof)
         if average:
             self._sync_average_row()
         if rows != self._shown_rows:
@@ -1315,7 +1316,7 @@ class ActionToolbar(QWidget):
             if rows[2]:
                 self._sync_zone_row()
             self._tool_row.setVisible(rows[0])
-            self._paper_row.setVisible(rows[1])
+            self._proof_row.setVisible(rows[1])
             self._zone_row.setVisible(rows[2])
             self._average_row.setVisible(rows[3])
             self._sync_rows()
@@ -1357,6 +1358,7 @@ class ActionToolbar(QWidget):
             return
         mirror = clone_slider(source)
         mirror.setValue(source.value())
+        mirror.set_inks(self._inks)
         mirror.setFixedHeight(default_button_height())
         mirror.setFixedWidth(mirror.sizeHint().width())
         mirror.dragStarted.connect(source.dragStarted)
@@ -1444,6 +1446,7 @@ class ActionToolbar(QWidget):
         self._roll_row = row
         self._rows_layout.addWidget(row)
         self._adopt_row(row)
+        self.set_ground(self._ground)
         self._sync_rows()
 
     def _sync_rows(self) -> None:
@@ -1458,15 +1461,24 @@ class ActionToolbar(QWidget):
     def mode(self) -> str:
         return self._mode
 
-    def set_mode(self, mode: str) -> None:
+    def set_mode(self, mode: str, for_search: bool = False) -> None:
+        """``for_search`` shows the row until ``leave_search_mode``; any other switch keeps its row."""
         if mode == self._mode:
             return
+        self._mode_before_search = self._mode if for_search else None
         self._mode = mode
         self.session.repo.save_global_setting(_MODE_SETTING_KEY, mode)
         self.mode_switch.blockSignals(True)
         self.mode_switch.setCurrentIndex(_MODES.index(mode))
         self.mode_switch.blockSignals(False)
         self._sync_rows()
+
+    def leave_search_mode(self) -> None:
+        if self._mode_before_search is not None:
+            self.set_mode(self._mode_before_search)
+
+    def keep_search_mode(self) -> None:
+        self._mode_before_search = None
 
     def toggle_mode(self) -> None:
         self.set_mode("roll" if self._mode == "photo" else "photo")
@@ -1478,8 +1490,51 @@ class ActionToolbar(QWidget):
         elif self._roll_row is not None and self._roll_row.isAncestorOf(target):
             self.set_mode("roll")
 
-    def set_strip_expanded(self, expanded: bool) -> None:
-        self.btn_toggle_strip.setIcon(_icon("fa5s.chevron-down" if expanded else "fa5s.chevron-up"))
+    def set_ground(self, ground: str) -> None:
+        """The canvas background: the bar fills with it, its tracks are a shade of it, and its text
+        and icons read against both."""
+        self._ground = ground
+        self._inks = inks = bar_inks(ground)
+
+        # Direct children only: a menu or a dialog of the bar inherits this sheet.
+        def buttons(state: str = "") -> str:
+            bases = ("action_bar > QToolButton", "toolbar_row > QToolButton", "toolbar_row > QPushButton:flat")
+            return ", ".join(f"QWidget#{base}{state}" for base in bases)
+
+        chip_hover = f"background-color: {THEME.bg_checked_hover}; border: 1px solid {THEME.border_checked_hover};"
+        filtering = 'QWidget#toolbar_row > QToolButton[filtering="true"]'
+
+        def chevron(light: bool) -> str:
+            path = get_resource_path(f"media/icons/chevron_down{'' if light else '_dark'}.svg").replace("\\", "/")
+            return f'::menu-indicator {{ image: url("{path}"); }}'
+
+        dropdown = 'QWidget#toolbar_row > QToolButton[dropdown="true"]'
+        self.setStyleSheet(
+            f"QWidget#action_bar {{ background-color: {ground}; }}"
+            f'QWidget#toolbar_row > QLabel[hint="muted"] {{ color: {ink_on(THEME.text_hint, ground)}; }}'
+            f'QWidget#toolbar_row > QLabel[hint="warning"] {{ color: {ink_on(THEME.warn_amber, ground)}; }}'
+            f"{buttons()} {{ color: {inks.ink}; }}"
+            f"{buttons(':hover')} {{ background-color: {inks.hover}; border: 1px solid transparent; }}"
+            f"{buttons(':checked')}, {filtering} {{ color: {THEME.text_primary}; }}"
+            f"{buttons(':checked:hover')}, {filtering}:hover {{ {chip_hover} }}"
+            f"{buttons(':disabled')} {{ color: {inks.off}; }}"
+            f"QWidget#toolbar_row > QToolButton#split_menu_btn {{ border-left: 1px solid {inks.line}; }}"
+            f"{dropdown}{chevron(inks.ink == THEME.text_primary)}"
+            f'{dropdown}[filtering="true"]{chevron(True)}'
+        )
+        icon_size = QSize(BAR_ICON_SIZE, BAR_ICON_SIZE)
+        self.frames_per_row.label.setPixmap(qta.icon("np.resize", color=inks.dim).pixmap(icon_size))
+        for control in (*self.findChildren(SegmentedChoice), *self.findChildren(MenuButton), self.frames_per_row, self._tool_slider):
+            if control is not None:
+                control.set_inks(inks)
+        if "average" in self._item_ids:
+            self._sync_average_button()
+        for label in (self.proof_name, self._zone_label, self._average_label):
+            label.setStyleSheet(field_label_qss(ink_on(THEME.text_secondary, ground)))
+        self.zone_legend.set_ground(ground)
+
+    def _bar_icon(self, button: QAbstractButton, icon: QIcon) -> QIcon:
+        return bar_icon(button, icon, lambda: self._inks)
 
     def _sync_view_state(self, *_args) -> None:
         """Mirror the canvas source and the overlays from state, which the controller sets before it signals."""
@@ -1500,12 +1555,18 @@ class ActionToolbar(QWidget):
     def _show_source(self, index: int) -> None:
         _flag, icon, label, _key, _tip = _VIEW_SOURCES[index]
         self._source_actions[index].setChecked(True)
-        self.source_choice.setIcon(_icon(icon))
+        # A new icon lays out and repaints the bar, and every edit comes through here.
+        if index == self._shown_source:
+            return
+        self._shown_source = index
+        self.source_choice.setIcon(self._bar_icon(self.source_choice, _icon(icon)))
         self.source_choice.setText(icon_text(label))
 
     def mirror_export(self, source: QPushButton, scope_menu: QMenu) -> None:
-        """The bar's Export clicks the Export panel's button and opens its scope menu, so both share one scope."""
+        """The bar's Export and the ⋯ menu's click the Export panel's button, and the bar opens its
+        scope menu, so all share one scope."""
         self.btn_export.clicked.connect(source.click)
+        self._ov_export_action.triggered.connect(source.click)
         self._export_menu.addActions(scope_menu.actions())
         # The menu lists the current, selected and all-visible scopes in that order.
         self._export_labels = (
@@ -1517,11 +1578,12 @@ class ActionToolbar(QWidget):
             if action.isChecked():
                 self._export_scope = i
         self._show_export_name(True)
-        _ExportMirror(source, self.btn_export, self.btn_export_menu)
+        _ExportMirror(source, self.btn_export, self.btn_export_menu, self._ov_export_action)
 
     def _show_export_scope(self, index: int) -> None:
         self._export_scope = index
         self.btn_export.setText(icon_text(self._export_labels[self._export_short][index]))
+        self._ov_export_action.setText(label_with_shortcut(self._export_labels[0][index], "export"))
 
     def _show_export_name(self, shown: bool) -> None:
         """The whole label, or the scope alone where the bar has no room. The width fits every scope."""
@@ -1555,13 +1617,15 @@ class ActionToolbar(QWidget):
     def _connect_signals(self) -> None:
         self.btn_prev.clicked.connect(self.session.prev_file)
         self.btn_next.clicked.connect(self.session.next_file)
+        self._ov_prev_action.triggered.connect(self.session.prev_file)
+        self._ov_next_action.triggered.connect(self.session.next_file)
 
         self.btn_rot_l.clicked.connect(lambda: self.rotate(1))
         self.btn_rot_r.clicked.connect(lambda: self.rotate(-1))
         self.btn_flip_h.clicked.connect(lambda: self.flip("horizontal"))
         self.btn_flip_v.clicked.connect(lambda: self.flip("vertical"))
 
-        self.btn_undo.clicked.connect(self.session.undo)
+        self.btn_undo.clicked.connect(self.controller.undo)
         self.btn_redo.clicked.connect(self.session.redo)
 
         controller = self.controller
@@ -1574,10 +1638,6 @@ class ActionToolbar(QWidget):
             "export_size_view": controller.toggle_export_size_view,
         }
         self._ov_view_actions = {
-            "compare_mode": self._ov_compare_action,
-            "flat_peek": self._ov_flat_peek_action,
-            "negative_peek": self._ov_negative_peek_action,
-            "embedded_peek": self._ov_embedded_peek_action,
             "zones_overlay": self._ov_zones_action,
             "grain_focuser": self._ov_loupe_action,
             "clipping_overlay": self._ov_clipping_action,
@@ -1611,7 +1671,7 @@ class ActionToolbar(QWidget):
         controller.brush_size_changed.connect(self._sync_brush_tool_slider)
         controller.zones_overlay_changed.connect(lambda _on: self._sync_tool_row())
         controller.average_peek_changed.connect(lambda _on: self._sync_tool_row())
-        controller.test_strip_changed.connect(lambda _up: self._sync_tool_row())
+        controller.proof_changed.connect(self._sync_tool_row)
         controller.zones_style_changed.connect(lambda _style: self._sync_zone_row())
         self.session.color_vision_changed.connect(self._sync_zone_row)
 
@@ -1622,11 +1682,7 @@ class ActionToolbar(QWidget):
         self._ov_flip_v_action.triggered.connect(lambda: self.flip("vertical"))
         self._ov_fit_action.triggered.connect(self._on_fit_clicked)
         self._ov_original_action.triggered.connect(self._on_original_clicked)
-        self._ov_compare_action.triggered.connect(controller.toggle_compare)
         for flag, toggle in (
-            ("flat_peek", controller.toggle_flat_peek),
-            ("negative_peek", controller.toggle_negative_peek),
-            ("embedded_peek", controller.toggle_embedded_peek),
             ("zones_overlay", self.controller.toggle_zones_overlay),
             ("grain_focuser", controller.toggle_grain_focuser),
             ("clipping_overlay", controller.toggle_clipping_overlay),
@@ -1634,7 +1690,7 @@ class ActionToolbar(QWidget):
             ("cursor_probe", controller.toggle_cursor_probe),
         ):
             self._ov_view_actions[flag].triggered.connect(lambda checked, toggle=toggle: toggle(force=checked))
-        self._ov_undo_action.triggered.connect(self.session.undo)
+        self._ov_undo_action.triggered.connect(self.controller.undo)
         self._ov_redo_action.triggered.connect(self.session.redo)
 
     def _on_overflow_unload(self) -> None:
@@ -1680,18 +1736,13 @@ class ActionToolbar(QWidget):
         canvas.zoom_to_original()
 
     def rotate(self, direction: int) -> None:
-        # A proof on the canvas takes the rotation instead of the image. Must precede the
-        # handedness fix below, which is geometry-only.
-        if self.controller.rotate_test_strip(direction):
-            return
-
         state = self.session.state
         # A selection that leaves out the open frame (a ctrl-click toggled it off, or a Light
         # Table click picked another frame) must not rotate it: selection wins over "what's on
         # screen" once there is one, the same rule toggle_mark already uses.
         include_active = not state.selected_indices or state.selected_file_idx in state.selected_indices
         if include_active:
-            new_config = rotated_config(state.config, direction)
+            new_config = hand_rotated_config(state.config, direction)
             self.session.update_config(new_config, persist=True, render=False)
             self.controller.rotate_active_display(direction)
             self.controller.config_updated.emit()
@@ -1711,6 +1762,11 @@ class ActionToolbar(QWidget):
         state = self.session.state
         # See rotate(): a multi-selection that excludes the active frame skips it too.
         include_active = not state.selected_indices or state.selected_file_idx in state.selected_indices
+        # A multi-selection flips every other selected frame too, each by its own
+        # current geometry rather than a copy of the active frame's new one. They go first: a frame
+        # with no edit takes the open frame's mirror once that is saved, and would be mirrored twice.
+        before = self.controller.thumbnail_turn_snapshot()
+        touched = self.session.flip_selected_frames(horizontal, active_included=include_active)
         if include_active:
             new_config = flipped_config(state.config, horizontal)
             self.session.update_config(new_config, persist=True, render=False)
@@ -1719,10 +1775,6 @@ class ActionToolbar(QWidget):
         else:
             self.btn_flip_h.setChecked(state.config.geometry.flip_horizontal)
             self.btn_flip_v.setChecked(state.config.geometry.flip_vertical)
-        # A multi-selection flips every other selected frame too, each by its own
-        # current geometry rather than a copy of the active frame's new one.
-        before = self.controller.thumbnail_turn_snapshot()
-        touched = self.session.flip_selected_frames(horizontal, active_included=include_active)
         if touched:
             self.controller.flip_thumbnails(touched, horizontal, before)
         if include_active:
@@ -1746,8 +1798,8 @@ class ActionToolbar(QWidget):
             self._update_dot = CornerDot(self.btn_overflow, THEME.status_success)
         self._update_dot.set_active(True)
         # The dot on ⋯ leads to Help, where the update waits.
-        self._help_menu.menuAction().setIcon(qta.icon("fa5s.download", color=THEME.status_success))
-        self._update_action.setIcon(qta.icon("fa5s.download", color=THEME.status_success))
+        self._help_menu.menuAction().setIcon(qta.icon("ph.download-simple", color=THEME.status_success))
+        self._update_action.setIcon(qta.icon("ph.download-simple", color=THEME.status_success))
         self._update_action.setText(tr("Update to v{version}…", version=version))
 
     def _check_for_updates(self) -> None:
@@ -1802,7 +1854,8 @@ class ActionToolbar(QWidget):
         display_idx = model.actual_to_display(state.selected_file_idx)
         self.btn_prev.setEnabled(display_idx > 0)
         self.btn_next.setEnabled(0 <= display_idx < model.rowCount() - 1)
-        self.position_label.setText(frame_position(model, state.selected_file_idx))
+        self._ov_prev_action.setEnabled(self.btn_prev.isEnabled())
+        self._ov_next_action.setEnabled(self.btn_next.isEnabled())
         self._ov_hq_action.setChecked(state.hq_preview)
         self._zoom_hq_action.setChecked(state.hq_preview)
         self._refresh_zoom_readout()
@@ -1871,7 +1924,12 @@ class ActionToolbar(QWidget):
         printed = render_path(process) is RenderPath.PRINT
         self.btn_average.setEnabled(printed and (found is not None or on))
         outlier = self._average_outlier(state, found)
-        self.btn_average.setIcon(qta.icon("mdi6.alert", color=THEME.warn_amber) if outlier else self._average_icon)
+        warning = ink_on(THEME.warn_amber, self._inks.track) if outlier else None
+        if warning != self._average_warning:
+            self._average_warning = warning
+            self.btn_average.setIcon(
+                qta.icon("ph.warning", color=warning) if warning else self._bar_icon(self.btn_average, self._average_icon)
+            )
         if self.btn_average.isEnabled() or not printed:
             tip = tooltip_with_shortcut(
                 tr("Roll Average: try the average on this frame; right-click turns every average on or off."), "toggle_average_peek"
@@ -1887,7 +1945,7 @@ class ActionToolbar(QWidget):
         for widget in (
             self._view_row,
             self._tool_row,
-            self._paper_row,
+            self._proof_row,
             self._zone_row,
             self._average_row,
             self._light_table_row,
@@ -1934,6 +1992,8 @@ class ActionToolbar(QWidget):
             target.setToolTip(wrap_tooltip(tooltip_with_shortcut(text, ids)))
         for action, text, action_id in self._shortcut_labels:
             action.setText(label_with_shortcut(text, action_id))
+        if self._export_labels:
+            self._show_export_scope(self._export_scope)
 
     def _rebuild_row(self) -> None:
         """Lay the chosen items out in order.
@@ -1992,9 +2052,7 @@ class ActionToolbar(QWidget):
             self._item_ids,
             title=tr("Edit Toolbar"),
             chosen_header=tr("TOOLBAR"),
-            hint=tr(
-                "Drag to reorder. What does not fit the toolbar hides, geometry first and navigation last; the ⋯ menu holds every action."
-            ),
+            hint=tr("Drag to reorder. A narrow window hides some of the buttons, Export last; the ⋯ menu holds every action."),
             defaults=list(DEFAULT_TOOLBAR_IDS),
             repo=self.session.repo,
         )
@@ -2007,13 +2065,17 @@ class ActionToolbar(QWidget):
         self._relayout()
 
     def _adopt_row(self, root: QWidget) -> None:
-        """Flatten the buttons under root into their group's track, clear its row containers so
+        """Flatten the buttons under root into their group's track, in the bar's colors, clear its row containers so
         the tracks show through, and repaint the tracks when any of its layouts changes. A popup
         menu's widgets keep their own look."""
         window = root.window()
-        for btn in root.findChildren(QPushButton):
-            if btn.window() is window and not btn.property("primary"):
-                btn.setFlat(True)
+        for btn in root.findChildren(QAbstractButton):
+            # A field draws its own icons.
+            if btn.window() is window and not btn.property("primary") and not isinstance(btn.parent(), QLineEdit):
+                if not btn.icon().isNull():
+                    btn.setIcon(self._bar_icon(btn, btn.icon()))
+                if isinstance(btn, QPushButton):
+                    btn.setFlat(True)
         for widget in (root, *root.findChildren(QWidget)):
             if widget.window() is window and widget.layout() is not None:
                 widget.installEventFilter(self)
@@ -2027,25 +2089,37 @@ class ActionToolbar(QWidget):
             self.update()
         return super().eventFilter(obj, event)
 
-    def _track_rects(self) -> list[QRect]:
-        """Each run of buttons in bar coordinates, with a label between two of them (the frame
-        count between Previous and Next). A separator, a field, a slider or a primary button
-        ends a run; a segmented control carries its own track, and Export takes a track of its own."""
+    def _tracks(self) -> tuple[list[QRect], list[QRect]]:
+        """The track of each run of controls, and the separators that divide a run, in bar
+        coordinates. A label at the end of a run stays outside its track. A field or a segmented
+        control ends a run and draws its own box."""
         rects: list[QRect] = []
+        dividers: list[QRect] = []
+        groups = (self.export_split, self.frames_per_row, self._tool_slider)
+
+        def holds_track(widget: QWidget) -> bool:
+            return isinstance(widget, QAbstractButton) or widget in groups
+
+        def divides(widget: QWidget) -> bool:
+            return widget.objectName() == "toolbar_separator"
 
         def walk(layout) -> None:
             run: list[QWidget] = []
 
             def flush() -> None:
-                while run and not isinstance(run[0], QAbstractButton):
+                while run and not holds_track(run[0]):
                     run.pop(0)
-                while run and not isinstance(run[-1], QAbstractButton):
+                while run and not holds_track(run[-1]):
                     run.pop()
+                track = QRect()
+                for before, w in zip([None, *run], run):
+                    rect = QRect(w.mapTo(self, QPoint(0, 0)), w.size())
+                    if not divides(w):
+                        track = track.united(rect)
+                    elif not divides(before):
+                        dividers.append(rect)
                 if run:
-                    rect = QRect()
-                    for w in run:
-                        rect = rect.united(QRect(w.mapTo(self, QPoint(0, 0)), w.size()))
-                    rects.append(rect)
+                    rects.append(track)
                 run.clear()
 
             for i in range(layout.count()):
@@ -2059,27 +2133,28 @@ class ActionToolbar(QWidget):
                             walk(row.layout())
                 elif item.isEmpty():
                     continue
-                elif isinstance(widget, (QAbstractButton, QLabel)) and not widget.property("primary"):
+                elif isinstance(widget, (QAbstractButton, QLabel)) or widget in groups or divides(widget):
                     run.append(widget)
-                elif widget is self.export_split:
-                    flush()
-                    rects.append(QRect(widget.mapTo(self, QPoint(0, 0)), widget.size()))
                 else:
                     flush()
             flush()
 
         walk(self.layout())
-        return rects
+        return rects, dividers
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(THEME.border_primary), 1))
-        p.setBrush(QColor(THEME.bg_input))
-        pad = BAR_TRACK_PAD
-        for rect in self._track_rects():
-            p.drawRoundedRect(QRectF(rect).adjusted(-pad, -pad, pad, pad), THEME.radius_lg, THEME.radius_lg)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self._inks.track))
+        # On whole pixels: the layout rounds a button's own offset in the bar down.
+        near, far = math.floor(BAR_TRACK_PAD), math.ceil(BAR_TRACK_PAD)
+        rects, dividers = self._tracks()
+        for rect in rects:
+            p.drawRoundedRect(rect.adjusted(-near, -near, far, far), THEME.radius_lg, THEME.radius_lg)
+        for rect in dividers:
+            p.fillRect(QRect(rect.left(), rect.center().y() - BAR_ICON_SIZE // 2, 1, BAR_ICON_SIZE), QColor(self._inks.line))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -2101,6 +2176,15 @@ class ActionToolbar(QWidget):
             for widget in optional:
                 widget.setVisible(True)
             for widget in optional:
+                if self._bar_width() <= w:
+                    break
+                widget.setVisible(False)
+            self._activate_layout()
+            return
+        if not self._proof_row.isHidden():
+            for widget, used in self._proof_folds:
+                widget.setVisible(used)
+            for widget, _ in self._proof_folds:
                 if self._bar_width() <= w:
                     break
                 widget.setVisible(False)
@@ -2159,22 +2243,27 @@ class ActionToolbar(QWidget):
                 break
             show(False)
 
-        extras = [item_id for item_id in reversed(self._item_ids) if item_id not in _COLLAPSE_ORDER]
-        for item_id in extras + [item_id for item_id in _COLLAPSE_ORDER if item_id in self._item_ids]:
+        listed = {item_id for group in _COLLAPSE_ORDER for item_id in group}
+        extras = [(item_id,) for item_id in reversed(self._item_ids) if item_id not in listed]
+        for group in (*extras, *_COLLAPSE_ORDER):
+            on_row = [self._row_widgets[item_id] for item_id in group if item_id in self._item_ids]
+            if not on_row:
+                continue
             if self._bar_width() <= w:
                 break
-            self._row_widgets[item_id].setVisible(False)
+            for widget in on_row:
+                widget.setVisible(False)
             self._sync_separators()
 
         self._activate_layout()
 
 
 class _ExportMirror(QObject):
-    """Copies the Export panel button's tooltip and enabled state to the bar's split button."""
+    """Copies the Export panel button's tooltip and enabled state to the bar's split button and the ⋯ menu's item."""
 
-    def __init__(self, source: QPushButton, main: QPushButton, menu_btn: QToolButton):
+    def __init__(self, source: QPushButton, main: QPushButton, menu_btn: QToolButton, action: QAction):
         super().__init__(main)
-        self._source, self._main, self._menu_btn = source, main, menu_btn
+        self._source, self._main, self._menu_btn, self._action = source, main, menu_btn, action
         source.installEventFilter(self)
         self._sync()
 
@@ -2187,3 +2276,5 @@ class _ExportMirror(QObject):
         self._main.setEnabled(self._source.isEnabled())
         self._menu_btn.setEnabled(self._source.isEnabled())
         self._main.setToolTip(self._source.toolTip())
+        self._action.setEnabled(self._source.isEnabled())
+        self._action.setToolTip(self._source.toolTip())

@@ -4,6 +4,12 @@ original-floor writer rule, interior-radius routing with feathered compositing)
 from digital-fauxice, Copyright (c) 2026 Rohan Pandula, MIT License.
 https://github.com/rohanpandula/digital-fauxice
 
+Grain Reduction (negpy_core/src/grain.rs) follows the block transform and the
+magnitude gain of Digital GEM as documented and reimplemented in GEM-RE, Copyright (c) 2026
+ozbargain10, MIT License. Modified by NegPy: it measures the grain in log density per
+frame and uses one gain for all channels.
+https://github.com/ozbargain10/GEM-RE
+
 The crossover table of Fade Restoration (`measure_crossover`, `crossover_offsets`,
 `_shape_cubic` and `tone_band_refs` in negpy/features/process/fade.py, `neutral_bands`
 in negpy_core/src/fade.rs) ports the per-band neutral lean, the mean-shift cluster,
@@ -12,6 +18,14 @@ expired-film rescue (negative2positive/src/pipeline/expiredRescue.js), Copyright
 2025 lex, MIT License. Modified by NegPy: it measures and applies the table in log
 density after the fade matrix, not on the display-encoded positive.
 https://github.com/lexluthor0304/NegativeConverter
+
+The chart shapes in negpy_core/src/chart.rs follow Qt's QStroker and QDashStroker for
+outlines and dashes, Copyright (C) The Qt Company Ltd., used under the GPL v3, and the
+gray rasterizer of the FreeType Project (which Qt paints with) for coverage, under the
+FreeType License. Modified by NegPy: coverage adds up on a grid of cells.
+Portions of this software are copyright (C) The FreeType Project (https://freetype.org).
+All rights reserved.
+https://code.qt.io/cgit/qt/qtbase.git
 
 The Plustek USB driver lives in the separate [pyopticfilm](https://github.com/jboneng/pyopticfilm) package. NegPy integrates it via `negpy/infrastructure/scanners/plustek_backend.py`. That driver includes
 material derived from or informed by the SANE Project genesys backend
@@ -124,3 +138,37 @@ NegPy ships that data unmodified inside the tzfpy package:
 
 The tzdata package (Apache License 2.0) provides the IANA time zone database, which is in
 the public domain, for platforms without a system copy.
+
+Auto Orient runs in the photo-upright package (Apache License 2.0,
+https://github.com/woodychow/photo-upright). NegPy downloads its models on first use.
+The full model, from
+https://github.com/woodychow/photo-upright/releases/tag/model-full-v0.1.0-alpha,
+fine-tunes DINOv2-small (Copyright (c) Meta Platforms, Inc., Apache License 2.0,
+https://github.com/facebookresearch/dinov2). The lite model, from
+https://github.com/woodychow/photo-upright/releases/tag/model-v0.1.0-alpha,
+fine-tunes timm's EfficientViT-B1 architecture and ImageNet-1K weights
+(Copyright (c) MIT Han Lab / Ross Wightman / Hugging Face, Apache License 2.0,
+https://github.com/mit-han-lab/efficientvit and
+https://github.com/huggingface/pytorch-image-models). DINOv2 and
+deep-image-orientation-detection (Copyright (c) Duarte Barbosa, MIT License,
+https://github.com/DuarteBarbosa/deep-image-orientation-detection) were its
+teachers in training, and the latter also helped pick the photos for the full
+model. The models were trained on photos
+from Open Images (CC BY 2.0,
+https://storage.googleapis.com/openimages/web/index.html), some of them picked
+with TextOCR (https://textvqa.org/textocr/), Wikimedia Commons (CC BY, CC0 or
+public domain, https://commons.wikimedia.org), CORD v2 receipts (CC BY 4.0,
+https://huggingface.co/datasets/naver-clova-ix/cord-v2) and Poly Haven textures
+(CC0, https://polyhaven.com/textures). The release that holds a model lists
+the author and licence of each photo. No training images or teacher weights are
+distributed with NegPy.
+
+The icons are Phosphor Icons, Copyright (c) 2023 Phosphor Icons, MIT License. Most come with
+qtawesome. media/icons/negpy-icons.ttf holds the rest, drawn from Phosphor 2.1.1 and from NegPy's own
+files (scripts/icons, scripts/build_icon_font.py). Its film roll, solid film strip
+and click pointer are "film", "filmstrip" and "cursor-default-click" from Material Design Icons,
+Copyright (c) Pictogrammers, Apache License 2.0, resized. Its solid pen nib is "pen-nib" from Font
+Awesome Free 5, Copyright (c) Fonticons, Inc., CC BY 4.0, resized.
+https://github.com/phosphor-icons/core
+https://github.com/Templarian/MaterialDesign
+https://github.com/FortAwesome/Font-Awesome

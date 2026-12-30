@@ -1,22 +1,27 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import QListWidget, QVBoxLayout, QWidget
+import pytest
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QColor, QGuiApplication, QKeyEvent, QMouseEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QVBoxLayout, QWidget
 
 from conftest import FakeController, FakeRepo
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
+from negpy.desktop.view.styles.templates import HEADER_BUTTON_SIZE, load_stylesheet
+from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets import command_palette
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.command_palette import (
     SYNONYMS,
     CommandPalette,
-    FindField,
     build_index,
     make_entry,
     rank,
 )
+from negpy.desktop.view.widgets.elided_label import ElidedLabel
+from negpy.desktop.view.widgets.floating import SHADOW, KeyCap
 from negpy.desktop.view.widgets.sliders import CompactSlider
 
 
@@ -81,7 +86,8 @@ def _fake_window():
     manager = SimpleNamespace(action_for=lambda action_id: (lambda: None) if action_id in ("toggle_compare", "density_up") else None)
     presets = QListWidget()
     presets.addItem("Portra Warm")
-    window = QWidget()
+    window = QMainWindow()
+    window.setCentralWidget(QWidget())
     window.right_panel = panel
     window.controls_panel = SimpleNamespace(presets_sidebar=SimpleNamespace(preset_list=presets, apply_btn=MagicMock()))
     window.shortcut_manager = manager
@@ -100,6 +106,14 @@ def test_index_holds_live_controls_and_actions_only(qapp):
     assert [(e.name, e.where) for e in entries if e.kind == "preset"] == [("Portra Warm", "Preset")]
 
 
+def test_an_edited_card_keeps_its_name_and_synonyms(qapp):
+    window, root, _toe = _fake_window()
+    root.findChild(CollapsibleSection).set_modified(2)
+    entries = build_index(window)
+    assert [(e.kind, e.name) for e in rank(entries, "curve")] == [("card", "Tone")]
+    assert [e.where for e in entries if e.kind == "slider"] == ["Exposure › Tone"]
+
+
 def test_opening_a_preset_selects_it_and_starts_its_apply(qapp):
     window, _root, _toe = _fake_window()
     command_palette.open_entry(window, make_entry("preset", "Portra Warm", "Preset", "Portra Warm"))
@@ -115,6 +129,56 @@ def test_a_slider_row_drives_the_real_control(qapp):
     mirror = palette.results.itemWidget(palette.results.item(0)).findChild(CompactSlider)
     mirror.mirror_value(0.4, commit=True)
     assert abs(toe.value() - 0.4) < 1e-9
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_a_slider_rows_name_leaves_find_open_and_its_double_click_resets(qapp, monkeypatch, locked):
+    window, _root, toe = _fake_window()
+    toe.setValue(0.4)
+    toe.setEnabled(not locked)
+    opened = []
+    monkeypatch.setattr(CommandPalette, "_activate", lambda _self, item: opened.append(item))
+    palette = CommandPalette(window)
+    palette.show()
+    palette.query.setText("to")
+    rows = [palette.results.itemWidget(palette.results.item(i)).findChild(CompactSlider) for i in range(palette.results.count())]
+    mirror, other = next(r for r in rows if r is not None), rows.index(None)
+    palette.results.setCurrentRow(other)
+    name = mirror.label
+
+    QTest.mouseClick(name, Qt.MouseButton.LeftButton)
+    QTest.mousePress(name, Qt.MouseButton.LeftButton)
+    for x in (10, 40, 90):
+        pos = QPointF(x, 5)
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            pos,
+            name.mapToGlobal(pos),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(name, move)
+    QTest.mouseRelease(name, Qt.MouseButton.LeftButton)
+    assert not opened and palette.results.currentRow() == other
+
+    # The list knows of the right press, so a left release that got through would count as its click.
+    for act, button in (
+        (QTest.mousePress, Qt.MouseButton.RightButton),
+        (QTest.mousePress, Qt.MouseButton.LeftButton),
+        (QTest.mouseRelease, Qt.MouseButton.RightButton),
+        (QTest.mouseRelease, Qt.MouseButton.LeftButton),
+    ):
+        act(name, button)
+    assert not opened
+    palette.results.setCurrentRow(other)
+    assert mirror.value() == toe.value() == 0.4
+
+    QTest.mouseDClick(name, Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(name, Qt.MouseButton.LeftButton)  # Qt holds the button after mouseDClick, for every later test.
+    assert not opened and palette.results.currentRow() == other
+    assert mirror.value() == toe.value() == (0.4 if locked else 0.0)
+    palette.close()
 
 
 def test_enter_opens_the_first_hit(qapp, monkeypatch):
@@ -146,7 +210,8 @@ def _real_window():
     from negpy.desktop.view.sidebar.right_panel import RightPanel
 
     panel = RightPanel(FakeController(FakeRepo()))
-    window = QWidget()
+    window = QMainWindow()
+    window.setCentralWidget(QWidget())
     window.right_panel = panel
     window.controls_panel = panel.controls_panel
     window.shortcut_manager = SimpleNamespace(action_for=lambda _id: None)
@@ -156,7 +221,7 @@ def _real_window():
 
 def test_a_channel_card_indexes_every_page_whichever_it_shows(qapp):
     window, panel = _real_window()
-    chooser = panel.controls_panel.process_sidebar.ch_btn
+    chooser = panel.controls_panel.tone_sidebar.ch_btn
     for index in (0, 2):
         chooser.setCurrentIndex(index)
         names = [e.name for e in build_index(window) if e.kind == "slider" and e.name.startswith("Black Point")]
@@ -167,9 +232,9 @@ def test_a_channel_card_indexes_every_page_whichever_it_shows(qapp):
 
 def test_a_channel_row_shows_its_page_and_writes_its_channel(qapp, monkeypatch):
     window, panel = _real_window()
-    sidebar = panel.controls_panel.process_sidebar
+    sidebar = panel.controls_panel.tone_sidebar
     written = []
-    sidebar.controller.set_roll_default = lambda _section, **kw: written.append(kw)
+    sidebar.controller.apply_config = lambda config, **_kw: written.append(config.process)
     palette = CommandPalette(window)
     palette.query.setText("black point")
     labels = [palette.results.itemWidget(palette.results.item(i)).findChild(CompactSlider).label.text() for i in range(4)]
@@ -180,8 +245,8 @@ def test_a_channel_row_shows_its_page_and_writes_its_channel(qapp, monkeypatch):
     mirror = palette.results.itemWidget(palette.results.item(0)).findChild(CompactSlider)
     mirror.mirror_value(0.1, commit=True)
     assert sidebar.ch_btn.currentIndex() == 2
-    assert set(written[-1]) == {"persist", "readback_metrics", "black_point_trim_green"}
-    assert abs(written[-1]["black_point_trim_green"] - 0.1) < 1e-9
+    assert abs(written[-1].black_point_trim_green - 0.1) < 1e-9
+    assert written[-1].black_point_offset == 0.0
     monkeypatch.setattr(command_palette.QTimer, "singleShot", staticmethod(lambda _ms, fn: None))
     command_palette.open_entry(window, make_entry("slider", "Black Point", "", sidebar.black_point_slider, (sidebar.ch_btn, 0)))
     assert sidebar.ch_btn.currentIndex() == 0
@@ -196,10 +261,10 @@ def test_alt_process_sliders_are_found_on_bw_and_pick_their_process(qapp):
     window, panel = _real_window()
     sidebar = panel.controls_panel.altproc_sidebar
     state = sidebar.state
-    sidebar.sync_ui()
+    panel.controls_panel._sync_all_sidebars()
     assert not [e for e in build_index(window) if e.name.startswith("Snatch Point")]
     state.config = replace(state.config, process=replace(state.config.process, process_mode=ProcessMode.BW))
-    sidebar.sync_ui()
+    panel.controls_panel._sync_all_sidebars()
     hits = [e for e in build_index(window) if e.name in ("Snatch Point (Lith)", "Exposure (Lith)", "Exposure (Cyanotype)")]
     assert len(hits) == 3
     written = []
@@ -268,11 +333,181 @@ def test_the_tour_sees_find_open(qapp):
     assert not tutorial_steps._palette_open(window)
 
 
-def test_the_find_field_filter_lets_events_pass_while_the_collector_tears_it_down(qapp):
-    # A collected widget loses its attributes before Qt destroys the children that still
-    # send it events. An exception here would make PyQt6 abort the process.
-    field = FindField(lambda: None)
-    box = field.box
-    vars(field).clear()
+def test_find_flashes_the_face_of_a_card_that_has_no_header(qapp, monkeypatch):
+    window, panel = _real_window()
+    flashed = []
+    monkeypatch.setattr(command_palette, "flash_widget", flashed.append)
+    monkeypatch.setattr(command_palette.QTimer, "singleShot", staticmethod(lambda _ms, fn: fn()))
+    card = next(e for e in build_index(window) if e.kind == "card" and e.target.toggle_button.isHidden())
+    command_palette.open_entry(window, card)
+    assert flashed == [card.target.content_area]
 
-    assert field.eventFilter(box, QEvent(QEvent.Type.Hide)) is False
+
+LONG = "Leave the current view (peek, split, strip, zone overlay) or cancel the active tool; Crop and Level keep their result"
+
+
+@pytest.fixture
+def bar(qapp):
+    """Find in the app's style over a wide window, with results of every kind. "zz" finds them all."""
+    window, _root, toe = _fake_window()
+    window.resize(1400, 900)
+    window.setStyleSheet(load_stylesheet())
+    window.show()
+    palette = CommandPalette(window)
+    palette._entries = [
+        make_entry("slider", "Toe zz", "Exposure › Paper Response", toe),
+        make_entry("card", "Tone zz", "Exposure", None),
+        make_entry("card", "Exports zz", "Exports zz", None),
+        make_entry("action", LONG + " zz", "Shift+A", "toggle_compare"),
+        make_entry("action", "Plain zz", "", "toggle_compare"),
+        *(make_entry("action", f"Other {i} zz", "", "toggle_compare") for i in range(20)),
+    ]
+    palette.show()
+    yield palette
+    palette.close()
+    window.close()
+
+
+def _rows(palette):
+    list_ = palette.results
+    return {
+        list_.item(i).data(Qt.ItemDataRole.UserRole).name.removesuffix(" zz"): list_.itemWidget(list_.item(i)) for i in range(list_.count())
+    }
+
+
+def test_rows_share_one_height_and_a_long_name_gives_way(bar):
+    bar.query.setText("zz")
+    QApplication.processEvents()
+    rows = _rows(bar)
+    assert len({row.height() for row in rows.values()}) == 1
+    assert {row.width() for row in rows.values()} == {bar.results.viewport().width()}
+    assert bar.results.horizontalScrollBar().maximum() == 0
+    name, key = rows[LONG].findChild(ElidedLabel), rows[LONG].findChild(KeyCap)
+    assert name.is_elided() and LONG in name.tip_at(QPoint(1, 1))[0]
+    assert key.geometry().right() < rows[LONG].width() and key.width() >= key.sizeHint().width()
+
+
+def test_the_field_stays_in_place_while_results_come_and_go(bar):
+    bar.empty.setText("A hint that takes two lines, as it does in German. " * 3)
+    bar.query.setText("toe")
+    places, heights = set(), []
+    for text in ("", "toe", "zz", "nothing at all", "tone", ""):
+        bar.query.setText(text)
+        QApplication.processEvents()
+        places.add((bar.query.mapTo(bar, QPoint()).y(), bar.query.height()))
+        heights.append(bar.height())
+    assert len(places) == 1
+    assert heights[0] == heights[3] == heights[5] and heights[1] == heights[4] < heights[2]
+
+
+def test_the_x_empties_the_field_and_esc_closes_find(bar):
+    x = bar.clear_btn
+    assert not x.isVisible()
+    bar.query.setText("toe")
+    QApplication.processEvents()
+    assert x.isVisible() and x.height() == x.width() == HEADER_BUTTON_SIZE
+
+    def circle():
+        """The fill's color, and how far it goes down the middle and from corner to corner."""
+        face, at = bar.grab().toImage(), x.mapTo(bar, QPoint())
+        fill, card = face.pixelColor(at + QPoint(12, 5)), QColor(THEME.bg_card).lightness()
+        far = [face.pixelColor(at + QPoint(12, i)).lightness() - card for i in range(5)]
+        corner = [face.pixelColor(at + QPoint(i, i)).lightness() - card for i in range(5)]
+        return fill, [d > 50 for d in far], max(map(abs, far[:2] + corner)) < 20
+
+    assert circle() == (QColor(THEME.text_unit), [False, False, True, True, True], True)
+    x.setFocus()
+    assert circle()[0] == QColor(THEME.text_secondary)
+    _rows(bar)["Toe"].findChild(CompactSlider).slider.setFocus()
+    QTest.mouseClick(x, Qt.MouseButton.LeftButton, pos=QPoint(0, x.height() // 2))
+    assert bar.isVisible() and bar.query.text() == "" and bar.query.hasFocus()
+    assert not x.isVisible() and bar.results.count() == 0
+    QTest.keyClick(bar.query, Qt.Key.Key_Escape)
+    assert not bar.isVisible()
+
+
+def test_every_name_starts_at_one_edge_in_one_color(bar):
+    bar.query.setText("zz")
+    QApplication.processEvents()
+    rows = _rows(bar)
+    slider = rows["Toe"].findChild(CompactSlider)
+    names = [slider.label, rows["Tone"].findChild(ElidedLabel), rows["Plain"].findChild(ElidedLabel)]
+    assert len({label.mapTo(bar, QPoint(label.contentsRect().left(), 0)).x() for label in names}) == 1
+    assert slider.label.alignment() & Qt.AlignmentFlag.AlignLeft
+    slider.setValue(0.4)
+    for label in names:
+        label.ensurePolished()
+        assert label.palette().color(label.foregroundRole()) == QColor(THEME.text_primary)
+
+
+def test_a_slider_with_a_color_of_its_own_keeps_it(qapp):
+    slider = CompactSlider("Red", 0.0, 1.0, 0.5, color=THEME.channel_red_text)
+    slider.set_name_color(THEME.text_primary)
+    assert THEME.channel_red_text in slider.label.styleSheet()
+
+
+def test_a_key_is_a_key_cap_and_a_card_named_as_its_tab_shows_no_place(bar):
+    bar.query.setText("zz")
+    rows = _rows(bar)
+    key = rows[LONG].findChild(KeyCap)
+    assert key.text() == "Shift+A"
+    QApplication.processEvents()
+    at, face = key.mapTo(bar, QPoint(THEME.space_sm, 0)), bar.grab().toImage()
+    fills = [face.pixelColor(at.x(), at.y() + y) != QColor(THEME.bg_card) for y in range(key.height())]
+    above, below = fills.index(True), fills[::-1].index(True)
+    assert above and abs(above - below) <= 1
+    assert rows["Plain"].findChild(KeyCap) is None
+    shown = {name: [w.text() for w in rows[name].findChildren(QLabel) if w.text()] for name in ("Tone", "Exports")}
+    assert shown == {"Tone": ["Tone zz", "Exposure"], "Exports": ["Exports zz"]}
+
+
+def test_find_lies_over_the_photo_and_never_starts_left_of_the_window(bar):
+    window = bar._window
+    photo = window.centralWidget()
+    photo.setFixedWidth(900)
+    QApplication.processEvents()
+    bar.hide()
+    bar.show()
+    middle = photo.mapToGlobal(photo.rect().center()).x()
+    assert abs(bar.geometry().center().x() - middle) <= 1
+    photo.setFixedWidth(300)
+    QApplication.processEvents()
+    bar.hide()
+    bar.show()
+    assert bar.x() == window.geometry().x()
+
+
+def test_find_is_a_borderless_box_in_its_shadow_and_a_click_on_the_shadow_closes_it(bar):
+    assert bar.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    face = bar.grab().toImage()
+    middle = face.height() // 2
+    assert face.pixelColor(0, 0).alpha() < 10
+    assert 0 < face.pixelColor(SHADOW - 1, middle).alpha() < 128
+    assert face.pixelColor(SHADOW, middle) == face.pixelColor(SHADOW + 4, middle) == QColor(THEME.bg_card)
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=QPoint(SHADOW + 2, middle))
+    assert bar.isVisible()
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=QPoint(SHADOW - 2, middle))
+    assert not bar.isVisible()
+
+
+def test_find_drops_its_shadow_where_clear_pixels_may_turn_black(bar, monkeypatch):
+    assert bar.mask().isEmpty()
+    monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: "xcb"))
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    bar.query.setText("zz")
+    assert bar.mask().isEmpty()
+    monkeypatch.delenv("WAYLAND_DISPLAY")
+    bar.query.setText("toe")
+    assert bar.mask().boundingRect() == bar._box()
+
+
+@pytest.mark.parametrize("part", [ElidedLabel, KeyCap])
+def test_a_click_anywhere_on_an_action_row_runs_it(bar, monkeypatch, part):
+    ran = []
+    monkeypatch.setattr(command_palette, "open_entry", lambda _w, entry: ran.append(entry.name))
+    bar.query.setText("zz")
+    QApplication.processEvents()
+    QTest.mouseClick(_rows(bar)[LONG].findChild(part), Qt.MouseButton.LeftButton)
+    assert not bar.isVisible()
+    QTest.qWait(10)
+    assert ran == [LONG + " zz"]

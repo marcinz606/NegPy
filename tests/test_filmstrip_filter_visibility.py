@@ -5,6 +5,7 @@ every frame reads as a blank panel under a full count unless both are told about
 """
 
 import pytest
+from PyQt6.QtCore import QItemSelectionModel
 
 from negpy.desktop.session import AssetListModel
 from negpy.desktop.view.sidebar.files import FileBrowser
@@ -71,6 +72,23 @@ def test_the_strip_gives_way_to_a_message_when_a_filter_hides_everything(qapp):
     assert "No frames match the Keepers filter" in browser.empty_label.text()
 
 
+def test_the_auto_orient_filter_is_named_and_lasts_one_session(qapp):
+    """Its frames are few and soon turned, so the next start must not open on an empty strip."""
+    files = _files(4)
+    files[1]["upright"], files[2]["upright"] = 0, None
+    browser = _browser(qapp, repo=_Repo(sheet_filter="unrejected"), files=files)
+
+    browser.act_sheet_unsure.trigger()
+    assert browser.session.asset_model.visible_actual_indices() == {2}
+    assert browser.act_sheet_unsure.isChecked() and browser.sheet_btn.property("filtering") is True
+    assert browser.session.repo.get_global_setting("sheet_filter") == "unrejected"
+
+    files[2]["upright"] = 1
+    browser.session.asset_model.refresh()
+    browser.sync_ui()
+    assert "No frames match the Auto Orient Not Sure filter" in browser.empty_label.text()
+
+
 def test_clearing_from_the_empty_state_brings_every_frame_back(qapp):
     browser = _browser(qapp, repo=_Repo(sheet_filter="keepers"))
     browser._clear_frame_filters()
@@ -79,6 +97,53 @@ def test_clearing_from_the_empty_state_brings_every_frame_back(qapp):
     assert browser.tally_label.text() == "36 frames"
     assert browser.list_view.isVisible()
     assert not browser.empty_label.isVisible()
+
+
+@pytest.mark.parametrize("search", ["zzz", "DSC1007"])
+def test_clearing_a_search_selects_the_open_frame_again(browser, search):
+    """Hidden by a search, the open frame lost its place in the strip, so the arrow keys had nowhere to start."""
+    state = browser.controller.state
+    state.selected_file_idx, state.selected_indices, state.current_file_hash = 3, [3], "hash3"
+    browser.session.update_selection = lambda indices: setattr(state, "selected_indices", indices)
+    browser.search_input.setText(search)
+    browser._apply_filter()
+    assert state.selected_file_idx == -1 and browser.session.asset_model.rowCount() < 36
+
+    browser.clear_search()
+
+    assert browser.search_input.text() == "" and browser.session.asset_model.rowCount() == 36
+    assert not browser.filter_timer.isActive()
+    assert (state.selected_file_idx, state.selected_indices) == (3, [3])
+
+
+def test_clearing_a_search_by_meaning_drops_the_text_filter_from_before(browser):
+    browser.controller.embed_search_query = lambda _text: None
+    browser.search_input.setText("DSC1007")
+    browser._apply_filter()
+    browser.semantic_action.setChecked(True)
+    assert browser.session.asset_model.rowCount() == 1
+
+    browser.clear_search()
+
+    assert browser.session.asset_model.rowCount() == 36
+
+
+def test_clearing_a_search_keeps_the_place_a_shift_click_starts_from(browser):
+    state, view = browser.controller.state, browser.list_view
+    state.selected_file_idx, state.selected_indices, state.current_file_hash = 14, [14, 16], "hash14"
+    browser.session.asset_model.set_filter("DSC101", False)
+    browser.sync_ui()
+    view.selectionModel().setCurrentIndex(view.model().index(6, 0), QItemSelectionModel.SelectionFlag.NoUpdate)
+    browser.clear_search()
+    assert view.currentIndex().row() == 16
+
+
+def test_clearing_a_search_selects_nothing_when_no_frame_is_open(browser):
+    state = browser.controller.state
+    browser.search_input.setText("zzz")
+    browser._apply_filter()
+    browser.clear_search()
+    assert (state.selected_file_idx, state.selected_indices) == (-1, [])
 
 
 def test_a_filter_that_still_shows_frames_reports_the_shortfall(qapp):

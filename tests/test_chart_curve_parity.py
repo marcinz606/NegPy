@@ -151,7 +151,7 @@ def test_mask_band_is_absent_without_a_mask(qapp):
 
     w = PhotometricCurveWidget()
     w.update_curve(ExposureConfig(), mask=_WIDE_MASK)
-    assert w._mask_pts == []
+    assert not len(w._mask_pts)
 
 
 def test_mask_band_needs_the_metered_plane(qapp):
@@ -160,7 +160,7 @@ def test_mask_band_needs_the_metered_plane(qapp):
 
     w = PhotometricCurveWidget()
     w.update_curve(ExposureConfig(contrast_mask_strength=1.0), mask=None)
-    assert w._mask_pts == []
+    assert not len(w._mask_pts)
 
 
 def test_mask_band_pulls_both_ends_toward_the_middle(qapp):
@@ -169,9 +169,9 @@ def test_mask_band_pulls_both_ends_toward_the_middle(qapp):
 
     w = PhotometricCurveWidget()
     w.update_curve(ExposureConfig(contrast_mask_strength=1.0), mask=_WIDE_MASK)
-    assert w._mask_pts
+    assert len(w._mask_pts)
 
-    base = dict(w._curve_pts)
+    base = dict(w._curve_pts.tolist())
     # plt_x = 1 - val: the thin end of the negative (plt_x high) prints light.
     light = [base[x] - y for x, y in w._mask_pts if x > 0.9]
     dark = [y - base[x] for x, y in w._mask_pts if 0.3 < x < 0.4]
@@ -184,7 +184,7 @@ def test_mask_band_is_off_for_the_flat_master(qapp):
 
     w = PhotometricCurveWidget()
     w.update_curve(ExposureConfig(contrast_mask_strength=1.0), slope=0.65, pivot=0.10, flat=True, mask=_WIDE_MASK)
-    assert w._mask_pts == []
+    assert not len(w._mask_pts)
 
 
 def test_preflash_curve_matches_the_kernel():
@@ -210,3 +210,17 @@ def test_print_curve_takes_the_papers_midtone_gamma():
     paper = effective_paper_profile("kodak_endura", ProcessMode.C41)
     assert curve.midtone_gamma == effective_midtone_gamma(paper, 0.1)
     assert curve.midtone_gamma != effective_midtone_gamma(None, 0.1)
+
+
+def test_chart_plots_the_highlight_hold_burn(qapp):
+    from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
+    from negpy.features.exposure.logic import print_curve, print_curve_output
+
+    config = ExposureConfig()
+    w = PhotometricCurveWidget()
+    w.update_curve(config, slope=3.0, pivot=0.3, highlight_hold=0.4)
+    points = np.array([(p[0], p[1]) for p in w._curve_pts], dtype=np.float64)
+    held = print_curve_output(print_curve(config, 3.0, 0.3, highlight_hold=0.4), 1.0 - points[:, 0])
+    free = print_curve_output(print_curve(config, 3.0, 0.3), 1.0 - points[:, 0])
+    np.testing.assert_allclose(points[:, 1], held, atol=1e-9)
+    assert np.max(np.abs(held - free)) > 1e-2

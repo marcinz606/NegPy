@@ -122,12 +122,14 @@ class LiveViewWindow(QDialog):
 
         # The capture toolbar mirrors the panel, so the operator does not switch tabs.
         bar = QHBoxLayout()
-        self.scan_btn = labeled_action("fa5s.camera-retro", tr("Scan"), tr("Capture this frame, or stop the capture"))
+        self.scan_btn = labeled_action("ph.camera", tr("Scan"), tr("Capture this frame, or stop the capture"))
         self.scan_btn.setObjectName("scan_btn")
         self.scan_btn.setProperty("scanning", "false")
-        self.scan_btn.setIcon(qta.icon("fa5s.camera-retro", color=THEME.text_on_accent))
+        self.scan_btn.setIcon(qta.icon("ph.camera", color=THEME.text_on_accent))
         self.scan_btn.setFixedHeight(SCAN_BUTTON_HEIGHT)
-        self.retake_btn = labeled_action("fa5s.redo", tr("Retake"), tr("Re-capture the current frame without advancing the counter"))
+        self.retake_btn = labeled_action(
+            "ph.arrow-clockwise", tr("Retake"), tr("Re-capture the current frame without advancing the counter")
+        )
         bar.addWidget(self.scan_btn, 2)
         # The card's Capture Delay, where Scan is pressed. Mirrored both ways by the panel.
         self.delay_stepper = SettingStepper()
@@ -165,14 +167,14 @@ class LiveViewWindow(QDialog):
         bar.addWidget(self.channel_widget)
         # One RAW probe sets the shutter for the light as lit.
         self.meter_btn = labeled_action(
-            "fa5s.tachometer-alt",
+            "ph.gauge",
             tr("Meter"),
             tr("Set the shutter from one RAW probe: a negative's base or a slide's highlights, just under clipping"),
         )
         bar.addWidget(self.meter_btn, 1)
         # Exposure readouts of the preview frame.
-        self.histogram_btn = tool_toggle("fa5s.chart-area", "", tr("Show the frame's R, G and B histogram under the image"))
-        self.zebra_btn = tool_toggle("fa5s.grip-lines", "", tr("Hatch the clipped pixels in the Clipping Overlay colors"))
+        self.histogram_btn = tool_toggle("np.histogram", "", tr("Show the frame's R, G and B histogram under the image"))
+        self.zebra_btn = tool_toggle("np.zebra", "", tr("Hatch the clipped pixels in the Clipping Overlay colors"))
         bar.addWidget(self.histogram_btn)
         bar.addWidget(self.zebra_btn)
         layout.addLayout(bar)
@@ -180,7 +182,7 @@ class LiveViewWindow(QDialog):
         self.image = RoiImageLabel()
         self.image.roi_mode = False  # clicks aim the magnifier here, not a calibration ROI
         # Magnifier cursor over the live image → signals "click to magnify here".
-        _loupe = qta.icon("fa5s.search-plus", color=THEME.text_primary).pixmap(22, 22)
+        _loupe = qta.icon("ph.magnifying-glass-plus-bold", color=THEME.text_primary).pixmap(22, 22)
         self.image.setCursor(QCursor(_loupe, 9, 9))  # hotspot ≈ the lens centre
         layout.addWidget(self.image, 1)
 
@@ -410,10 +412,10 @@ class LiveViewWindow(QDialog):
         """Mirror the panel's Scan/Stop toggle on the pop-up button."""
         if active:
             self.scan_btn.setText(icon_text(tr("Stop")))
-            self.scan_btn.setIcon(qta.icon("fa5s.stop", color=THEME.text_primary))
+            self.scan_btn.setIcon(qta.icon("ph.stop", color=THEME.text_primary))
         else:
             self.scan_btn.setText(icon_text(tr("Scan")))
-            self.scan_btn.setIcon(qta.icon("fa5s.camera-retro", color=THEME.text_on_accent))
+            self.scan_btn.setIcon(qta.icon("ph.camera", color=THEME.text_on_accent))
         # Qt re-reads a QSS property selector only on a repolish.
         self.scan_btn.setProperty("scanning", "true" if active else "false")
         style = self.scan_btn.style()

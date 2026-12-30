@@ -1,17 +1,19 @@
-from negpy.kernel.system.i18n import configure, install_qt_translations, tr
-import html
+from negpy.kernel.system.i18n import DARKROOM, configure, install_qt_translations, language, tr
+import locale
 import os
-import re
 import sys
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, Qt, QThreadPool, qInstallMessageHandler
+from PyQt6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, qInstallMessageHandler
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QProxyStyle, QStyle, QWidget
 
 from negpy.features.flatfield.logic import set_gain_provider
+from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, use_scheme
+from negpy.features.geometry.orient import use_saved_orient_model
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.migrations.bounds import migrate_stale_frame_bounds
+from negpy.services.assets.migrations.capture_labels import migrate_capture_labels
 from negpy.services.assets.migrations.cast_removal import migrate_legacy_slide_cast_removal
 from negpy.services.assets.crosstalk import CrosstalkProfiles
 from negpy.services.assets.flatfield import FlatFieldProfiles
@@ -32,6 +34,7 @@ from negpy.services.assets.migrations.roll_fields import (
     migrate_linear_raw_card_split,
     migrate_new_roll_field_locks,
     migrate_drop_section_pushes,
+    migrate_points_to_frames,
 )
 from negpy.services.assets.migrations.white_balance_setup import migrate_white_balance_to_setup
 from negpy.kernel.system.config import APP_CONFIG, BASE_USER_DIR
@@ -57,6 +60,10 @@ _PAINTER_NOISE = (
     "QPainter::setFont: Painter not active",
     "QPainter::setBrush: Painter not active",
     "QPainter::setClipRect: Painter not active",
+    "QPainter::translate: Painter not active",
+    "QPainter::setRenderHint: Painter must be active to set rendering hints",
+    "QPainter::pen: Painter not active",
+    "QPainter::fillPath: Painter not active",
     "QPainter::restore: Unbalanced save/restore",
 )
 
@@ -69,12 +76,20 @@ def _filter_qt_messages(mode, context, message: str) -> None:
 
 class AppEventFilter(QObject):
     """The app-wide event rules, in one filter so each event crosses into Python once. Combo and
-    spin boxes never take the wheel, every tooltip wraps (Qt never wraps plain text), an
-    icon-only button takes its tooltip's first clause as its accessible name, and a macOS window
-    takes the theme's background (``mac_window``)."""
+    spin boxes never take the wheel, every tooltip is markup and shows in NegPy's own window
+    (``widgets/tooltip.py``), an icon-only button takes its tooltip's first clause as its
+    accessible name, and a macOS window takes the theme's background (``mac_window``)."""
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        from negpy.desktop.view.widgets.tooltip import Tooltips
+
+        self._tooltips = Tooltips(self)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         kind = event.type()
+        if self._tooltips.handle(kind, obj, event):
+            return True
         if kind == QEvent.Type.Show and isinstance(obj, QWidget):
             from negpy.desktop.view.mac_window import paint_window_background
 
@@ -84,15 +99,13 @@ class AppEventFilter(QObject):
             event.ignore()
             return True
         if kind == QEvent.Type.ToolTipChange and isinstance(obj, QWidget):
-            from negpy.desktop.view.styles.templates import wrap_tooltip
+            from negpy.desktop.view.styles.templates import accessible_name_from_tooltip, wrap_tooltip
 
             tip = obj.toolTip()
             if tip and not tip.startswith("<qt>"):
                 obj.setToolTip(wrap_tooltip(tip))
             elif tip and isinstance(obj, QAbstractButton) and not obj.text():
-                # The shortcut chips follow the text as a table; the name is the text before them.
-                plain = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", tip.split("<table", 1)[0])).split())
-                obj.setAccessibleName(re.split(r": | — ", plain, maxsplit=1)[0])
+                obj.setAccessibleName(accessible_name_from_tooltip(tip))
         return False
 
 
@@ -102,6 +115,16 @@ class _AppStyle(QProxyStyle):
     underlines on macOS, where they mark a key that does nothing."""
 
     _TOOLTIP_WAKEUP_MS = 900
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QStyle.PrimitiveElement.PE_IndicatorDockWidgetResizeHandle:
+            return
+        super().drawPrimitive(element, option, painter, widget)
+
+    def drawControl(self, element, option, painter, widget=None):
+        if element == QStyle.ControlElement.CE_Splitter:
+            return
+        super().drawControl(element, option, painter, widget)
 
     def styleHint(self, hint, option=None, widget=None, returnData=None):
         if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
@@ -157,6 +180,16 @@ def _install_exception_hook() -> None:
             logger.warning("could not show the error dialog", exc_info=True)
 
     sys.excepthook = _hook
+
+
+def _create_app(argv: list[str]) -> QApplication:
+    """The application, with C number formatting kept at a decimal point.
+
+    Qt adopts the desktop's region on construction, and libgphoto2 prints and parses its shutter
+    and aperture labels in it. Qt's own text follows QLocale, which this leaves alone."""
+    app = QApplication(argv)
+    locale.setlocale(locale.LC_NUMERIC, "C")
+    return app
 
 
 def _show_error_notice(error: str) -> None:
@@ -236,6 +269,7 @@ def _run_headless_render(launch, override_cfg) -> int:
     if os.path.isfile(APP_CONFIG.settings_db_path) and os.path.isfile(APP_CONFIG.edits_db_path):
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         apply_stored_override(override_cfg, APP_CONFIG, repo.get_global_setting)
+        use_saved_orient_model(repo.get_global_setting)
     app = QCoreApplication(sys.argv)
     app.setApplicationName("NegPy")
     try:
@@ -243,6 +277,23 @@ def _run_headless_render(launch, override_cfg) -> int:
     except Exception:
         logger.critical("Render stopped on an unhandled exception", exc_info=True)
         return 1
+
+
+def _ask_control_names(repo: StorageRepository) -> bool:
+    """False when the user quits NegPy instead of answering."""
+    from negpy.desktop.view.widgets.control_names_dialog import ControlNamesDialog
+
+    dialog = ControlNamesDialog()
+    dialog.exec()
+    if dialog.quitting:
+        return False
+    repo.save_global_setting("ui_names", dialog.names())
+    configure(language(), dialog.names())
+    return True
+
+
+def _saved_ui_scale(repo: StorageRepository) -> float:
+    return max(0.8, min(2.0, float(repo.get_global_setting("ui_scale", 1.0) or 1.0)))
 
 
 def main() -> None:
@@ -253,7 +304,7 @@ def main() -> None:
     setup_logging(level=override_cfg.log_level_int)
     _install_exception_hook()  # log unhandled slot exceptions to negpy.log instead of aborting
 
-    from negpy.desktop.launch import LaunchArgsError, LaunchServer, hand_off, parse_launch_args, server_name
+    from negpy.desktop.launch import LaunchArgsError, LaunchRequest, LaunchServer, hand_off, parse_launch_args, server_name
 
     # Before any database opens: a second launch hands its files to the open window and exits.
     try:
@@ -294,11 +345,11 @@ def main() -> None:
         # can be applied through QT_SCALE_FACTOR, which Qt reads only at startup.
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         repo.initialize()
-        configure(str(repo.get_global_setting("ui_language", "system") or "system"))
-
-        # Load the catalog before UI modules construct their static labels.
-        from negpy.desktop.controller import AppController
-        from negpy.desktop.session import DesktopSessionManager
+        names = repo.get_global_setting("ui_names", None)
+        # Asked before the tour, once: a start that ended at the question asks again.
+        ask_names = names is None and not repo.get_global_setting("tutorial_seen", False)
+        configure(str(repo.get_global_setting("ui_language", "system") or "system"), str(names or DARKROOM))
+        use_scheme(str(repo.get_global_setting("ui_color_scheme", DEFAULT_SCHEME)))
 
         # Preferences fills in the performance numbers override.toml left alone. After the
         # file's own apply() above, and still before QApplication reads any of them.
@@ -309,6 +360,7 @@ def main() -> None:
         # skips bool values (see its docstring).
         if override_cfg.low_vram_export_tiling is None:
             APP_CONFIG.low_vram_export_tiling = bool(repo.get_global_setting("low_vram_export_tiling", False))
+        use_saved_orient_model(repo.get_global_setting)
 
         # Resolve flat-field gains by profile id from the on-disk store, which keeps the numpy
         # logic layer free of any storage dependency, then migrate any legacy DB-backed profiles
@@ -329,12 +381,13 @@ def main() -> None:
         migrate_auto_crop_roll_locks(repo)
         migrate_crop_to_frames(repo)
         migrate_film_card_source_encoding(repo)
+        migrate_points_to_frames(repo)
         migrate_stale_frame_bounds(repo)
         migrate_bw_source_color(repo)
         migrate_roll_names(repo)
+        migrate_capture_labels(repo)
 
-        scale = float(repo.get_global_setting("ui_scale", 1.0) or 1.0)
-        scale = max(0.8, min(1.2, scale))
+        scale = _saved_ui_scale(repo)
         if scale != 1.0 and "QT_SCALE_FACTOR" not in os.environ:
             os.environ["QT_SCALE_FACTOR"] = f"{scale:.2f}"
 
@@ -344,10 +397,7 @@ def main() -> None:
             QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
 
         qInstallMessageHandler(_filter_qt_messages)
-        app = QApplication(sys.argv)
-
-        # Let Qt choose its platform before rendercanvas can override it at import time.
-        from negpy.desktop.view.main_window import MainWindow
+        app = _create_app(sys.argv)
 
         install_qt_translations(app)
         app.setApplicationName("NegPy")
@@ -363,15 +413,31 @@ def main() -> None:
 
             apply_theme(app)
 
+        # Before the question, so a second launch finds this one. What it sends waits for the window.
+        launch_server = LaunchServer(handoff_name, app)
+        waiting: list[LaunchRequest] = []
+        keep = launch_server.received.connect(waiting.append)
+        if ask_names and not _ask_control_names(repo):
+            sys.exit(0)
+
+        # After the catalogs and the colors, which fix the static parts of these modules. After QApplication
+        # too: Qt chooses its platform before rendercanvas can override it at import time.
+        from negpy.desktop.controller import AppController
+        from negpy.desktop.session import DesktopSessionManager
+        from negpy.desktop.view.main_window import MainWindow
+
         session_manager = DesktopSessionManager(repo)
         controller = AppController(session_manager)
 
         window = MainWindow(controller)
-        launch_server = LaunchServer(handoff_name, app)
-        launch_server.received.connect(window.open_launch_request)
         if launch.paths:
             window.open_launch_request(launch)
         window.show()
+        launch_server.received.disconnect(keep)
+        launch_server.received.connect(window.open_launch_request)
+        for request in waiting:
+            # After the first show has opened this launch's own files.
+            QTimer.singleShot(0, lambda request=request: window.open_launch_request(request))
 
         exit_code = app.exec()
         controller.cleanup()

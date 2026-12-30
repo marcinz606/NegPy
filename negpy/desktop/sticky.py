@@ -74,9 +74,11 @@ DESCRIPTION_FIELDS_KEY = "last_description_fields"
 
 
 def sticky_snapshot(config: WorkspaceConfig) -> dict[str, Any]:
-    """Every catalog-reachable field, so any row can be made sticky later."""
+    """Every catalog-reachable field, so any row can be made sticky later. A new photo starts on the
+    current tone version, so the last photo's stays behind."""
     flat = selected_flat_dict(config, all_rows())
     flat.pop("description_fields", None)
+    flat.pop("tone_version", None)
     return flat
 
 
@@ -90,7 +92,8 @@ def load_sticky_config(repo: IRepository) -> Optional[WorkspaceConfig]:
     if not isinstance(stored, dict) or not stored:
         return None
     if _parsed is None or _parsed[0] != stored:
-        _parsed = (stored, WorkspaceConfig.from_flat_dict(stored))
+        # A snapshot from before Auto Orient holds only turns by hand.
+        _parsed = (stored, WorkspaceConfig.from_flat_dict({"rotated_by_hand": True, **stored}))
     return _parsed[1]
 
 
@@ -174,6 +177,7 @@ def migrate_legacy_export_destination(repo: IRepository) -> None:
 
 _AUTO_CROP_ROW_MIGRATED_KEY = "auto_crop_sticky_row_v1"
 _SQUARE_ROW_MIGRATED_KEY = "sticky_rows_square_before_crop_v1"
+_ORIENT_ROW_MIGRATED_KEY = "sticky_rows_orient_after_crop_v1"
 _CHROMA_ZERO_MIGRATED_KEY = "sticky_chroma_zero_v1"
 
 
@@ -186,6 +190,16 @@ def migrate_square_before_crop_sticky_row(repo: IRepository) -> None:
     stored = repo.get_global_setting(STICKY_ROWS_KEY)
     if isinstance(stored, list):
         save_sticky_rows(repo, sorted(set(stored) | {"geometry.autocrop_square"}))
+
+
+def migrate_orient_after_crop_sticky_row(repo: IRepository) -> None:
+    """Add Orient After Crop to a saved row choice, once, so it travels with Auto Crop."""
+    if repo.get_global_setting(_ORIENT_ROW_MIGRATED_KEY):
+        return
+    repo.save_global_setting(_ORIENT_ROW_MIGRATED_KEY, True)
+    stored = repo.get_global_setting(STICKY_ROWS_KEY)
+    if isinstance(stored, list):
+        save_sticky_rows(repo, sorted(set(stored) | {"geometry.autocrop_orient"}))
 
 
 def migrate_auto_crop_sticky_row(repo: IRepository) -> None:

@@ -31,11 +31,11 @@ class BasicSidebar(BaseSidebar):
         # (button, the control that holds its state and tooltip, the widget whose card gates it)
         self._buttons: list[tuple[QPushButton, Any, QWidget]] = []
         both, strip, crop, wb = tone.auto_both_action, tone.test_strip_btn, cp.autocrop_sidebar.auto_frame_btn, color.pick_wb_btn
-        self.auto_btn = self._mirror_button("fa5s.magic", tr("Auto"), both, both.trigger, tone.auto_btn)
-        self.pick_wb_btn = self._mirror_button("fa5s.eye-dropper", tr("Pick WB"), wb, wb.click, wb)
-        self.test_strip_btn = self._mirror_button("mdi.view-grid-outline", tr("Test Strip"), strip, strip.click, strip)
-        self.test_strip_btn.setIcon(gradient_icon("mdi.view-grid-outline", TEST_STRIP_SWEEP))
-        self.auto_crop_btn = self._mirror_button("fa5s.crop-alt", tr("Auto Crop"), crop, crop.click, crop)
+        self.auto_btn = self._mirror_button("ph.magic-wand", tr("Auto"), both, both.trigger, tone.auto_btn)
+        self.pick_wb_btn = self._mirror_button("ph.eyedropper", tr("Pick WB"), wb, wb.click, wb)
+        self.test_strip_btn = self._mirror_button("ph.squares-four", tr("Test Strip"), strip, strip.click, strip)
+        self.test_strip_btn.setIcon(gradient_icon("ph.squares-four", TEST_STRIP_SWEEP))
+        self.auto_crop_btn = self._mirror_button("ph.crop", tr("Auto Crop"), crop, crop.click, crop)
         grid = QGridLayout()
         grid.setSpacing(THEME.space_sm)
         for i, (btn, _state, _gate) in enumerate(self._buttons):
@@ -72,7 +72,7 @@ class BasicSidebar(BaseSidebar):
         self.controls.modified_synced.connect(self.sync_ui)
         self.controller.image_updated.connect(self.sync_ui)
         self.controller.tool_sync_requested.connect(self.sync_ui)
-        self.controller.test_strip_changed.connect(lambda _up: self.sync_ui())
+        self.controller.proof_changed.connect(self.sync_ui)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

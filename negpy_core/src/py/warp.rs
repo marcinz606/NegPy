@@ -1,6 +1,6 @@
 use numpy::{
-    PyArray2, PyArray3, PyArrayDyn, PyArrayMethods, PyReadonlyArray2, PyReadonlyArray3,
-    PyReadonlyArrayDyn, PyUntypedArrayMethods,
+    IntoPyArray, PyArray2, PyArray3, PyArrayDyn, PyArrayMethods, PyReadonlyArray2,
+    PyReadonlyArray3, PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -204,9 +204,35 @@ impl LensSampler {
     }
 }
 
+/// A bilinear warp with replicated edges to the image's own size, or to `shrink_to` (w, h) by `resize_area`.
+fn warp_or_shrink<'py>(
+    py: Python<'py>,
+    src: &PyReadonlyArrayDyn<'py, f32>,
+    shrink_to: Option<(usize, usize)>,
+    coords: impl warp::Coords + Send,
+) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+    let img = image(src)?;
+    let size = (img.w, img.h);
+    let Some((dw, dh)) = shrink_to else {
+        return output(py, src, size, |dst| {
+            warp::warp_linear(&img, size.0, dst, coords)
+        });
+    };
+    let out = super::detach(py, img.data.len(), || {
+        warp::warp_area(&img, size, (dw, dh), coords)
+    })
+    .ok_or_else(|| PyValueError::new_err("cannot shrink to this size"))?;
+    let mut dims = vec![dh, dw];
+    dims.extend_from_slice(&src.shape()[2..]);
+    let arr = numpy::ndarray::ArrayD::from_shape_vec(dims, out)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(arr.into_pyarray(py))
+}
+
 /// `apply_radial_distortion` of a float32 image: the remap with the scale-to-fill `s`, the
 /// center and 1 / halfdiag^2, each rounded to float32.
 #[pyfunction]
+#[pyo3(signature = (src, center, s, k1, inv_hd2, shrink_to=None))]
 fn remap_radial<'py>(
     py: Python<'py>,
     src: PyReadonlyArrayDyn<'py, f32>,
@@ -214,11 +240,63 @@ fn remap_radial<'py>(
     s: f32,
     k1: f32,
     inv_hd2: f32,
+    shrink_to: Option<(usize, usize)>,
+) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+    let coords = warp::radial_rows(center, s, k1, inv_hd2);
+    warp_or_shrink(py, &src, shrink_to, coords)
+}
+
+/// The part `rect` (x1, y1, x2, y2) of the frame that a bicubic resample straightens in one step, with
+/// replicated edges, held to the range of the pixels around each point. `plane` maps an output pixel index to
+/// homogeneous pixels from the center; there the lens moves d to d (gain + bow |d|^2), and `turn` is Fine
+/// Rotation's cosine and sine. `out`, a contiguous array of the part's shape, is filled and returned: a new one
+/// costs as much as the resample.
+#[pyfunction]
+#[pyo3(signature = (src, plane, lens, turn, rect, out=None))]
+fn straighten<'py>(
+    py: Python<'py>,
+    src: PyReadonlyArrayDyn<'py, f32>,
+    plane: PyReadonlyArray2<'py, f64>,
+    lens: (f64, f64),
+    turn: (f64, f64),
+    rect: (usize, usize, usize, usize),
+    out: Option<Bound<'py, PyArrayDyn<f32>>>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     let img = image(&src)?;
-    output(py, &src, (img.w, img.h), |dst| {
-        warp::remap_radial(&img, center, s, k1, inv_hd2, dst)
-    })
+    let (x1, y1, x2, y2) = rect;
+    if img.cn > 4 || x2 <= x1 || y2 <= y1 {
+        return Err(PyValueError::new_err(
+            "needs up to four channels and a part with pixels",
+        ));
+    }
+    let map = warp::Straighten {
+        plane: matrix::<9>(&plane, 3)?,
+        gain: lens.0,
+        bow: lens.1,
+        cos: turn.0,
+        sin: turn.1,
+    };
+    let size = (x2 - x1, y2 - y1);
+    let Some(out) = out else {
+        return output(py, &src, size, |dst| {
+            warp::straighten(&img, &map, (x1, y1), size.0, dst)
+        });
+    };
+    let mut dims = vec![size.1, size.0];
+    dims.extend_from_slice(&src.shape()[2..]);
+    if out.shape() != dims {
+        return Err(PyValueError::new_err("out differs from the part in shape"));
+    }
+    {
+        let mut rw = out.try_readwrite()?;
+        let dst = rw
+            .as_slice_mut()
+            .map_err(|_| PyValueError::new_err("needs a contiguous out"))?;
+        super::detach(py, dst.len(), || {
+            warp::straighten(&img, &map, (x1, y1), size.0, dst)
+        });
+    }
+    Ok(out)
 }
 
 /// `cv2.warpAffine(src, m, dsize, interpolation, borderMode)` of a float32 image, bilinear or
@@ -240,6 +318,24 @@ fn warp_affine<'py>(
     output(py, &src, dsize, |dst| {
         warp::warp_affine(&img, mode, m, inverse_map, dsize.0, dst)
     })
+}
+
+/// `resize_area` to `dsize` of the bilinear `warp_affine` or, for a 3x3 `m`, `warp_perspective` to the image's
+/// own size with replicated edges, without the warped frame in memory.
+#[pyfunction]
+fn warp_area<'py>(
+    py: Python<'py>,
+    src: PyReadonlyArrayDyn<'py, f32>,
+    m: PyReadonlyArray2<'py, f64>,
+    dsize: (usize, usize),
+) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+    let img = image(&src)?;
+    if m.shape()[0] == 2 {
+        let coords = warp::affine_rows(matrix::<6>(&m, 2)?, false, img.w);
+        return warp_or_shrink(py, &src, Some(dsize), coords);
+    }
+    let coords = warp::perspective_rows(matrix::<9>(&m, 3)?, false, (img.w, img.h));
+    warp_or_shrink(py, &src, Some(dsize), coords)
 }
 
 /// `warp_affine` of a part after its radial lens straightening, in one resample: `m` maps the
@@ -349,6 +445,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<LensSampler>()?;
     m.add_function(wrap_pyfunction!(remap, m)?)?;
     m.add_function(wrap_pyfunction!(remap_radial, m)?)?;
+    m.add_function(wrap_pyfunction!(straighten, m)?)?;
+    m.add_function(wrap_pyfunction!(warp_area, m)?)?;
     m.add_function(wrap_pyfunction!(warp_affine, m)?)?;
     m.add_function(wrap_pyfunction!(warp_affine_radial, m)?)?;
     m.add_function(wrap_pyfunction!(warp_perspective, m)?)

@@ -1,18 +1,17 @@
 """Find: one box that reaches every slider, card and action by name."""
 
-from negpy.kernel.system.i18n import tr
+from negpy.kernel.system.i18n import digital_names, other_names, tr
 
 from dataclasses import dataclass
-from typing import Callable
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer
+from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -21,12 +20,14 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.view.shortcut_editor_search import HIGHLIGHT_MS
-from negpy.desktop.view.shortcut_registry import REGISTRY, display_key, key_for, label_with_shortcut
+from negpy.desktop.view.shortcut_registry import REGISTRY, display_key, key_for
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.slider_shortcut_groups import SLIDER_GROUPS
-from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, TOP_ROW_HEIGHT, hint_label
+from negpy.desktop.view.styles.templates import TOOLBAR_BUTTON_HEIGHT, header_button, hint_label
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, hidden_by_gating
+from negpy.desktop.view.widgets.elided_label import ElidedLabel
+from negpy.desktop.view.widgets.floating import SHADOW, KeyCap, cut_to_box, paint_box
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, align_slider_columns, clone_slider
 from negpy.desktop.view.widgets.tab_header import TabHeader
@@ -91,7 +92,7 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "clarity": ("CLAHE", "Contrast Mask"),
     "local contrast": ("CLAHE",),
     "sharpness": ("Sharpening",),
-    "noise": ("Chroma Denoise",),
+    "noise": ("Chroma Denoise", "Grain Reduction"),
     "orange mask": ("Cast Removal",),
     "invert": ("Setup",),
     "straighten": ("Fine Rotation",),
@@ -111,6 +112,8 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
 _KIND_ORDER = {"slider": 0, "card": 1, "action": 2, "preset": 3}
 _MAX_ROWS = 30
 _VISIBLE_ROWS = 12
+_WIDTH = 640
+_ROW_HEIGHT = TOOLBAR_BUTTON_HEIGHT + THEME.space_sm
 
 
 @dataclass(frozen=True, eq=False)
@@ -124,6 +127,7 @@ class Entry:
     page: tuple[SegmentedChoice, int] | None = None
     value: float | None = None
     control: str = ""  # a paged slider's name without its page, for synonyms and order
+    other_names: tuple[str, ...] = ()  # its names in the set not in use
 
     @property
     def stem(self) -> str:
@@ -141,9 +145,10 @@ def make_entry(
 ) -> Entry:
     stem = control or name
     aliases = [word for word, names in SYNONYMS.items() if any(stem == tr(label) for label in names)]
+    others = {*other_names(stem), *filter(None, [getattr(target, "find_words", "")])}
     originals = {label for names in SYNONYMS.values() for label in names if tr(label) == stem}
     words = " ".join([name, where, *aliases, *sorted(originals)]).casefold()
-    return Entry(kind, name, where, target, words, page, value, control)
+    return Entry(kind, name, where, target, words, page, value, control, tuple(sorted(other.casefold() for other in others)))
 
 
 def show_page(entry: Entry) -> None:
@@ -152,8 +157,20 @@ def show_page(entry: Entry) -> None:
         chooser.setCurrentIndex(index)
 
 
+def _closeness(names: tuple[str, ...], q: str) -> int:
+    if q in names:
+        return 1
+    if any(name.startswith(q) for name in names):
+        return 2
+    if any(word.startswith(q) for name in names for word in name.split()):
+        return 3
+    return 4 if any(q in name for name in names) else 5
+
+
 def rank(entries: list[Entry], query: str) -> list[Entry]:
-    """Entries holding every query word: synonyms first, then exact, prefix, word prefix, substring."""
+    """Entries holding every query word: synonyms first, then exact, prefix, word prefix, substring. A
+    Darkroom name counts as much as the Digital one shown, after it on a tie; a Digital name in the Darkroom set
+    only adds its control at the end."""
     q = " ".join(query.casefold().split())
     if not q:
         return []
@@ -165,21 +182,17 @@ def rank(entries: list[Entry], query: str) -> list[Entry]:
                 synonym_rank[name] = min(i, synonym_rank.get(name, i))
     scored = []
     for entry in entries:
-        if not all(token in entry.words for token in q.split()):
+        named = all(token in entry.words for token in q.split())
+        if not named and not all(token in entry.words or any(token in name for name in entry.other_names) for token in q.split()):
             continue
-        name = entry.name.casefold()
         if entry.stem in synonym_rank:
             score = (0, synonym_rank[entry.stem])
-        elif name == q or entry.stem.casefold() == q:
-            score = (1, 0)
-        elif name.startswith(q):
-            score = (2, 0)
-        elif any(word.startswith(q) for word in name.split()):
-            score = (3, 0)
-        elif q in name:
-            score = (4, 0)
         else:
-            score = (5, 0)
+            score = (_closeness((entry.name.casefold(), entry.stem.casefold()), q) if named else 6, 0)
+            if digital_names():
+                # The scan's Exposure was never Print Density: the slider with the Digital numbers comes first.
+                renamed = 1 if getattr(entry.target, "scale", None) is not None else 2
+                score = min(score, (_closeness(entry.other_names, q), renamed))
         scored.append((score, _KIND_ORDER[entry.kind], entry.stem, entry.page[1] if entry.page else 0, entry))
     scored.sort(key=lambda item: item[:4])
     return [item[4] for item in scored]
@@ -263,78 +276,86 @@ def open_entry(window, entry: Entry) -> None:
     window.right_panel.reveal_widget(entry.target)
     if entry.kind == "slider":
         entry.target.slider.setFocus()
-    flash = entry.target.toggle_button if entry.kind == "card" else entry.target
+    flash = entry.target.face() if entry.kind == "card" else entry.target
     # Deferred: a card opened just now lays its widgets out on the next pass.
     QTimer.singleShot(0, lambda: flash_widget(flash))
 
 
-class FindField(QWidget):
-    """The controls panel's title bar: a box that opens Find, as wide as the tab strip and cards below
-    it; its top and bottom margins still drag the panel."""
-
-    def __init__(self, open_palette: Callable[[], None]):
-        super().__init__()
-        self._open = open_palette
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, THEME.space_sm, 0, THEME.space_sm)
-        self.setFixedHeight(TOP_ROW_HEIGHT)
-        self.box = QLineEdit()
-        self.box.setFixedHeight(BAR_BUTTON_HEIGHT)
-        self.box.setReadOnly(True)
-        self.box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.box.setCursor(Qt.CursorShape.PointingHandCursor)
-        search = self.box.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
-        search.triggered.connect(self._open)
-        self.box.installEventFilter(self)
-        layout.addWidget(self.box)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self.box.setPlaceholderText(label_with_shortcut(tr("Find a control, card or action…"), "command_palette"))
-
-    def eventFilter(self, obj, event) -> bool:
-        if event.type() == QEvent.Type.MouseButtonPress and obj is self.box:
-            self._open()
-            return True
-        return super().eventFilter(obj, event)
-
-
 class CommandPalette(QDialog):
     def __init__(self, window):
-        super().__init__(window, Qt.WindowType.Popup)
+        super().__init__(
+            window,
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint  # Windows needs it for a translucent window
+            | Qt.WindowType.NoDropShadowWindowHint,
+        )
         self.setObjectName("command_palette")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._window = window
         self._watching_app = False
         self._entries = build_index(window)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(THEME.space_lg, THEME.space_lg, THEME.space_lg, THEME.space_lg)
-        root.setSpacing(THEME.space_md)
+        margin = SHADOW + THEME.space_lg
+        root.setContentsMargins(margin, margin, margin, margin)
+        root.setSpacing(THEME.space_lg)
 
         self.query = QLineEdit()
+        self.query.setObjectName("palette_query")
         self.query.setPlaceholderText(tr("Find a control, card or action…"))
-        self.query.setClearButtonEnabled(True)
+        self.query.addAction(qta.icon("ph.magnifying-glass", color=THEME.text_primary), QLineEdit.ActionPosition.LeadingPosition)
         self.query.textChanged.connect(self._refresh)
         self.query.installEventFilter(self)
-        root.addWidget(self.query)
+        # Not QLineEdit's own, which has one small size.
+        self.clear_btn = header_button(qta.icon("ph.x-bold", color=THEME.bg_card), tr("Clear"))
+        self.clear_btn.setIconSize(QSize(16, 16))
+        self.clear_btn.setObjectName("palette_clear")
+        self.clear_btn.clicked.connect(self.query.clear)
+        field = QHBoxLayout()
+        field.setContentsMargins(THEME.space_xs, 0, THEME.space_lg, 0)
+        field.setSpacing(THEME.space_lg)
+        field.addWidget(self.query, 1)
+        field.addWidget(self.clear_btn)
+        root.addLayout(field)
 
         self.results = QListWidget()
         self.results.setObjectName("palette_results")
         self.results.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.results.itemClicked.connect(self._activate)
         root.addWidget(self.results, 1)
 
         self.empty = hint_label(tr("Type a slider, card or action, or another editor's word for it: contrast, white balance."))
+        self.empty.setContentsMargins(THEME.space_lg, 0, THEME.space_lg, THEME.space_sm)
         root.addWidget(self.empty)
-        root.addWidget(hint_label(tr("Press Esc to close.")))
 
-        self.setFixedWidth(560)
+        self.setFixedWidth(_WIDTH + 2 * SHADOW)
         self._refresh("")
+
+    def _box(self) -> QRect:
+        return self.rect().adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
+
+    def paintEvent(self, event) -> None:
+        paint_box(QPainter(self), QRectF(self._box()), THEME.bg_card)
+
+    def mousePressEvent(self, event) -> None:
+        # The shadow is part of the window, so Qt does not count a click there as one outside.
+        pos = event.position().toPoint()
+        if self.rect().contains(pos) and not self._box().contains(pos):
+            self.reject()
+            return
+        super().mousePressEvent(event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        cut_to_box(self)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        host = self._window.geometry()
-        self.move(host.x() + (host.width() - self.width()) // 2, host.y() + host.height() // 8)
+        # Over the photo, so the panel keeps showing the control a row moves.
+        host, photo = self._window.geometry(), self._window.centralWidget()
+        x = photo.mapToGlobal(photo.rect().topLeft()).x() + (photo.width() - self.width()) // 2
+        self.move(max(host.x(), x), host.y() + host.height() // 8 - SHADOW)
         # On macOS the popup first lays out below a stale top inset, squeezing the query box.
         self.layout().invalidate()
         self.layout().activate()
@@ -356,50 +377,66 @@ class CommandPalette(QDialog):
             self.reject()
 
     def _refresh(self, text: str) -> None:
+        self.clear_btn.setVisible(bool(text))
         self.results.clear()
         hits = rank(self._entries, text)[:_MAX_ROWS]
-        wheres = []
-        for entry in hits:
+        rows = [self._row(entry) for entry in hits]
+        height = max([_ROW_HEIGHT, *(row.sizeHint().height() for row, _ in rows)])
+        for entry, (row, _) in zip(hits, rows):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, entry)
-            row, where = self._row(entry)
-            item.setSizeHint(row.sizeHint())
+            # The list's width, not the row's: a long name gives way instead of widening the list.
+            item.setSizeHint(QSize(0, height))
             self.results.addItem(item)
             self.results.setItemWidget(item, row)
-            wheres.append(where)
         align_slider_columns(self.results)
-        for where in wheres:
-            where.setMinimumWidth(max(w.sizeHint().width() for w in wheres))
+        places = [end for entry, (_, end) in zip(hits, rows) if entry.kind == "slider"]
+        widest = max((place.sizeHint().width() for place in places), default=0)
+        for place in places:
+            place.setMinimumWidth(widest)
         if hits:
             self.results.setCurrentRow(0)
-            shown = hits[:_VISIBLE_ROWS]
-            self.results.setFixedHeight(sum(self.results.sizeHintForRow(i) for i in range(len(shown))) + 2 * self.results.frameWidth())
+            self.results.setFixedHeight(min(len(hits), _VISIBLE_ROWS) * height + 2 * self.results.frameWidth())
         self.results.setVisible(bool(hits))
         self.empty.setVisible(not hits)
-        self.adjustSize()
+        # Not adjustSize: it measures a wrapped text at another width, and the spare height moves the field.
+        layout = self.layout()
+        layout.activate()
+        height = layout.totalHeightForWidth(self.width()) if layout.hasHeightForWidth() else layout.totalSizeHint().height()
+        self.resize(self.width(), height)
 
-    def _row(self, entry: Entry) -> tuple[QWidget, QLabel]:
+    def _row(self, entry: Entry) -> tuple[QWidget, QWidget]:
+        """The row, and what closes it: where the control is, or an action's key."""
         row = QWidget()
         row.setObjectName("palette_row")
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(THEME.space_md, THEME.space_xs, THEME.space_md, THEME.space_xs)
-        layout.setSpacing(THEME.space_lg)
+        layout.setContentsMargins(THEME.space_lg, THEME.space_xs, THEME.space_lg, THEME.space_xs)
+        layout.setSpacing(THEME.space_xl)
         if entry.kind == "slider":
             source = entry.target
             mirror = clone_slider(source)
             # A shared widget carries the label of the page its card shows, not this row's page.
             mirror.label.setText(entry.name)
+            # A result's name reads the same for a slider, a card and an action.
+            mirror.label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            mirror.set_name_color(THEME.text_primary)
+            QWidget.layout(mirror).setContentsMargins(0, 0, 0, 0)
             mirror.setValue(source.value() if entry.value is None else entry.value)
             mirror.setEnabled(source.isEnabled())
             mirror.valueChanged.connect(lambda v, e=entry: _drive(e, v, commit=False))
             mirror.valueCommitted.connect(lambda v, e=entry: _drive(e, v, commit=True))
             layout.addWidget(mirror, 1)
         else:
-            layout.addWidget(QLabel(entry.name), 1)
-        where = hint_label(entry.where)
-        where.setWordWrap(False)
-        layout.addWidget(where)
-        return row, where
+            layout.addWidget(ElidedLabel(entry.name), 1)
+        if entry.kind == "action" and entry.where:
+            end = KeyCap(entry.where)
+        else:
+            # A card its tab is named after says its place already.
+            end = hint_label(entry.where if entry.where != entry.name else "")
+            end.setWordWrap(False)
+            end.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(end)
+        return row, end
 
     def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.KeyPress and obj is self.query:

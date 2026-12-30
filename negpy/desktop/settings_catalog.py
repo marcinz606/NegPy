@@ -18,7 +18,9 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.papers import PAPER_PROFILES, effective_paper_profile
-from negpy.features.geometry.models import with_auto_crop_field
+from negpy.features.exposure.shown_units import shown_scale
+from negpy.features.geometry.logic import autocrop_detection_key, match_orientation
+from negpy.features.geometry.models import GeometryConfig, orients_on_arm, with_auto_crop_field
 from negpy.features.metadata.capture import place_summary
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, PUSH_PULL_LABELS, SCANNING_FIELDS
 from negpy.features.process.logic import VALID_HIGHLIGHT_LEVELS
@@ -65,7 +67,10 @@ class SettingRow:
         return f"{self.section}.{self.fields[0]}"
 
 
-def _fmt_scalar(v) -> str:
+def _fmt_scalar(v, field: str = "") -> str:
+    scale = shown_scale(field)
+    if scale is not None and isinstance(v, (int, float)):
+        return scale.text(v)
     if isinstance(v, bool):
         return tr("On") if v else tr("Off")
     if v is None:
@@ -81,14 +86,20 @@ def _format(row: SettingRow, values: tuple) -> str:
     if row.fmt is not None:
         return row.fmt(values)
     if len(values) == 1:
-        return _fmt_scalar(values[0])
+        return _fmt_scalar(values[0], row.fields[0])
     if row.channels and len(row.channels) == len(values):
-        return " ".join(f"{c}{_fmt_scalar(v)}" for c, v in zip(row.channels, values))
+        return " ".join(f"{c}{_fmt_scalar(v, f)}" for c, f, v in zip(row.channels, row.fields, values))
     return " / ".join(_fmt_scalar(v) for v in values)
 
 
 def _row(label, section, *fields, channels="", fmt=None, sticky=False) -> SettingRow:
     return SettingRow(label, section, tuple(fields), channels, fmt, sticky)
+
+
+def _fmt_highlight_density(values: tuple) -> str:
+    """The slider's value, and after it the burn that Bake froze."""
+    density, hold = (_fmt_scalar(v, "highlight_density") for v in values)
+    return f"{density} / {hold}" if values[1] else density
 
 
 def _fmt_source_encoding(values: tuple) -> str:
@@ -171,10 +182,6 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
         _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
         _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
-        _row(mark("White Point"), "process", "white_point_offset"),
-        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
-        _row(mark("Black Point"), "process", "black_point_offset"),
-        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
     )),
     (mark("Roll Analysis"), (
         _row(mark("Use Average Luma"), "process", "use_luma_average"),
@@ -206,6 +213,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Crop Ratio"), "geometry", "autocrop_ratio", sticky=True),
         _row(mark("Crop Mode"), "geometry", "autocrop_mode", sticky=True),
         _row(mark("Square First"), "geometry", "autocrop_square", sticky=True),
+        _row(mark("Orient After Crop"), "geometry", "autocrop_orient", sticky=True),
         # Rect and key copy together: without the key a copied auto rect looks freshly
         # detected on the target.
         _row(mark("Crop"), "geometry", "crop_rect", "crop_detect_key", fmt=lambda v: _fmt_scalar(v[0])),
@@ -229,11 +237,15 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Grade Trim"), "exposure", "grade_trim_red", "grade_trim_green", "grade_trim_blue", channels="RGB"),
         _row(mark("Shadows Density"), "exposure", "shadow_density"),
         _row(mark("Hold Black"), "exposure", "hold_black"),
-        _row(mark("Highlights Density"), "exposure", "highlight_density"),
+        _row(mark("Highlights Density"), "exposure", "highlight_density", "highlight_hold", fmt=_fmt_highlight_density),
         _row(mark("Shadows Grade"), "exposure", "shadow_grade"),
         _row(mark("Highlights Grade"), "exposure", "highlight_grade"),
         _row(mark("Shadows Grade Trim"), "exposure", "shadow_grade_trim_red", "shadow_grade_trim_green", "shadow_grade_trim_blue", channels="RGB"),
         _row(mark("Highlights Grade Trim"), "exposure", "highlight_grade_trim_red", "highlight_grade_trim_green", "highlight_grade_trim_blue", channels="RGB"),
+        _row(mark("White Point"), "process", "white_point_offset"),
+        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
+        _row(mark("Black Point"), "process", "black_point_offset"),
+        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
         _row(mark("Contrast Mask"), "exposure", "contrast_mask_strength"),
         _row(mark("Diffusion"), "exposure", "diffusion"),
         _row(mark("Preflash"), "exposure", "preflash"),
@@ -273,6 +285,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Sharpen Masking"), "lab", "sharpen_masking", sticky=True),
         _row(mark("Auto Masking"), "lab", "sharpen_auto_masking", sticky=True),
         _row(mark("Chroma Denoise"), "lab", "chroma_denoise", sticky=True),
+        _row(mark("Grain Reduction"), "lab", "grain_reduction", sticky=True),
         _row(mark("Glow"), "lab", "glow_amount", sticky=True),
         _row(mark("Halation"), "lab", "halation_strength", sticky=True),
     )),
@@ -323,9 +336,12 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("IR Removal"), "retouch", "ir_dust_remove"),
         _row(mark("IR Threshold"), "retouch", "ir_threshold"),
         _row(mark("IR Attenuation"), "retouch", "ir_attenuation"),
+        _row(mark("IR Method"), "retouch", "ir_engine"),
+        _row(mark("ICE Threshold"), "retouch", "ice_threshold"),
+        _row(mark("Fine ICE"), "retouch", "ice_fine"),
     )),
     (mark("Metadata"), (
-        _row(mark("Analog Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
+        _row(mark("Film and Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
         _row(mark("Capture Date"), "metadata", "capture_date"),
         _row(
             mark("Place"),
@@ -338,7 +354,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
             "capture_timezone",
             fmt=lambda v: place_summary(v[0], v[1], v[2], v[3], v[4]) or "—",
         ),
-        _row(mark("Process"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
+        _row(mark("Development"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
         _row(mark("Scanning"), "metadata", *SCANNING_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
         # capture_frame, capture_time_source, capture_anchor_ref and capture_plan are absent: each is unique to one frame.
         _row(mark("Roll"), "metadata", "capture_roll"),
@@ -412,6 +428,13 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "autocrop_mode",
         "crop_rect",
         "crop_detect_key",
+        # Bakes ahead of the meters (meter_bakes).
+        "apply",
+        "profile_id",
+        "ir_dust_remove",
+        "ir_engine",
+        "ice_threshold",
+        "ice_fine",
     }
 )
 
@@ -426,11 +449,11 @@ ROLL_CARD_LABELS = {
     "process": tr("Metering"),
     "lens": tr("Optics"),
     "flatfield": tr("Optics"),
-    "metadata_gear": tr("Analog Gear"),
-    "metadata_capture": tr("Capture"),
-    "metadata_process": tr("Process"),
+    "metadata_gear": tr("Film and Gear"),
+    "metadata_capture": tr("Shot"),
+    "metadata_process": tr("Development"),
     "metadata_scanning": tr("Scanning"),
-    "metadata_exposure": tr("Exposure"),
+    "metadata_exposure": tr("Shot"),
 }
 
 
@@ -438,16 +461,38 @@ ROLL_CARD_LABELS = {
 _METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} | {"analysis_rect"}))
 
 
-def meter_inputs_key(config: WorkspaceConfig) -> str:
-    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
-    a change to a crop or a Metering setting shows which frames it must measure again."""
+def meter_bakes(config: WorkspaceConfig) -> list[tuple]:
+    """The source bakes that move what the meters read, each only while it is on: a frame without
+    them keeps the key its saved roll average recorded."""
+    flat, ret = config.flatfield, config.retouch
+    bakes: list[tuple] = []
+    if flat.apply and flat.profile_id:
+        bakes.append(("flatfield", flat.profile_id))
+    if ret.ir_dust_remove:
+        bakes.append(("ir", ret.ir_engine, ret.ice_threshold, ret.ice_fine))
+    return bakes
+
+
+def _meter_inputs(config: WorkspaceConfig) -> list[tuple]:
     values = [
         (name, getattr(getattr(config, section), name))
         for name in _METER_INPUTS
         for section in ("process", "geometry")
         if hasattr(getattr(config, section), name)
     ]
-    return hashlib.sha1(repr(values).encode()).hexdigest()[:16]
+    return values + meter_bakes(config)
+
+
+def meter_inputs_key(config: WorkspaceConfig) -> str:
+    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
+    a change to a crop or a Metering setting shows which frames it must measure again."""
+    return hashlib.sha1(repr(_meter_inputs(config)).encode()).hexdigest()[:16]
+
+
+def same_meter_inputs(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
+    """Whether one frame measures alike under *a* and *b*. By value, not by key: a value read back
+    from a JSON store is a plain string where the config holds an enum."""
+    return _meter_inputs(a) == _meter_inputs(b)
 
 
 def all_rows() -> list[SettingRow]:
@@ -477,8 +522,16 @@ def rows_for_section(section: str) -> list[SettingRow]:
 
 
 _LISTED = frozenset((r.section, f) for r in all_rows() for f in r.fields)
-# Written by a render, not by the user, so never a change of its own.
-_MEASURED = frozenset({("process", "local_floors"), ("process", "local_ceils"), ("process", "meter_key"), ("process", "source_color")})
+# Written by a render or along with a listed field, not by the user, so never a change of its own.
+_MEASURED = frozenset(
+    {
+        ("process", "local_floors"),
+        ("process", "local_ceils"),
+        ("process", "meter_key"),
+        ("process", "source_color"),
+        ("geometry", "rotated_by_hand"),
+    }
+)
 
 # The card a change lives on when no catalog row lists its field (a crop rectangle, a heal, a mask).
 _UNLISTED_CARD = {
@@ -494,6 +547,7 @@ _UNLISTED_CARD = {
     "metadata": mark("Metadata"),
     "export": mark("Export"),
 }
+_UNLISTED_FIELD_CARD = {("exposure", "tone_version"): mark("Tone")}
 
 
 def changed_settings(prev: WorkspaceConfig, config: WorkspaceConfig) -> list[tuple[str, str]]:
@@ -512,8 +566,19 @@ def changed_settings(prev: WorkspaceConfig, config: WorkspaceConfig) -> list[tup
         for f in dataclass_fields(after):
             key = (section, f.name)
             if key not in _LISTED and key not in _MEASURED and getattr(before, f.name) != getattr(after, f.name):
-                changed.append((_UNLISTED_CARD.get(section, section), ""))
+                changed.append((_UNLISTED_FIELD_CARD.get(key) or _UNLISTED_CARD.get(section, section), ""))
     return changed
+
+
+def setting_moves(before: WorkspaceConfig, after: WorkspaceConfig) -> list[str]:
+    """ "Control old → new" for each listed setting that differs between two configs, in catalog order."""
+    moves = []
+    for _title, rows in CATALOG:
+        for row in rows:
+            old, new = (tuple(getattr(getattr(config, row.section), f) for f in row.fields) for config in (before, after))
+            if old != new:
+                moves.append(f"{tr(row.label)} {_format(row, old)} → {_format(row, new)}")
+    return moves
 
 
 # Filtration, Tone and Paper Response split ExposureConfig for modified counts and scoped resets.
@@ -551,6 +616,7 @@ CROP_FIELDS = (
     "autocrop_rebate_trim",
     "autocrop_ratio",
     "autocrop_square",
+    "autocrop_orient",
 )
 
 TONE_FIELDS = (
@@ -562,6 +628,7 @@ TONE_FIELDS = (
     "shadow_density",
     "hold_black",
     "highlight_density",
+    "highlight_hold",
     "shadow_grade",
     "highlight_grade",
     "shadow_grade_trim_red",
@@ -575,6 +642,18 @@ TONE_FIELDS = (
     "contrast_mask_strength",
     "diffusion",
     "preflash",
+)
+
+# The Tone card's White and Black Point, which live on ProcessConfig.
+POINT_FIELDS = (
+    "white_point_offset",
+    "black_point_offset",
+    "white_point_trim_red",
+    "white_point_trim_green",
+    "white_point_trim_blue",
+    "black_point_trim_red",
+    "black_point_trim_green",
+    "black_point_trim_blue",
 )
 
 PAPER_FIELDS = (
@@ -607,7 +686,7 @@ FRAME_CARD_FIELDS: dict[str, tuple | None] = {
     "autocrop": CROP_FIELDS,
     "geometry": GEOMETRY_FIELDS,
     "color": COLOR_FIELDS,
-    "tone": TONE_FIELDS,
+    "tone": TONE_FIELDS + POINT_FIELDS,
     "paper": PAPER_FIELDS,
     "lab": None,
     "altproc": None,
@@ -675,10 +754,37 @@ def catalog_sections(cfg: WorkspaceConfig) -> list[tuple[str, list[tuple[Setting
     return out
 
 
-def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows: Iterable[SettingRow]) -> WorkspaceConfig:
+def _placed_on_target(source: GeometryConfig, target: GeometryConfig, changes: dict) -> dict:
+    """The geometry *changes* for a photo that stands another way up than *source*: its crop, Fine
+    Rotation, Tilt and Swing go to the same part of the scan, not of the screen."""
+    after = replace(target, **{f: changes[f] for f in ("flip_horizontal", "flip_vertical") if f in changes})
+    placed = {"crop_rect", "crop_detect_key", "fine_rotation", "converge_v", "converge_h"} & changes.keys()
+    by_hand = source.rotated_by_hand or target.rotated_by_hand
+    if source.crop_from_auto and (by_hand or source.crop_detect_key != autocrop_detection_key(source)):
+        placed -= {"crop_rect", "crop_detect_key"}  # its key says where it fits; elsewhere Auto Crop looks again
+    if "rotation" in changes or after.rotation == source.rotation or not placed:
+        return changes
+    skew = {"converge_v", "converge_h"}
+    if skew & placed:  # a quarter-turn swaps the two, so the one not chosen comes along with the target's value
+        own, _ = match_orientation(target, None, source)
+        source = replace(source, **{f: getattr(own, f) for f in skew - placed})
+        placed |= skew
+    moved, _ = match_orientation(source, None, after)
+    return {**changes, **{f: getattr(moved, f) for f in placed}}
+
+
+# The settings that decide a frame's brightness: what they print depends on the tone version.
+_BRIGHTNESS_FIELDS = frozenset({"density", "auto_exposure"})
+
+
+def apply_selected_fields(
+    source: WorkspaceConfig, target: WorkspaceConfig, rows: Iterable[SettingRow], by_hand: bool = True
+) -> WorkspaceConfig:
     """Overlay only the chosen rows' fields from source onto target (one replace
     per section). Fields not listed — per-frame bounds, dust spots, heal strokes,
-    masks — stay the target's own, and so does a camera RAW's fade white."""
+    masks — stay the target's own, and so does a camera RAW's fade white.
+    *by_hand*: a chosen Rotation counts as a turn by hand, and Print Density brings its tone version;
+    settings carried to a new photo do neither."""
     rows = list(rows)
     by_section: dict[str, dict] = {}
     for row in rows:
@@ -695,12 +801,21 @@ def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows
     out = with_film_fields(out, by_section.get("process", {}))
     # A crop rect arrives with its own Auto flag; Auto Crop alone switches through with_auto_crop.
     geometry = by_section.get("geometry", {})
+    if geometry:
+        geometry = by_section["geometry"] = _placed_on_target(source.geometry, target.geometry, geometry)
+    if "rotation" in geometry and by_hand:
+        geometry["rotated_by_hand"] = True
+    exposure = by_section.get("exposure", {})
+    if by_hand and _BRIGHTNESS_FIELDS & exposure.keys():
+        exposure["tone_version"] = source.exposure.tone_version  # or the same settings print lighter or darker
     if "crop_rect" in geometry:
         geometry["crop_from_auto"] = source.geometry.crop_from_auto
     elif "crop_from_auto" in geometry:
         out = with_auto_crop_field(out, geometry)
     for section, changes in by_section.items():
         out = replace(out, **{section: replace(getattr(out, section), **changes)})
+    if "crop_rect" in geometry and out.geometry.crop_from_auto and orients_on_arm(out.geometry):
+        out = replace(out, geometry=replace(out.geometry, crop_detect_key=""))  # looked at once its own crop is found
     if any(f in BOUNDS_INPUT_FIELDS for row in rows for f in row.fields):
         out = replace(out, process=replace(out.process, **invalidate_local_bounds(out.process)))
     return out
@@ -708,17 +823,21 @@ def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows
 
 def selected_flat_dict(cfg: WorkspaceConfig, rows: Iterable[SettingRow]) -> dict[str, Any]:
     """Flat dict of the chosen rows' fields (flat keys are field names). A row's
-    fields travel as a unit, default-valued ones included; a crop rect brings its Auto flag."""
+    fields travel as a unit, default-valued ones included; a crop rect brings its Auto flag, and
+    the brightness its tone version."""
     flat = {f: getattr(getattr(cfg, r.section), f) for r in rows for f in r.fields}
     if "crop_rect" in flat:
         flat["crop_from_auto"] = cfg.geometry.crop_from_auto
+    if _BRIGHTNESS_FIELDS & flat.keys():
+        flat["tone_version"] = cfg.exposure.tone_version
     return flat
 
 
 def preset_config(data: Mapping[str, Any]) -> WorkspaceConfig:
     """A preset's stored fields over defaults, so pickers show the preset's own
-    values rather than the current image's."""
+    values rather than the current image's. One without a tone version is older than it."""
     base = WorkspaceConfig().to_dict()
+    del base["tone_version"]
     base.update(preset_fields(data))
     return WorkspaceConfig.from_flat_dict(base)
 
@@ -742,7 +861,7 @@ def preset_summary(data: Mapping[str, Any]) -> str:
     deliberately store a default value. Unknown keys are skipped."""
     lines = []
     for title, rows in CATALOG:
-        labels = [r.label for r in rows if any(f in data for f in r.fields)]
+        labels = [tr(r.label) for r in rows if any(f in data for f in r.fields)]
         if labels:
-            lines.append(f"{title}: {', '.join(labels)}")
+            lines.append(f"{tr(title)}: {', '.join(labels)}")
     return "\n".join(lines)
