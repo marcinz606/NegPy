@@ -15,6 +15,9 @@ from negpy.desktop.view.main_window import _STRIP_DEFAULT_SPLIT, MainWindow, _st
 from negpy.desktop.view.shortcut_registry import display_key
 from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, INFO_LINE_HEIGHT
 from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH
+from negpy.domain.models import WorkspaceConfig
+from negpy.features.process.logic import FilmReading
+from negpy.features.process.models import ProcessMode
 from negpy.infrastructure.storage.repository import StorageRepository
 
 
@@ -269,3 +272,26 @@ def test_an_opened_frame_turns_the_panel_to_the_last_frame_page_unless_it_is_hid
         win.file_browser.frame_opened.emit()
         assert panel.active_group_key() == group and win.drawer.isVisible() is shown
     assert panel._tab_keys[panel._active_index] == "geometry"
+
+
+def test_a_film_reading_says_what_it_set_with_undo_beside_it(win):
+    controller, state, session, hud = win.controller, win.state, win.controller.session, win.canvas.hud
+    try:
+        hud.clear_message(hud.message.text())
+        state.uploaded_files = [{"name": "a.tif", "path": "/scans/a.tif", "hash": "a"}]
+        state.selected_file_idx, state.selected_indices = 0, [0]
+        state.current_file_path, state.current_file_hash = "/scans/a.tif", "a"
+        session.asset_model.refresh()
+        controller._store_film(FilmReading(ProcessMode.E6, False, True))
+        assert state.config.process.process_mode == ProcessMode.E6
+        assert hud.message.text() == "This looks like slide film. Film Mode was set to Slide."
+        assert hud.message.isVisible() and hud.undo_button.isVisible()
+        hud.undo_button.click()
+        assert state.config.process.process_mode == ProcessMode.C41 and not hud.undo_button.isVisible()
+    finally:
+        state.config, state.max_history_index, state.undo_index = WorkspaceConfig(), 0, 0
+        state.uploaded_files, state.selected_file_idx, state.selected_indices = [], -1, []
+        state.current_file_path = state.current_file_hash = None
+        session.asset_model.refresh()
+        hud.withdraw_undo()
+        hud.clear_message(hud.message.text())

@@ -22,7 +22,8 @@ from negpy.domain.models import (
 )
 from negpy.features.geometry.models import crops_frame, may_auto_orient, with_auto_crop
 from negpy.features.geometry.orient import orient_model_available, orient_turns_for_linear
-from negpy.features.process.models import ProcessMode, with_process_mode
+from negpy.features.process.logic import FilmReading
+from negpy.features.process.models import with_process_mode
 from negpy.infrastructure.loaders.source_kind import with_ice_default, with_scanner_positive_default
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
@@ -115,8 +116,8 @@ def expand_inputs(paths: tuple[str, ...]) -> tuple[List[str], List[str]]:
     return scans, missing
 
 
-def _detect_film(path: str) -> Optional[tuple[ProcessMode, bool]]:
-    """(Film Mode, source is color film) measured from the scan, or None when it does not decode."""
+def _detect_film(path: str) -> Optional[FilmReading]:
+    """The film measured from the scan, or None when it does not decode."""
     from negpy.features.process.logic import detect_process_and_source
     from negpy.services.rendering.preview_manager import PreviewManager
 
@@ -127,7 +128,7 @@ def _detect_film(path: str) -> Optional[tuple[ProcessMode, bool]]:
 def render_config(
     saved: Optional[WorkspaceConfig],
     recipe: LaunchRecipe,
-    detect: Callable[[], Optional[tuple[ProcessMode, bool]]],
+    detect: Callable[[], Optional[FilmReading]],
     path: str = "",
     orient: Optional[Callable[[WorkspaceConfig], int]] = None,
     upright: Optional[int] = None,
@@ -141,10 +142,9 @@ def render_config(
     if config.process.source_color is None:
         film = detect()
         if film is not None:
-            detected, source_color = film
-            config = replace(config, process=replace(config.process, source_color=source_color))
+            config = replace(config, process=replace(config.process, source_color=film.source_color))
             if recipe.film_mode == FILM_MODE_AUTO:
-                mode = detected
+                mode = film.mode
     if saved is None and mode is not None:
         config = with_scanner_positive_default(with_process_mode(config, mode), path)
     if saved is None and upright:

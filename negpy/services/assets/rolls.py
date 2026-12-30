@@ -1028,6 +1028,22 @@ def set_roll_defaults(repo: Any, roll_id: str, **fields: Any) -> None:
     _write(repo, store)
 
 
+def mark_film_read(repo: Any, roll_id: str, mode: str = "") -> None:
+    """A frame of this roll surely showed its film: no later reading sets the roll's Film Mode. A frame with no edit,
+    or a reset one, starts from *mode* when the roll has no Film Mode of its own. No-op for an unknown id."""
+    store = _read(repo)
+    entry = store.get(roll_id)
+    if entry is None or entry.get("film_read") == str(mode):
+        return
+    entry["film_read"] = str(mode)
+    _write(repo, store)
+
+
+def film_read(repo: Any, roll_id: str) -> Optional[str]:
+    """The *mode* mark_film_read stored, None for a roll whose film was not read."""
+    return (roll_for_id(repo, roll_id) or {}).get("film_read")
+
+
 def set_roll_crossover_source(repo: Any, roll_id: str, name: str, table: Any) -> None:
     """Records the frame *name* whose crossover *table* Share Crossover gave the roll. No-op for an unknown id."""
     store = _read(repo)
@@ -1068,7 +1084,7 @@ def restore_roll_fields(repo: Any, roll_id: str, snapshot: Dict[str, Any]) -> No
 
 
 def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collection[str]) -> None:
-    """Give roll *to_id* the roll-level settings of *from_id* (its defaults and frame seed) and the
+    """Give roll *to_id* the roll-level settings of *from_id* (its defaults, frame seed and film read) and the
     card locks of *file_hashes* (unforked), in one write. A lock keeps a frame's own value against
     the copied defaults. Scenes, forks and the baseline stay behind. No-op for an unknown id."""
     store = _read(repo)
@@ -1078,6 +1094,8 @@ def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collect
     for key in ("defaults", "frame_seed"):
         if source.get(key):
             target[key] = copy.deepcopy(source[key])
+    if "film_read" in source:
+        target["film_read"] = source["film_read"]
     locks = {h: list(cards) for h, cards in source.get("frame_overrides", {}).items() if h in file_hashes and cards}
     if locks:
         target["frame_overrides"] = locks

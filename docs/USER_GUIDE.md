@@ -76,6 +76,8 @@ Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on
 
 A new frame gets the roll's film type, and the crop, print stock and Lab settings of the last frame you edited. The look (brightness, color, dodge and burn, toning) starts clean. **Preferences → Frames & Edits → Persistent Settings…** sets what carries. Optics, Recovery, the sensor profile and Hue Trim carry to camera RAW frames only.
 
+In a new roll, the first frame that clearly shows slide film or a color negative sets the Film Mode of the whole roll. The line under the photo says so, and **Undo** takes it back. A roll with an edited frame or a Film Mode of its own never changes. In no roll, NegPy checks each frame as you open it.
+
 **Reset Settings** returns a frame to the defaults. It does not change the scanning choices on the **Setup** card.
 
 ### Viewing

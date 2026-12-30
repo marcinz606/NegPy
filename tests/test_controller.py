@@ -15,7 +15,7 @@ from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from negpy.desktop.controller import AppController, BackgroundBaseline
+from negpy.desktop.controller import AppController, BackgroundBaseline, _capture_import_key, _PendingCaptureImport
 from negpy.desktop.session import DesktopSessionManager, AppState, ToolMode
 from negpy.desktop.workers.export import ExportTask, resolve_export_target_path
 from negpy.services.rendering.image_processor import ArmedCrop, MeterBox
@@ -2938,6 +2938,7 @@ class TestAppController(unittest.TestCase):
         self.controller.request_render.assert_called_once_with()
 
     def test_the_measured_source_fact_is_stored_and_keeps_the_saved_mode(self):
+        from negpy.features.process.logic import FilmReading
         from negpy.features.process.models import ProcessMode
 
         self.controller.request_render = MagicMock()
@@ -2946,11 +2947,72 @@ class TestAppController(unittest.TestCase):
         state.config = replace(state.config, process=replace(state.config.process, process_mode=ProcessMode.BW))
         state.is_dirty = False
 
-        self.controller._on_preview_loaded("dummy.dng", object(), (10, 20), "", None, "", None, None, None, True)
+        self.controller._on_preview_loaded(
+            "dummy.dng", object(), (10, 20), "", None, "", None, None, None, FilmReading(ProcessMode.C41, True)
+        )
 
         self.assertIs(state.config.process.source_color, True)
         self.assertEqual(state.config.process.process_mode, ProcessMode.BW)
         self.assertTrue(state.is_dirty)
+
+    def _open_a_frame(self, steps: int = 0):
+        state = self.controller.state
+        state.uploaded_files = [{"name": "dummy.dng", "path": "dummy.dng", "hash": "h1"}]
+        state.selected_file_idx, state.current_file_hash, state.max_history_index = 0, "h1", steps
+
+    def _load_a_sure_slide(self, sure: bool = True, mode: str = "Transparency"):
+        from negpy.features.process.logic import FilmReading
+        from negpy.features.process.models import ProcessMode
+
+        self.controller.request_render = MagicMock()
+        self.controller.session.last_batch = None
+        self.controller._requested_file_path = "dummy.dng"
+        film = FilmReading(ProcessMode(mode), True, sure)
+        self.controller._on_preview_loaded("dummy.dng", object(), (10, 20), "", None, "", None, None, None, film)
+
+    def test_a_sure_reading_sets_the_film_mode_before_the_first_render(self):
+        from negpy.features.process.models import ProcessMode
+
+        state = self.controller.state
+        self._open_a_frame()
+        self._load_a_sure_slide(False)
+        self.assertEqual(state.config.process.process_mode, ProcessMode.C41)
+        seen = []
+        self.controller.preview_loaded.connect(lambda: seen.append(state.config.process.process_mode))
+        self._load_a_sure_slide()
+        self.assertEqual(seen, [ProcessMode.E6])
+        self.controller.request_render.assert_called_once_with()
+
+    def test_a_film_is_read_until_the_frame_has_an_edit_or_a_mode(self):
+        from negpy.features.process.models import ProcessMode
+
+        tasks = []
+        self.controller.preview_load_requested.connect(tasks.append)
+        state = self.controller.state
+        state.config = replace(state.config, process=replace(state.config.process, source_color=True))
+        for steps, asks in ((0, True), (1, False)):
+            self._open_a_frame(steps)
+            self.controller.load_file("dummy.dng")
+            self.assertEqual((tasks[-1].detect_film, tasks[-1].detect_source), (asks, False))
+        self._load_a_sure_slide()
+        self.assertEqual(state.config.process.process_mode, ProcessMode.C41)  # edited since the load began
+
+    def test_a_scan_that_was_told_its_film_is_not_read_again(self):
+        from negpy.features.process.models import ProcessMode
+
+        tasks = []
+        self.controller.preview_load_requested.connect(tasks.append)
+        self._open_a_frame()
+        self.controller.state.active_roll_id = "r1"
+        with patch.object(self.controller, "_open_frame_roll", return_value="r1"), patch("negpy.desktop.controller.rolls") as store:
+            store.film_read.return_value = None
+            self.controller.load_file("dummy.dng")
+            store.mark_film_read.assert_not_called()
+            self.assertTrue(tasks[-1].detect_film)
+            for told, marks in (({}, 0), ({"process_mode": ProcessMode.BW}, 1), ({"detect_mode": True}, 2)):
+                self.controller._pending_capture_imports[_capture_import_key("dummy.dng")] = _PendingCaptureImport(**told)
+                self.controller.load_file("dummy.dng")
+                self.assertEqual(store.mark_film_read.call_args_list, [call(self.controller.session.repo, "r1")] * marks)
 
     def test_the_decode_orientation_reaches_the_render_for_the_flat_field(self):
         import numpy as np

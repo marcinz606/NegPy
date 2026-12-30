@@ -17,7 +17,10 @@ import pytest
 from test_ahd_parity import write_cfa_dng
 from xtrans_cfa import XTRANS_CFA, write_xtrans_dng
 
+from negpy.features.hdr.models import HdrConfig
 from negpy.features.rgbscan.models import RgbScanConfig
+from negpy.features.stitch.models import StitchConfig
+from negpy.features.process.logic import FilmReading
 from negpy.features.process.models import ProcessMode
 
 
@@ -41,7 +44,7 @@ def test_detect_mode_camera_wb_redecodes_no_wb(qapp):
     worker = PreviewLoadWorker(service)
 
     camera_wb_buf = np.ones((4, 4, 3), dtype=np.float32)
-    with patch("negpy.features.process.logic.detect_process_and_source", return_value=(ProcessMode.C41, True)) as dpm:
+    with patch("negpy.features.process.logic.detect_process_and_source", return_value=FilmReading(ProcessMode.C41, True)) as dpm:
         result = worker._detect(_task(use_camera_wb=True), camera_wb_buf)
 
     assert result == (ProcessMode.C41, None)
@@ -59,7 +62,7 @@ def test_detect_mode_no_wb_uses_existing_buffer(qapp):
     worker = PreviewLoadWorker(service)
 
     no_wb_buf = np.ones((4, 4, 3), dtype=np.float32)
-    with patch("negpy.features.process.logic.detect_process_and_source", return_value=(ProcessMode.BW, False)) as dpm:
+    with patch("negpy.features.process.logic.detect_process_and_source", return_value=FilmReading(ProcessMode.BW, False)) as dpm:
         result = worker._detect(_task(use_camera_wb=False), no_wb_buf)
 
     assert result == (ProcessMode.BW, None)
@@ -109,7 +112,7 @@ def test_automatic_import_returns_classifier_result_from_public_process(qapp):
         detect_mode=True,
     )
 
-    with patch("negpy.features.process.logic.detect_process_and_source", return_value=(ProcessMode.E6, True)) as dpm:
+    with patch("negpy.features.process.logic.detect_process_and_source", return_value=FilmReading(ProcessMode.E6, True)) as dpm:
         worker.process(task)
 
     dpm.assert_called_once_with(raw)
@@ -123,8 +126,42 @@ def test_a_source_only_task_returns_the_fact_and_no_mode(qapp):
     worker = PreviewLoadWorker(MagicMock())
     task = PreviewLoadTask(file_path="a.ARW", workspace_color_space="Adobe RGB", use_camera_wb=False, detect_source=True)
 
-    with patch("negpy.features.process.logic.detect_process_and_source", return_value=(ProcessMode.BW, True)):
-        assert worker._detect(task, np.ones((4, 4, 3), dtype=np.float32)) == ("", True)
+    with patch("negpy.features.process.logic.detect_process_and_source", return_value=FilmReading(ProcessMode.BW, True)):
+        assert worker._detect(task, np.ones((4, 4, 3), dtype=np.float32)) == ("", FilmReading(ProcessMode.BW, True))
+
+
+@pytest.mark.parametrize("camera_wb, measured", [(False, False), (True, True), (True, False)])
+def test_a_slide_check_never_reads_the_file_twice(qapp, camera_wb, measured):
+    from negpy.desktop.workers.render import PreviewLoadTask, PreviewLoadWorker
+
+    service, slide = MagicMock(), FilmReading(ProcessMode.E6, True, True)
+    worker = PreviewLoadWorker(service)
+    task = PreviewLoadTask(file_path="a.ARW", workspace_color_space="Adobe RGB", use_camera_wb=camera_wb, detect_film=True)
+    with patch("negpy.features.process.logic.detect_process_and_source", return_value=slide):
+        got = worker._detect(task, np.ones((4, 4, 3), dtype=np.float32), slide if measured else None)
+    assert got == ("", None if camera_wb and not measured else slide)
+    service.decode_for_detection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "loader, merge",
+    [
+        ("load_linear_preview_rgb", {"rgbscan": RgbScanConfig(enabled=True, green_path="g.ARW", blue_path="b.ARW")}),
+        ("load_linear_preview_stitch", {"stitch": StitchConfig(stitch_enabled=True, stitch_paths=("b.ARW",))}),
+        ("load_linear_preview_hdr", {"hdr": HdrConfig(hdr_enabled=True, hdr_paths=("b.ARW",))}),
+    ],
+)
+def test_a_merged_photo_brings_its_reading_too(qapp, loader, merge):
+    from negpy.desktop.workers.render import PreviewLoadTask, PreviewLoadWorker
+
+    service, slide = MagicMock(), FilmReading(ProcessMode.E6, True, True)
+    getattr(service, loader).return_value = (np.ones((4, 4, 3), dtype=np.float32), (4, 4), {})
+    worker, finished = PreviewLoadWorker(service), []
+    worker.finished.connect(lambda *args: finished.append(args))
+    task = PreviewLoadTask(file_path="a.ARW", workspace_color_space="Adobe RGB", use_camera_wb=False, detect_film=True, **merge)
+    with patch("negpy.features.process.logic.detect_process_and_source", return_value=slide):
+        worker.process(task)
+    assert finished[0][9] == slide._replace(sure="rgbscan" not in merge), "a triplet's own exposures set its balance"
 
 
 def test_vram_capped_emits_when_metadata_flags_it(qapp):
@@ -239,18 +276,22 @@ def test_the_decode_orientation_rides_out_with_the_loaded_preview(qapp):
 
 
 def _film_raw(path, film: str, sensor: str, black: tuple = (256,)) -> None:
-    """A raw of masked color film or of B&W film, with a white balance that hides the mask."""
+    """A raw of masked color film, of B&W film or of a slide, with a white balance that hides the mask."""
     rng = np.random.default_rng(3)
     h, w = 1200, 1800
     scene = rng.uniform(0.2, 1.0, size=(h // 60, w // 60, 1 if film == "bw" else 3)).repeat(60, 0).repeat(60, 1)
-    rgb = scene * ((0.5, 0.5, 0.5) if film == "bw" else (0.9, 0.45, 0.3))
+    if film == "slide":
+        light = scene[..., :1]
+        rgb = 10 ** (2.75 * (light - 1.0)) * (1.0 - 0.9 * (1.0 - scene) * (1.0 - light))  # its whites are neutral
+    else:
+        rgb = scene * ((0.5, 0.5, 0.5) if film == "bw" else (0.9, 0.45, 0.2))
     cfa = XTRANS_CFA if sensor == "xtrans" else np.array([[0, 1], [1, 2]])
     colors = np.tile(cfa, (h // len(cfa), w // len(cfa)))
     mosaic = (256 + 15000 * np.take_along_axis(rgb, colors[..., None], 2)[..., 0]).astype(np.uint16)
     if sensor == "xtrans":
-        write_xtrans_dng(path, mosaic, neutral=(0.9, 0.45, 0.3))
+        write_xtrans_dng(path, mosaic, neutral=(0.9, 0.45, 0.2))
     else:
-        write_cfa_dng(path, mosaic, (0, 1, 1, 2), black=black, neutral=(0.9, 0.45, 0.3))
+        write_cfa_dng(path, mosaic, (0, 1, 1, 2), black=black, neutral=(0.9, 0.45, 0.2))
 
 
 def _load(manager, path, **settings):
@@ -270,11 +311,13 @@ def _load(manager, path, **settings):
         }
     )
     worker.process(task)
-    return finished[0][5], finished[0][9]
+    film = finished[0][9]
+    assert finished[0][5] == film.mode
+    return film
 
 
 @pytest.mark.parametrize("sensor", ["bayer", "xtrans"])
-@pytest.mark.parametrize("film", ["c41", "bw"])
+@pytest.mark.parametrize("film", ["c41", "bw", "slide"])
 @pytest.mark.parametrize("settings", [{}, {"use_splash": False}, {"full_resolution": True}, {"demosaic": "AHD"}, {"highlight_mode": 2}])
 def test_a_camera_wb_load_detects_the_film_without_a_second_read(tmp_path, qapp, sensor, film, settings):
     from negpy.features.process.logic import detect_process_and_source
@@ -283,7 +326,8 @@ def test_a_camera_wb_load_detects_the_film_without_a_second_read(tmp_path, qapp,
     path = tmp_path / "f.dng"
     _film_raw(path, film, sensor)
     want = detect_process_and_source(PreviewManager().decode_for_detection(str(path)))
-    assert want == ((ProcessMode.BW, False) if film == "bw" else (ProcessMode.C41, True))
+    read = {"bw": (ProcessMode.BW, False), "c41": (ProcessMode.C41, True, True), "slide": (ProcessMode.E6, True, True)}
+    assert want == FilmReading(*read[film])
     manager = PreviewManager()
     with patch.object(manager, "decode_for_detection") as second_read:
         assert _load(manager, path, **settings) == want
@@ -298,7 +342,7 @@ def test_a_raw_only_libraw_can_decode_is_read_again(tmp_path, qapp):
     _film_raw(path, "c41", "bayer", black=(200, 260, 310, 290))
     manager = PreviewManager()
     with patch.object(manager, "decode_for_detection", wraps=manager.decode_for_detection) as second_read:
-        assert _load(manager, path) == (ProcessMode.C41, True)
+        assert _load(manager, path) == FilmReading(ProcessMode.C41, True, True)
     second_read.assert_called_once_with(str(path))
 
 
@@ -312,7 +356,7 @@ def test_a_failed_measurement_leaves_the_load_and_the_second_read(tmp_path, qapp
         patch.object(pm, "fast_neutral_samples", side_effect=ValueError),
         patch.object(manager, "decode_for_detection", wraps=manager.decode_for_detection) as second_read,
     ):
-        assert _load(manager, path) == (ProcessMode.BW, False)
+        assert _load(manager, path) == FilmReading(ProcessMode.BW, False)
     second_read.assert_called_once_with(str(path))
 
 
@@ -324,7 +368,7 @@ def test_only_a_camera_wb_load_measures_the_film(tmp_path, balance, measured):
     path = tmp_path / "f.dng"
     _film_raw(path, "c41", "bayer")
     _, _, meta = PreviewManager().load_linear_preview(str(path), "Adobe RGB", balance[0], bake_camera_wb=balance[1])
-    assert meta["film"] == ((ProcessMode.C41, True) if measured else None)
+    assert meta["film"] == (FilmReading(ProcessMode.C41, True, True) if measured else None)
 
 
 def test_the_film_is_measured_to_the_white_level_of_the_camera(tmp_path):

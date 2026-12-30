@@ -3,7 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint
+import pytest
+from PyQt6.QtCore import QPoint, QRect
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QWidget
 
@@ -325,6 +326,56 @@ def test_undo_is_offered_beside_a_batch_message_and_withdrawn_on_click(qapp):
     hud.undo_button.click()
     assert fired == [True]
     assert not hud.undo_button.isVisibleTo(hud)
+
+
+@pytest.mark.parametrize(
+    "ground", ["canvas_bg_black", "canvas_bg_dark_grey", "canvas_bg_mid_grey", "canvas_bg_light_grey", "canvas_bg_white"]
+)
+@pytest.mark.parametrize("name", ["abort_button", "undo_button"])
+def test_a_button_under_the_pointer_stands_out_on_every_background(qapp, ground, name):
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QStyle, QStyleOptionButton
+
+    from negpy.desktop.view.styles.templates import contrast
+
+    hud, ground = _hud(), getattr(THEME, ground)
+    hud.set_ground(ground)
+    button = getattr(hud, name)
+    button.ensurePolished()
+
+    def fill(under):
+        option = QStyleOptionButton()
+        option.initFrom(button)
+        option.rect = QRect(0, 0, 40, 20)
+        option.state |= QStyle.StateFlag.State_Enabled
+        if under:
+            option.state |= QStyle.StateFlag.State_MouseOver
+        image = QImage(40, 20, QImage.Format.Format_RGB32)
+        image.fill(QColor(ground))
+        painter = QPainter(image)
+        button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, button)
+        painter.end()
+        return image.pixelColor(4, 10).name()
+
+    assert contrast(fill(True), ground) >= 1.2 and contrast(fill(True), fill(False)) >= 1.2
+
+
+@pytest.mark.parametrize("inset", [0, 5, 12])
+def test_the_middle_centers_on_the_line_whatever_its_right_margin(qapp, inset):
+    hud = _hud(1400)
+    hud.update_info("1 / 3   A.tif", "Digital (Adobe RGB)   Print Density 0.96")
+    hud.showMessage("This looks like slide film. The roll was set to Slide.", 8000)
+    hud.offer_undo()
+    hud.set_right_inset(inset)
+    hud.ensurePolished()
+    hud._row.activate()
+    middle = (hud.message.geometry().left() + hud.undo_button.geometry().right() + 1) / 2
+    assert abs(middle - hud.width() / 2) <= 1
+    hud.withdraw_undo()
+    hud.clear_message(hud.message.text())
+    assert hud._centering.sizeHint().width() == 0, "with nothing in the middle the sides get all of the line"
+    hud._row.activate()
+    assert hud.lbl_right.geometry().right() + 1 == hud.width() - inset
 
 
 def test_the_strip_fills_with_the_canvas_background_and_its_text_reads_on_it(qapp):

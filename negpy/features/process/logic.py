@@ -3,7 +3,7 @@ Pure heuristics for auto-detecting the film process mode (C41 / B&W / E-6)
 from a raw linear scan, before any inversion or normalization.
 """
 
-from typing import Optional, Sequence
+from typing import NamedTuple, Optional, Sequence
 
 import negpy_core
 import numpy as np
@@ -197,8 +197,20 @@ _CHROMA_BLOCK = 4  # block edge in analysis pixels: averages out sensor noise, k
 _CHROMA_LO, _CHROMA_HI = 0.003, 0.97  # a block with a pixel outside this in any channel is noise or clipped
 _CHROMA_MIN_SHARE = 0.1  # usable blocks needed, as a share of all blocks
 _C41_ORANGE_THRESHOLD = 1.5  # red-over-blue cast above this -> orange mask (C41)
+_MASK_GREEN = 1.7  # green over blue in the clearest film of an orange mask; yellowed paper stays below
 _PURPLE_G_DEFICIT = 0.05  # min absolute linear deficit: (R+B)/2 - G (purple mask)
 _PURPLE_RB_BALANCE = 1.05  # min(R,B)/G must exceed this (both R and B above G)
+_SLIDE_MIN_RANGE = 1.35  # density a scan without a mask must span to be surely a slide: negatives whose mask a scanner removed span less
+_NEGATIVE_MAX_RANGE = 1.2  # density a scan with a mask may span to be surely a negative: warm slides, which look masked, span more
+_HOLDER_LIGHT = 0.04  # a line this dark against the scan's light is the film holder, not film
+
+
+class FilmReading(NamedTuple):
+    """What a scan says about its film."""
+
+    mode: ProcessMode
+    source_color: bool  # color film, as against silver
+    sure: bool = False  # `mode` alone also takes a negative whose mask the scanner removed for a slide, and a warm slide for a negative
 
 
 def detection_window(height: int, width: int) -> tuple[slice, slice]:
@@ -228,19 +240,19 @@ def detect_source_color(raw: Optional[ImageBuffer]) -> bool:
     return detect_process_and_source(raw)[1]
 
 
-def detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, bool]:
-    """(process mode, source is color film) from one pass of the scan stats; invalid input reads as C41."""
+def detect_process_and_source(raw: Optional[ImageBuffer]) -> FilmReading:
+    """The film from one pass of the scan stats; invalid input reads as C41."""
     if raw is None or raw.ndim != 3 or raw.shape[2] < 3:
-        return ProcessMode.C41, True
+        return FilmReading(ProcessMode.C41, True)
     return classify_film(raw[detection_window(*raw.shape[:2])])
 
 
-def classify_film(samples: ImageBuffer) -> tuple[ProcessMode, bool]:
+def classify_film(samples: ImageBuffer) -> FilmReading:
     """`detect_process_and_source` from the pixels `detection_window` picks."""
     img = samples[:, :, :3].astype(np.float32)
     img = np.clip(np.nan_to_num(img, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
     if img.size == 0:
-        return ProcessMode.C41, True
+        return FilmReading(ProcessMode.C41, True)
 
     min_corr, (r_mean, b_mean, r_p25, b_p25, r_p98, g_p98, b_p98) = negpy_core.process_mode_stats(np.ascontiguousarray(img))
 
@@ -261,5 +273,21 @@ def classify_film(samples: ImageBuffer) -> tuple[ProcessMode, bool]:
     # Channel correlation falls on a flat or clipped B&W frame, so it decides only without a spread.
     # A gray scene on masked color film still reads B&W for the mode, but its source stays color.
     if monochrome:
-        return ProcessMode.BW, masked
-    return (ProcessMode.C41 if masked else ProcessMode.E6), True
+        return FilmReading(ProcessMode.BW, masked)
+    span = _picture_range(img.mean(axis=2))
+    if masked:
+        # An orange mask holds back blue in the clearest film too. A faded slide or print is only red there.
+        orange = r_p98 > _C41_ORANGE_THRESHOLD * b_p98 and g_p98 > _MASK_GREEN * b_p98
+        return FilmReading(ProcessMode.C41, True, orange and span <= _NEGATIVE_MAX_RANGE)
+    return FilmReading(ProcessMode.E6, True, span >= _SLIDE_MIN_RANGE)
+
+
+def _picture_range(gray: np.ndarray) -> float:
+    """The density a scan spans, without the rows and columns at its edges that a film holder covers."""
+    covered = float(np.percentile(gray, 98)) * _HOLDER_LIGHT
+    for axis in (0, 1):
+        open_lines = np.flatnonzero(np.percentile(gray, 90, axis=1 - axis) >= covered)
+        if open_lines.size:
+            gray = gray.take(range(open_lines[0], open_lines[-1] + 1), axis)
+    dark, light = np.percentile(gray, (2, 98))
+    return float(np.log10((light + 1e-6) / (dark + 1e-6)))

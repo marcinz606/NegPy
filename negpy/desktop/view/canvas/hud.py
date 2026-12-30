@@ -5,9 +5,9 @@ from typing import Any, List, Tuple
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QTextLayout, QTextLine
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSpacerItem, QWidget
 
-from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT, bar_inks, contrast, ink_on, labeled_action, with_alpha
+from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT, bar_inks, contrast, ink_on, labeled_action, mix, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.domain.models import ExportResolutionMode
@@ -30,6 +30,8 @@ _SEGMENT_GAP = 4
 # Between two facts in the frame info: em spaces.
 _GAP = "\u2003"
 _ONE_LINE = 1e6
+# A button under the pointer has to stand out from the strip by at least this.
+_HOVER_CONTRAST = 1.2
 # In "old → new" only the new value: a number with an arrow ahead of it in its own entry is the old one.
 _NUMBER = re.compile(rf"[+\-−]?\d[\d.,]*(?![\d.,])(?![^{_GAP}→]*→)")
 
@@ -195,6 +197,9 @@ class CanvasHud(QWidget):
         layout.addWidget(self.message)
         layout.addWidget(self.abort_button)
         layout.addWidget(self.undo_button)
+        # As wide as the two margins differ, so what is in the middle centers on the line.
+        self._centering = QSpacerItem(0, 0)
+        layout.addSpacerItem(self._centering)
         layout.addWidget(self.lbl_right, 1)
 
         self._message_kind = "info"
@@ -222,6 +227,7 @@ class CanvasHud(QWidget):
         margins = self._row.contentsMargins()
         margins.setRight(inset)
         self._row.setContentsMargins(margins)
+        self._sync()
 
     def set_ground(self, ground: str) -> None:
         """The canvas background, which the strip fills with and its text reads against. Its buttons
@@ -231,11 +237,13 @@ class CanvasHud(QWidget):
         for lbl in (self.lbl_left, self.lbl_right):
             lbl.setStyleSheet(side)
         inks = bar_inks(ground)
+        # A bar's hover shade is made to lie on a track. Here it lies on the ground, and on the mid gray the two match.
+        hover = inks.hover if contrast(inks.hover, ground) >= _HOVER_CONTRAST else mix(inks.track, THEME.mark_shadow, 0.25)
         # No vertical padding: the line is lower than a standard button, and padding would clip the text.
         button = (
             f"QPushButton {{ background: {inks.track}; border: 1px solid {inks.track}; border-radius: {THEME.radius_md}px;"
             f" color: {inks.ink}; font-size: {THEME.font_size_base}px; padding: 0 {THEME.space_lg}px; }}"
-            f"QPushButton:hover {{ background: {inks.hover}; border-color: {inks.hover}; }}"
+            f"QPushButton:hover {{ background: {hover}; border-color: {hover}; }}"
             f"QPushButton:focus {{ border-color: {THEME.border_focus}; }}"
             f"QPushButton:disabled {{ color: {inks.off}; }}"
         )
@@ -353,6 +361,9 @@ class CanvasHud(QWidget):
         self.lbl_right.setText(" · ".join(s for s in (right, self._zoom_note) if s))
         middle = any(widget.isVisibleTo(self) for widget in (self.message, self.abort_button, self.undo_button))
         # Equal sides center the message; with none, each side takes the room its text needs.
+        margins = self._row.contentsMargins()
+        self._centering.changeSize(max(0, margins.left() - margins.right()) if middle else 0, 0)
+        self._row.invalidate()
         for label in (self.lbl_left, self.lbl_right):
             self._row.setStretchFactor(label, 1 if middle else max(1, label.sizeHint().width()))
         if (self._done, self._total) != self._shown_progress:

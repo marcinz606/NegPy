@@ -25,6 +25,7 @@ from negpy.desktop.sticky import STICKY_CONFIG_KEY
 from negpy.desktop.session import (
     AppState,
     DesktopSessionManager,
+    FrameBatch,
     ToolMode,
     PRINT_ONLY_TOOLS,
     REVERTIBLE_TOOLS,
@@ -97,6 +98,7 @@ from negpy.desktop.workers.frame_merge import FrameMergeTask, FrameMergeWorker
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, hdr_frame_paths, hdr_hash, hdr_name
 from negpy.features.process.capture_color import apply_camera_matrix, camera_to_working_matrix, lightbox_level, wb_only_cam_xyz
 from negpy.features.process.logic import (
+    FilmReading,
     effective_highlight_reconstruction,
     effective_linear_raw,
     highlight_reconstruction_bakes_wb,
@@ -128,7 +130,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
-from negpy.services.assets.capture_facts import record_capture_facts, scan_process_mode
+from negpy.services.assets.capture_facts import record_capture_facts, scan_film, scan_process_mode
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
@@ -580,6 +582,15 @@ def _first_two(names: List[str]) -> str:
 
 
 _NOTHING_TO_APPLY = tr("Nothing to apply: every card already follows the roll")
+_ROLL_FILM_SET = {
+    ProcessMode.E6: tr("This looks like slide film. The roll was set to Slide."),
+    ProcessMode.C41: tr("This looks like a color negative. The roll was set to Color."),
+}
+_FILM_SET = {
+    ProcessMode.E6: tr("This looks like slide film. Film Mode was set to Slide."),
+    ProcessMode.C41: tr("This looks like a color negative. Film Mode was set to Color."),
+}
+_FILM_SET_MS = 8000  # as long as Undo stands beside it
 # One wording wherever a roll-only feature is reached with no roll open: a grayed panel's
 # hint, a grayed menu's tooltip and a shortcut's status message.
 ROLL_ANALYSIS_NEEDS_A_ROLL = tr("Open or save a roll to use Roll Analysis.")
@@ -932,6 +943,7 @@ class AppController(QObject):
         self._thumbnail_render_pending: set[str] = set()
         # Hashes a pre-emption cut short, retried once the pre-empting batch is done.
         self._thumbnail_render_resume: set[str] = set()
+        self._thumbnail_render_announced = True
         self._stale_seed_pending: list[dict] = []
         # Thumbnail keys of loaded frames that show a first preview: nothing has rendered them yet.
         self._first_previews: set[str] = set()
@@ -2481,8 +2493,8 @@ class AppController(QObject):
         return roll_id
 
     def _seed_roll_modes(self, roll_id: str, source: Optional[str]) -> None:
-        """Half Frame and RGB Scan for a new roll: the open roll's, or the no-roll ones without one,
-        so the frames look the same once it becomes the open roll."""
+        """Half Frame, RGB Scan and the film read for a new roll: the open roll's (copy_roll_settings has its film),
+        or the no-roll ones without one, so the frames look the same once it becomes the open roll."""
         by_roll = dict(self.session.repo.get_global_setting(self._HALF_FRAME_MODE_BY_ROLL_KEY, default=None) or {})
         # With no roll open a frame splits by its own roll; one toggle fits the set only when
         # every frame that can split is a half.
@@ -2494,6 +2506,10 @@ class AppController(QObject):
         )
         self.session.repo.save_global_setting(self._HALF_FRAME_MODE_BY_ROLL_KEY, by_roll)
         self._save_rgb_scan_mode(self.rgb_scan_mode_for_roll(source), roll_id)
+        marks = self.state.loose_film
+        read = {marks[h] for f in self.state.uploaded_files if (h := f.get("hash")) in marks}
+        if source is None and read:
+            rolls.mark_film_read(self.session.repo, roll_id, read.pop() or "" if len(read) == 1 else "")
 
     def save_choice(self, roll_id: Optional[str] = None) -> tuple[str, str]:
         """Whether Save to Folder Roll applies to *roll_id* (default: the open roll, else the frames in
@@ -3653,6 +3669,8 @@ class AppController(QObject):
         if pending_import is not None and pending_import.process_mode is not None:
             self.state.config = with_process_mode(self.state.config, pending_import.process_mode)
             self.state.is_dirty = True
+        if pending_import is not None and (pending_import.process_mode is not None or pending_import.detect_mode):
+            self._end_film_reading()  # the scan was told its film, or reads it by its own rule
         if pending_import is not None and pending_import.linear_raw is not None:
             # The rig's decode for this capture, over the sticky default.
             self.state.config = replace(self.state.config, process=replace(self.state.config.process, linear_raw=pending_import.linear_raw))
@@ -3715,6 +3733,7 @@ class AppController(QObject):
             use_splash=memo is None and not keep_preview,
             detect_mode=pending_import is not None and pending_import.detect_mode,
             detect_source=self.state.config.process.source_color is None,
+            detect_film=self._film_unread(),
             # Whole, not flattened: the worker gates on the same predicates the decode
             # paths use, so a disabled section needs no blanking here.
             rgbscan=rgbscan,
@@ -3811,7 +3830,7 @@ class AppController(QObject):
         cam_matrix: Any = None,
         detect_preview: Any = None,
         generation: Optional[int] = None,
-        source_color: Optional[bool] = None,
+        film: Optional[FilmReading] = None,
     ) -> None:
         for f in self.state.uploaded_files:
             if f["path"] == file_path and f.pop("decode_failed", None) is not None:
@@ -3855,7 +3874,7 @@ class AppController(QObject):
         self.state.current_file_path = file_path
         self.state.source_cs = source_cs
         self._apply_detected_mode(detected_mode)
-        self._store_source_color(source_color)
+        self._store_film(film)
         self._turn_first_look(generation)
         self._fit_unseen_turn()
         self.preview_loaded.emit()
@@ -4048,13 +4067,66 @@ class AppController(QObject):
         if self.state.current_file_path == path:
             self.load_file(path, preserve_zoom=True)
 
-    def _store_source_color(self, source_color: Optional[bool]) -> None:
-        """Store the measured film fact once; it never changes the saved mode."""
-        process = self.state.config.process
-        if source_color is None or process.source_color is not None:
+    def _store_film(self, film: Optional[FilmReading]) -> None:
+        """Store the measured film facts. The first sure reading of a new roll also sets its Film Mode."""
+        if film is None:
             return
-        self.state.config = replace(self.state.config, process=replace(process, source_color=source_color))
-        self.state.is_dirty = True
+        process = self.state.config.process
+        if process.source_color is None:
+            self.state.config = replace(self.state.config, process=replace(process, source_color=film.source_color))
+            self.state.is_dirty = True
+        if film.sure and self._film_unread():
+            self._read_roll_film(film.mode)
+
+    def _film_unread(self) -> bool:
+        """Whether a sure reading of the open frame may set a Film Mode. A roll takes only its first one, whether or
+        not it agrees, so an Undo sticks and a roll of mixed films does not switch back and forth. A search result
+        or a single file does not show the whole roll, so its frames are read once that is open."""
+        state, roll_id, idx = self.state, self._open_frame_roll(), self.state.selected_file_idx
+        asset = state.uploaded_files[idx] if state.current_file_hash and 0 <= idx < len(state.uploaded_files) else {}
+        if not asset or asset.get("process_mode") or roll_id != state.active_roll_id or self._is_edited(asset):
+            return False
+        if roll_id is None:
+            return state.loose_film.get(asset["hash"], "") is not None
+        return rolls.film_read(self.session.repo, roll_id) is None
+
+    def _is_edited(self, asset: dict) -> bool:
+        """Whether *asset* has an edit by hand here, or one kept beside its file."""
+        state, file_hash = self.state, asset["hash"]
+        # The first step of the open frame is stored only when it is left.
+        steps = state.max_history_index if file_hash == state.current_file_hash else self.session.repo.get_max_history_index(file_hash)
+        return steps > 0 or os.path.exists(sidecar_path_for(asset["path"], half=int(asset.get("half") or 0)))
+
+    def _loose_hashes(self) -> List[str]:
+        repo, active = self.session.repo, self.state.active_roll_id
+        return [f["hash"] for f in self.state.uploaded_files if rolls.frame_roll(repo, active, f) is None]
+
+    def _end_film_reading(self) -> None:
+        """The Film Mode is chosen: no later reading sets it on the open frame's roll, or on the frames in no roll beside it."""
+        roll_id = self._open_frame_roll()
+        if roll_id is not None:
+            rolls.mark_film_read(self.session.repo, roll_id)
+        else:
+            self.state.loose_film |= dict.fromkeys(self._loose_hashes())
+
+    def _read_roll_film(self, mode: ProcessMode) -> None:
+        """Film Mode *mode* for the open frame's roll, unless somebody already chose one there or edited a frame."""
+        roll_id, right = self._open_frame_roll(), mode == self.state.config.process.process_mode
+        chosen = self._film_chosen(roll_id)
+        if roll_id is not None:
+            rolls.mark_film_read(self.session.repo, roll_id, mode if right and not chosen else "")
+        if not right and not chosen:
+            self._set_read_film(mode, roll_id)
+
+    def _film_chosen(self, roll_id: Optional[str]) -> bool:
+        """Whether the open frame, or its roll, has its Film Mode from more than the last roll."""
+        repo, state = self.session.repo, self.state
+        if scan_film(repo, state.current_file_path or "")[0] is not None:
+            return True
+        if roll_id is None:
+            return False
+        locked = rolls.frame_override_cards(repo, roll_id, rolls.unforked_hash(state.current_file_hash))
+        return "film" in locked or "process_mode" in rolls.roll_defaults(repo, roll_id) or any(map(self._is_edited, state.uploaded_files))
 
     def toggle_hq_preview(self) -> None:
         # Resolution is in the memo key: every entry is now a permanent miss holding a
@@ -5784,7 +5856,7 @@ class AppController(QObject):
             self.state.stale_thumbnails |= keys
             self.session.asset_model.refresh_thumbnails(keys)
 
-    def refresh_thumbnails_for(self, hashes: list[str]) -> None:
+    def refresh_thumbnails_for(self, hashes: list[str], announce: bool = True) -> None:
         """Re-render the filmstrip thumbnails of frames a bulk settings write touched
         without opening them. Runs off the shared batch lane so it never blocks Export
         or another user-triggered batch, and never pops the batch progress dialog for
@@ -5793,16 +5865,17 @@ class AppController(QObject):
         instead of being dropped — otherwise a bulk write landing during, say, Batch
         Analysis's own pre-emption window would be lost outright. A request under system
         memory pressure is retried later instead of growing this refresh's own preview
-        cache on top of it."""
+        cache on top of it. *announce* False leaves the message of the change that asked for it."""
         wanted = set(hashes)
         if not wanted:
             return
         if self._thumbnail_render_running:
             self._thumbnail_render_resume |= wanted
+            self._thumbnail_render_announced &= announce
             return
         available = available_system_memory_bytes()
         if available is not None and available < MIN_RAM_RESERVE_BYTES:
-            QTimer.singleShot(_THUMBNAIL_REFRESH_MEMORY_RETRY_MS, lambda: self.refresh_thumbnails_for(list(wanted)))
+            QTimer.singleShot(_THUMBNAIL_REFRESH_MEMORY_RETRY_MS, lambda: self.refresh_thumbnails_for(list(wanted), announce))
             return
         seen_keys: set[str] = set()
         frames: list[ThumbnailRenderInput] = []
@@ -5834,10 +5907,12 @@ class AppController(QObject):
 
         self._thumbnail_render_generation += 1
         self._thumbnail_render_running = True
+        self._thumbnail_render_announced = announce
         self._thumbnail_render_timing = [0.0, 0.0, 0]
         self._thumbnail_render_pending = {f.file_info.get("hash") for f in frames}
         self.thumbnail_refresh_state_changed.emit(True)
-        self.set_status(tr("Updating {value}…", value=count_of(len(frames), "thumbnail")))
+        if announce:
+            self.set_status(tr("Updating {value}…", value=count_of(len(frames), "thumbnail")))
         self.status_progress_requested.emit(0, len(frames))
         self.thumbnail_render_requested.emit(
             ThumbnailRenderTask(
@@ -5916,7 +5991,8 @@ class AppController(QObject):
         # What is left gave no picture: a first preview is tried again only when its roll next opens.
         failed = self._thumbnail_render_pending
         self._first_previews -= {asset_thumbnail_key(a) for a in self.state.uploaded_files if a.get("hash") in failed}
-        self.set_status(tr("Updated {value}", value=count_of(count, "thumbnail")), 3000)
+        if self._thumbnail_render_announced:
+            self.set_status(tr("Updated {value}", value=count_of(count, "thumbnail")), 3000)
         self._finish_thumbnail_render_generation()
         if self._thumbnail_render_running or self._first_previews_stopped or not self.state.auto_thumbnail_refresh:
             return
@@ -5964,7 +6040,7 @@ class AppController(QObject):
         if self._thumbnail_render_resume:
             leftover = list(self._thumbnail_render_resume)
             self._thumbnail_render_resume.clear()
-            self.refresh_thumbnails_for(leftover)
+            self.refresh_thumbnails_for(leftover, self._thumbnail_render_announced)
 
     def detect_aspect_ratio(self) -> None:
         if self.refuse_crop_edit():
@@ -7618,9 +7694,66 @@ class AppController(QObject):
         config = with_process_mode(self.state.config, mode)
         if config.process.process_mode != self.state.config.process.process_mode:
             config = with_scanner_positive_default(config, self.state.current_file_path or "")
+            self._end_film_reading()
         before = self.state.config
         self.apply_config(config, persist=True)
         self._lock_roll_card("film", before)
+
+    def _set_read_film(self, mode: ProcessMode, roll_id: Optional[str]) -> None:
+        """Film Mode *mode* for *roll_id*, or for the open frame in no roll and those beside it with no edit that no
+        reading set before. It changes no saved edit and not the settings that a new frame starts from."""
+        state, earlier = self.state, self.session.last_batch
+        config = with_scanner_positive_default(with_process_mode(state.config, mode), state.current_file_path or "")
+        with self.session.recording_batch(tr("Film Mode")) as batch:
+            if roll_id is None:
+                self._set_loose_film(mode, batch)
+                state.config = config
+            else:
+                state.config = config
+                self._push_cards_to_roll(["film"])
+                self._keep_film_read(mode, roll_id, batch)
+            batch.automatic, batch.earlier = True, earlier
+        self._redraw_dotted_thumbnails()
+        self._thumbnail_render_announced = False  # it would replace the message, which Undo stands beside
+        self.set_status((_FILM_SET if roll_id is None else _ROLL_FILM_SET)[mode], _FILM_SET_MS)
+
+    def _keep_film_read(self, mode: ProcessMode, roll_id: str, batch: FrameBatch) -> None:
+        """Reset Roll drops the Film Mode that *batch* gave *roll_id*. Its frames then start from the reading, until Undo."""
+        repo, undo_push = self.session.repo, batch.roll_undo
+        rolls.mark_film_read(repo, roll_id, mode)
+
+        def undo() -> None:
+            rolls.mark_film_read(repo, roll_id)
+            if undo_push is not None:
+                undo_push()
+
+        batch.roll_undo = undo
+
+    def _set_loose_film(self, mode: ProcessMode, batch: FrameBatch) -> None:
+        """Film Mode *mode* for the frames in no roll, as _set_read_film says; none has a saved edit but the open one."""
+        repo, state, config_for = self.session.repo, self.state, self.session.config_for_asset
+        beside = self._loose_hashes()
+        saved = repo.load_file_settings_many(beside)
+        fresh = [f for f in state.uploaded_files if f["hash"] in beside and f["hash"] not in {*saved, *state.loose_film}]
+        before = {f["hash"]: config_for(f) for f in fresh}
+        state.loose_film |= dict.fromkeys(before, mode)
+        state.is_dirty |= state.current_file_hash in saved  # that one starts from its edit
+        batch.followers = {f["hash"]: (before[f["hash"]], config_for(f)) for f in fresh if f["hash"] != state.current_file_hash}
+
+        def undo() -> None:
+            state.loose_film |= dict.fromkeys(beside)
+            if state.current_file_hash in beside and (roll_id := self._open_frame_roll()) is not None:
+                rolls.mark_film_read(repo, roll_id)  # the roll they were saved as since
+            self.session.frames_edited_offscreen.emit(list(batch.followers))
+
+        batch.roll_undo = undo
+        self.session.frames_edited_offscreen.emit(list(batch.followers))
+
+    def _redraw_dotted_thumbnails(self) -> None:
+        """Draws every thumbnail with a stale dot again; Update Thumbnails Automatically already does when it is on."""
+        if not self.state.auto_thumbnail_refresh:
+            dotted = self.state.stale_thumbnails
+            self.refresh_thumbnails_for([f["hash"] for f in self.state.uploaded_files if asset_thumbnail_key(f) in dotted], announce=False)
 
     def set_positive_source(self, checked: bool) -> None:
         """Toggles Positive for the active frame, locking the "film" card away from
@@ -7713,13 +7846,16 @@ class AppController(QObject):
         # Only the fields this push writes, so an undo leaves every later roll default alone.
         names = {name for card in pushed for name in rolls.card_fields(card)}
         snapshot = rolls.roll_fields_snapshot(repo, roll_id, names)
-        baselines = {card: rolls.frame_baseline(repo, roll_id, frame_hash, card) for card in pushed}
+        locked = rolls.frame_override_cards(repo, roll_id, frame_hash)
+        baselines = {card: rolls.frame_baseline(repo, roll_id, frame_hash, card) if card in locked else None for card in pushed}
         film_before = self._film_followers(roll_id) if "film" in pushed else {}
         with self.session.recording_batch(tr("Apply to Roll")) as batch:
             for card_key in pushed:
                 rolls.set_roll_defaults(repo, roll_id, **self._card_values(self.state.config, card_key))
                 rolls.set_frame_override(repo, roll_id, frame_hash, card_key, False)
+            batch.followers = {h: (was, self.session.config_for_asset(asset)) for h, (asset, was) in film_before.items()}
             self._restore_chroma_leaving_mono(film_before)
+            batch.rows = repo.load_file_settings_many(list(film_before))
             batch.roll_undo = lambda: self._restore_roll_push(roll_id, frame_hash, baselines, snapshot)
         self._roll_defaults_changed(roll_id, set(pushed))
         self._report_roll_push(roll_id, set(pushed), self._roll_card_names(pushed))
@@ -7763,12 +7899,12 @@ class AppController(QObject):
 
     def _restore_roll_push(self, roll_id: str, frame_hash: str, baselines: dict, snapshot: dict) -> None:
         """Gives the roll back the values a push replaced; the frame that pushed keeps its own again.
-        *baselines* maps each pushed card to the pre-lock values its lock held."""
+        *baselines* maps each pushed card to the pre-lock values its lock held, or None where it had no lock."""
         repo = self.session.repo
         pushed = tuple(baselines)
         rolls.restore_roll_fields(repo, roll_id, snapshot)
         for card_key, baseline in baselines.items():
-            rolls.set_frame_override(repo, roll_id, frame_hash, card_key, True, baseline=baseline)
+            rolls.set_frame_override(repo, roll_id, frame_hash, card_key, baseline is not None, baseline=baseline)
         self._roll_defaults_changed(roll_id, set(pushed))
         # The open frame follows the roll on these cards unless it is the one that pushed.
         idx = self.state.selected_file_idx
@@ -7786,6 +7922,10 @@ class AppController(QObject):
             return
         moved, kept = self.session.undo_last_batch()
         self.request_render()
+        if batch.automatic:
+            # A frame that follows moves without a write of its own.
+            moved = len(batch.after) + sum(before.process != after.process for before, after in batch.followers.values()) - kept
+            self._redraw_dotted_thumbnails()
         if kept:
             message = tr(
                 "Undid {label}: {value}. Frames that keep a later change: {count}",
@@ -12052,7 +12192,11 @@ class AppController(QObject):
         if turn:
             self._store_crop_turns({self.state.current_file_hash or "": upright_rotation(geom)})
         self.session.update_config(
-            replace(self.state.config, geometry=new_geo, process=proc), persist=True, render=False, record_history=False
+            replace(self.state.config, geometry=new_geo, process=proc),
+            persist=True,
+            render=False,
+            record_history=False,
+            carry=self.state.max_history_index > 0,  # the Auto press was an edit; a carried one is only looked at
         )
         self._carry_render_identity(before)
         self.config_updated.emit()
@@ -12084,6 +12228,7 @@ class AppController(QObject):
             persist=self._may_persist_measured_bounds(),
             render=False,
             record_history=False,
+            carry=False,
         )
         self._carry_render_identity(before)
 
@@ -12195,12 +12340,16 @@ class AppController(QObject):
             before = self.state.config
             old_compare_key = self._compare_before_key()
             new_process = replace(self.state.config.process, **changes)
+            persist = self._may_persist_measured_bounds()
             self.session.update_config(
                 replace(self.state.config, process=new_process),
-                persist=self._may_persist_measured_bounds(),
+                persist=persist,
                 render=False,
                 record_history=False,
+                carry=False,
             )
+            if persist and self.state.current_file_hash:
+                self.session.follow_last_batch(self.state.current_file_hash, self.state.config, ("local_floors", "local_ceils"))
             self._carry_render_identity(before)
             # render=False: the displayed pixels already reflect these measured bounds and white.
             # Move the frame's memo entry to the updated config's key so the first

@@ -318,7 +318,8 @@ def _fake_controller(config: WorkspaceConfig, path: str):
 
     applied: list[WorkspaceConfig] = []
     fake = SimpleNamespace(
-        state=SimpleNamespace(config=config, current_file_path=path),
+        state=SimpleNamespace(config=config, current_file_path=path, current_file_hash="h1"),
+        _end_film_reading=lambda: None,
         apply_config=lambda c, persist=False: applied.append(c),
         _lock_roll_card=lambda *_args: None,
     )
