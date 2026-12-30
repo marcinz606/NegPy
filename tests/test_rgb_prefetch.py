@@ -32,7 +32,7 @@ def test_prefetch_linear_preview_rgb_warms_merged_triplet_cache(tmp_path, monkey
 
     assert pm.prefetch_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="trip1")
     assert len(decode_calls) == 3
-    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="trip1") is not None
+    assert pm.peek_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="trip1") is not None
 
     # Subsequent foreground open is an instant cache hit (0 additional decodes).
     pm.load_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="trip1")
@@ -184,7 +184,9 @@ def test_hq_rgb_neighbor_prefetch_warms_full_resolution_key_and_respects_hq_slot
     assert len(calls) == 3
     assert pm._cache.contains(hq_key("selected")) and pm._cache.contains(hq_key("neighbor"))
     assert not pm._cache.contains(hq_key("unprotected"))
-    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True) is not None
+    assert (
+        pm.peek_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True) is not None
+    )
     assert hq_entries() == 3
 
     # Every HQ slot protected: the warm is refused before any decode, and nothing is evicted.
@@ -198,8 +200,10 @@ def test_hq_rgb_neighbor_prefetch_warms_full_resolution_key_and_respects_hq_slot
         protected_file_hashes=(*protected, "hq2"),
     )
     assert len(calls) == 3
-    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq3", full_resolution=True) is None
-    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True) is not None
+    assert pm.peek_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq3", full_resolution=True) is None
+    assert (
+        pm.peek_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True) is not None
+    )
     assert hq_entries() == 3
 
     # Non-TIFF RAWs (.raf/.cr3) with source_dimensions=None clamp phantom cap_edge^2 bytes instead of 8+ GiB.

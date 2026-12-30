@@ -1,5 +1,5 @@
 import os
-from typing import Set
+from typing import Optional, Set
 
 SUPPORTED_TIFF_EXTENSIONS: Set[str] = {
     ".tif",
@@ -70,6 +70,12 @@ SUPPORTED_RAW_EXTENSIONS: Set[str] = (
 IR_SIDECAR_SUFFIXES: tuple[str, ...] = ("_ir_valid", "_ir")
 
 
+# Formats a camera's own infrared exposure comes in: every RAW, none of the picture formats.
+_CAMERA_RAW_EXTENSIONS: Set[str] = (
+    SUPPORTED_RAW_EXTENSIONS - SUPPORTED_TIFF_EXTENSIONS - SUPPORTED_JPEG_EXTENSIONS - SUPPORTED_JXL_EXTENSIONS
+)
+
+
 def is_hidden_path(path: str) -> bool:
     """True for a dot-prefixed name. Asset discovery skips these: `.DS_Store` and a macOS
     `._frame.dng` AppleDouble fork both pass an extension-only filter, since the fork keeps
@@ -77,12 +83,34 @@ def is_hidden_path(path: str) -> bool:
     return os.path.basename(path).startswith(".")
 
 
-def is_ir_sidecar_path(path: str) -> bool:
-    """True for an `_IR`/`_IR_VALID` TIFF whose main TIFF sits next to it. Asset discovery hides
-    these; TiffLoader reads them off the main file instead. Case-insensitive name compare (not
-    os.path.exists) so a `Frame1.TIF` / `frame1_ir.tif` mix matches on case-sensitive filesystems.
-    An orphan sidecar stays visible — nothing else would ever open it."""
+def camera_ir_path(path: str) -> Optional[str]:
+    """The `_IR` RAW a camera scan shot beside *path*, or None. It sits beside a one-exposure frame
+    (`Frame001.ARW`) or a triplet's red (`Frame001_R.ARW`), both `Frame001_IR.ARW`."""
     base, ext = os.path.splitext(path)
+    if ext.lower() not in _CAMERA_RAW_EXTENSIONS:
+        return None
+    stems = [base, base[:-2]] if base.lower().endswith("_r") else [base]
+    for stem in stems:
+        for token in ("_IR", "_ir"):
+            if os.path.isfile(candidate := f"{stem}{token}{ext}"):
+                return candidate
+    return None
+
+
+def is_ir_sidecar_path(path: str) -> bool:
+    """True for an infrared file whose main file sits next to it: an `_IR`/`_IR_VALID` TIFF, or the
+    `_IR` RAW `camera_ir_path` pairs. Asset discovery hides these; the main file's decode reads them.
+    TIFF names compare case-insensitively (not os.path.exists) so a `Frame1.TIF` / `frame1_ir.tif`
+    mix matches on case-sensitive filesystems. An orphan sidecar stays visible — nothing else would
+    ever open it."""
+    base, ext = os.path.splitext(path)
+    if ext.lower() in _CAMERA_RAW_EXTENSIONS:
+        stem = base[:-3]
+        return (
+            base.lower().endswith("_ir")
+            and bool(os.path.basename(stem))
+            and any(os.path.isfile(f"{stem}{suffix}{ext}") for suffix in ("", "_R", "_r"))
+        )
     if ext.lower() not in SUPPORTED_TIFF_EXTENSIONS:
         return False
     stem = os.path.basename(base).lower()

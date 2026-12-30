@@ -478,14 +478,14 @@ Su una stampa lith funzionano solo Selenio e Oro. Su una cianotipia non funziona
 
 ## 7. Scheda Finitura
 
-<!-- panel:retouch src:c452b9d4 -->
+<!-- panel:retouch src:23ea2141 -->
 ### 7.1 Ritocco: polvere, peli, graffi
 
 Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellicola pulita circostante.
 
 *   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, più intenso dove ICE ha cambiato di più. **IR** mostra il canale infrarosso della scansione.
 *   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni**: la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
-*   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. Parte attiva per le nuove scansioni Coolscan, tranne Kodachrome. Il B/N viene saltato: la sua immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR.tif` accanto alla scansione.
+*   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. Parte attiva per le nuove scansioni Coolscan, tranne Kodachrome. Il B/N viene saltato: la sua immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR` accanto alla scansione: un TIFF o il RAW di una scansione con fotocamera.
 *   **Metodo** (scansioni TIFF a colori a 16 bit): **ICE** pulisce come Nikon Scan. È fatto per Coolscan, quindi con un altro scanner confrontalo con Standard. Controlla il Kodachrome, dove può cancellare i dettagli fini. **Standard** è la riparazione di NegPy, che salta il Kodachrome.
 *   **Soglia ICE**: più bassa rimuove la polvere più tenue, più alta conserva più grana. **ICE fine** ricostruisce quasi tutta la foto. **Soglia IR** (Standard): più basso ne trova di più.
 *   **Correttivo**: fai clic su un segno, o dipingi sopra un pelo o un graffio, per ripararlo. NegPy ricostruisce l'area sotto il pennello con pellicola simile vicina, grana compresa. Tieni il pennello vicino al difetto.
@@ -923,7 +923,7 @@ Esegue la scansione con una fotocamera su uno stativo di riproduzione, collegata
 *   **Pellicola** (con un Lento Dock): cosa fa il caricatore quando fai clic su Scansiona. **Fotogramma successivo** fa avanzare la pellicola di un fotogramma dopo ogni scansione. **Intera striscia** scansiona ogni fotogramma, poi espelle la striscia; Ferma la termina. Riprendi non sposta mai la pellicola. **Espelli** fa uscire la striscia. Il pulsante S del caricatore funziona come Scansiona.
 *   **Scatta Campo piatto**: dopo l'espulsione di un'intera striscia, fotografa il caricatore vuoto e lo salva come profilo di Campo piatto del rullino.
 
-<!-- panel:scan_light src:b185430a -->
+<!-- panel:scan_light src:3499cd53 -->
 ### Preimpostazione
 
 Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livelli della luce e l'esposizione della fotocamera per un tipo di pellicola.
@@ -938,7 +938,7 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Profilo del sensore** (preimpostazione Miscela senza un profilo proprio): il profilo di diafonia del sensore per le sue scansioni. Scansiona attende che ce ne sia uno. Il pulsante con le provette ne crea uno.
 *   **Crea profilo di diafonia del sensore** (Esposizione singola o Miscela): salva anche un profilo di diafonia del sensore usato dalle scansioni di questa preimpostazione (vedi Calibrazione, §10.8).
 *   **ISO**, **Otturatore**, **Diaframma**: l'esposizione della preimpostazione. Una modifica vale finché non scegli di nuovo la preimpostazione. Il pulsante con l'indicatore misura.
-*   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la rimozione della polvere, salvata come file `_IR`. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
+*   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la Rimozione IR, salvata come file `_IR` che la striscia pellicola nasconde. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
 *   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione o di una calibrazione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
 <!-- panel:scan_output src:f8215929 -->

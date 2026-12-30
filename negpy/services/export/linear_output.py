@@ -55,6 +55,7 @@ from negpy.infrastructure.loaders.rawpy_loader import (
     _peek_linearraw_4ch,
 )
 from negpy.kernel.image.logic import _to_uint16_jit, apply_exif_orientation, apply_geometry_orientation
+from negpy.services.rendering.camera_ir import load_camera_ir, warp_camera_ir
 
 
 @dataclass(frozen=True)
@@ -435,6 +436,10 @@ def _decode_source(
             return rgb, ir, wb, meta
         meta = _read_source_meta_tiff(file_path)
         rgb, wb, decode_meta, lens_meta = _decode_camera_raw_buffer(file_path, demosaic)
+        orientation = read_orientation(file_path)
+        ir = load_camera_ir(file_path, rgb, orientation)
+        if ir is not None:
+            ir = warp_camera_ir(ir, {"lens_correction": lens_meta, "orientation": orientation}, lens)
         if apply_flatfield and flatfield is not None:
             rgb = _apply_flatfield_correction(rgb, flatfield, orientation=read_orientation(file_path))
         warped = bool(lens.distortion and lens_meta.distortion or lens.ca and lens_meta.ca)
@@ -451,7 +456,7 @@ def _decode_source(
             rgb = apply_sensor_correction(rgb, process.sensor_matrix, process.sensor_unmix)
         if apply_wb and not wb_blocked and wb is not None:
             rgb = _apply_white_balance(rgb, wb)
-        return rgb, None, wb, merged
+        return rgb, ir, wb, merged
     if _is_tiff(file_path):
         meta = _read_source_meta_tiff(file_path)
         rgb, ir, ice_status = _decode_tiff(file_path, gamma_key=gamma_key, expansion=expansion, ice=ice)
@@ -733,7 +738,7 @@ def _decode_hdr(
 
 def _decode_camera_raw_triplet(
     file_path: str, rgbscan: RgbScanConfig, demosaic: str = DemosaicMode.AUTO
-) -> tuple[np.ndarray, None, Optional[_CameraWB], _SourceMeta]:
+) -> tuple[np.ndarray, Optional[np.ndarray], Optional[_CameraWB], _SourceMeta]:
     """Decode three narrowband exposures and merge into one RGB buffer."""
     demosaic = triplet_demosaic(demosaic)
     primary_f32, wb, meta, _ = _decode_camera_raw_buffer(file_path, demosaic)
@@ -759,7 +764,7 @@ def _decode_camera_raw_triplet(
     # downstream clips before the final TIFF write, so a correction applied here would multiply
     # an out-of-range value instead of the ceiling it stands in for.
     f32 = np.clip(f32, 0.0, 1.0)
-    return f32, None, wb, merged_meta
+    return f32, load_camera_ir(file_path, f32, read_orientation(file_path)), wb, merged_meta
 
 
 def _decode_stitch_part(

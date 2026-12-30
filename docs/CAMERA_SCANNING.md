@@ -202,14 +202,18 @@ wait. **Channel Delay** adds a pause between the exposures of a scan or a calibr
 older bodies that lock up the USB/PTP link or drop a shutter change when a command arrives too soon. Scan
 shoots the whole triplet into the next frame and never touches an existing file. In Live
 View, **R**, **G** and **B** pick which exposures Retake shoots again over the current
-frame's, so one channel of a triplet can be re-shot; Retake replaces those files. **IR**, on a
+frame's, so one channel of a triplet can be re-shot; Retake replaces those files. A Retake of the whole frame
+without infrared moves the frame's earlier `_IR` file to the Trash, because it shows the old picture. **IR**, on a
 light with infrared LEDs, is the Infrared setting and rides with Scan and Retake. **IR
 Shutter** on the card sets the infrared exposure's shutter, which an IR-cut filter leaves
 far slower than the visible channels; a step the camera does not offer falls back to the
 camera's shutter. Infrared needs a light with infrared LEDs and a camera that passes 850 nm,
 a full-spectrum or IR-converted body: a stock camera's IR-cut filter leaves the infrared
 frame at noise. Set the lens to manual focus: autofocus hunts on the dark infrared frame and
-times out. An `_IR` file stays its own frame in the Film Strip. Each scanned frame
+times out. NegPy pairs the `_IR` file with the frame it was shot for, by name and folder:
+`Frame001_IR` with `Frame001`, or with the red exposure `Frame001_R` of a triplet. It aligns the
+infrared shot to the picture for **IR Removal** on the Retouch card, and the Film Strip hides the
+file. An `_IR` file with no such frame beside it shows as a frame of its own. Each scanned frame
 takes the decode its light implies: white light keeps the camera's white balance, Trichrome
 and Single Exposure decode Linear RAW; a frame already edited keeps its own.
 

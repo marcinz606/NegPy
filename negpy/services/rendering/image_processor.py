@@ -43,6 +43,7 @@ from negpy.features.exposure.analysis import COLOR_HIST_BINS
 from negpy.features.exposure.models import RenderIntent
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
+from negpy.services.rendering.camera_ir import camera_ir_token, load_camera_ir, warp_camera_ir
 from negpy.services.rendering.ice import ice_settings, ice_token
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
 from negpy.features.geometry.logic import (
@@ -558,6 +559,8 @@ class ImageProcessor:
         # Threshold-independent stat maps: they survive threshold-slider drags.
         self._dust_stats_key: Optional[tuple] = None
         self._dust_stats_value: Optional[tuple] = None
+        # Infrared RAW beside the open preview frame (camera_ir_token), in its bake keys as in an export's.
+        self.preview_ir_token = ""
         # IR ratio + gain map at detection scale, keyed on source only so it survives
         # threshold drags. Shared by the attenuation bake and IR detection.
         self._ir_ratio_key: Optional[tuple] = None
@@ -1061,7 +1064,9 @@ class ImageProcessor:
         # Fold the buffer resolution into source_hash: toggling HQ re-decodes the same file
         # at full resolution with unchanged settings, so without this the engine cache
         # reports "nothing changed" and returns the stale low-res render.
-        auto_hash, repair_hash, base_hash = _bake_keys(source_hash, settings, settings.process.demosaic_preview, ir_buffer is not None)
+        auto_hash, repair_hash, base_hash = _bake_keys(
+            source_hash + self.preview_ir_token, settings, settings.process.demosaic_preview, ir_buffer is not None
+        )
 
         # Bake the IR correction before detection so meters/stats see the corrected buffer.
         # Gated: the bake caches are single-slot and the export prefetch bakes on a helper thread.
@@ -1352,6 +1357,7 @@ class ImageProcessor:
             fast_decode,
             unmix,
             params.retouch.ir_dust_remove,
+            camera_ir_token(file_path, *params.stitch.stitch_paths),
             ice_token(ice_settings(params)),
         )
         if cache_key == self._source_cache_key and self._source_cache_value is not None:
@@ -1538,14 +1544,19 @@ class ImageProcessor:
 
         orientation = metadata.get("orientation", 1)
         f32_buffer = apply_exif_orientation(f32_buffer, orientation)
+        if ir_full is not None:
+            ir_full = apply_exif_orientation(ir_full, orientation)
+        elif params.retouch.ir_dust_remove:
+            # Before the lens warp: the two shots match as the camera took them.
+            ir_full = load_camera_ir(file_path, f32_buffer, orientation)
+            if ir_full is not None:
+                ir_full = warp_camera_ir(ir_full, metadata, metadata_lens_corrections(params))
         if metadata_lens_corrections(params):
             f32_buffer = prepare_lens_source(f32_buffer, metadata, params.flatfield, metadata_lens_corrections(params))
         else:
             f32_buffer = apply_flatfield(f32_buffer, params.flatfield, orientation=orientation)
         if unmix and not is_triplet:
             f32_buffer = apply_sensor_correction(f32_buffer, effective_sensor_matrix(params.process), params.process.sensor_unmix)
-        if ir_full is not None:
-            ir_full = apply_exif_orientation(ir_full, orientation)
         return f32_buffer, ir_full, source_cs
 
     def camera_wb_for(self, file_path: str) -> Optional[Sequence[float]]:
@@ -1628,7 +1639,12 @@ class ImageProcessor:
         if half:
             f32_buffer = _unmix_source(f32_buffer, params)
         timing.lap("half slice")
-        auto_key, repair_key, detect_key = _bake_keys(source_hash, params, params.process.demosaic_export, ir_full is not None)
+        auto_key, repair_key, detect_key = _bake_keys(
+            source_hash + camera_ir_token(file_path, *params.stitch.stitch_paths),
+            params,
+            params.process.demosaic_export,
+            ir_full is not None,
+        )
         unbaked = _search_source(f32_buffer, params.retouch)
         f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
         timing.lap("IR repair")
@@ -2247,7 +2263,12 @@ class ImageProcessor:
             h_raw, w_raw = f32_buffer.shape[:2]
             scale_factor = max(1.0, max(h_raw, w_raw) / float(target_long_px))
 
-            auto_key, repair_key, _ = _bake_keys(source_hash, params, params.process.demosaic_export, ir_full is not None)
+            auto_key, repair_key, _ = _bake_keys(
+                source_hash + camera_ir_token(file_path, *params.stitch.stitch_paths),
+                params,
+                params.process.demosaic_export,
+                ir_full is not None,
+            )
             unbaked = _search_source(f32_buffer, params.retouch)
             f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
             orig_ret = params.retouch

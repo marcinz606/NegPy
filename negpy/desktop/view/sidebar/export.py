@@ -54,6 +54,8 @@ from negpy.domain.models import (
     flat_export_config,
     preset_display_name,
 )
+from negpy.features.hdr.models import hdr_active
+from negpy.features.stitch.models import stitch_active
 from negpy.desktop.workers.export import is_unset_output_path, resolve_output_dir
 from negpy.kernel.system.text import count_of
 from negpy.services.export.launch_recipe import GROUP_INTENT, recipe_groups, recipe_intent
@@ -669,7 +671,8 @@ class ExportSidebar(BaseSidebar):
             self._refresh_linear_gamma_combo()
 
         is_camera = source_type == "camera"
-        has_ir = self.state.has_ir
+        # A stitch or an HDR merge writes no infrared plane.
+        has_ir = self.state.has_ir and not stitch_active(self.state.config.stitch) and not hdr_active(self.state.config.hdr)
         lens_visible, has_lens = self._linear_lens_state(path, is_camera)
         show_corrections = is_camera or has_ir or lens_visible
         self.linear_corrections_label.setVisible(show_corrections)
@@ -727,13 +730,15 @@ class ExportSidebar(BaseSidebar):
     def _linear_lens_state(self, path: str, is_camera: bool) -> tuple[bool, bool]:
         """(visible, enabled): visible for an embedded profile or a nonzero k1, enabled when Optics has one on."""
         from negpy.features.lens.models import LensMetadata
+        from negpy.infrastructure.loaders.constants import camera_ir_path
         from negpy.infrastructure.loaders.lens_metadata import read_lens_metadata
         from negpy.services.rendering.lens import metadata_lens_corrections
 
         config = self.state.config
         geometry = config.geometry
         requested = replace(config, geometry=replace(geometry, lens_distortion_from_metadata=True, lens_ca_from_metadata=True))
-        single = bool(path) and is_camera and not self.state.has_ir and bool(metadata_lens_corrections(requested))
+        own_ir = self.state.has_ir and not camera_ir_path(path)
+        single = bool(path) and is_camera and not own_ir and bool(metadata_lens_corrections(requested))
         embedded = read_lens_metadata(path) if single else LensMetadata()
         on = metadata_lens_corrections(config)
         embedded_on = on.distortion and embedded.distortion or on.ca and embedded.ca

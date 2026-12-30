@@ -639,6 +639,15 @@ def _ir_live(plane: np.ndarray) -> np.ndarray:
     return negpy_core.ir_live(np.ascontiguousarray(plane, dtype=np.float32), _IR_DEAD_FLOOR, _IR_DEAD_MIN_AREA)
 
 
+def _ir_film_interior(live: np.ndarray) -> Optional[np.ndarray]:
+    """Live film out of reach of the base window of any holder, or None without a holder. Beside it
+    ``ir_vis_log`` holds the holder's edge, which the ratio does not."""
+    if live.all():
+        return None
+    reach = 2 * _ir_win(_IR_BASE_WIN, _ir_detect_scale(live)) - 1
+    return negpy_core.distance_transform(np.ascontiguousarray(live, dtype=np.uint8), 3, 3) > reach // 2
+
+
 def _ir_glare(plane: np.ndarray, live: np.ndarray) -> Optional[np.ndarray]:
     """Pixels more than ``_IR_GLARE_SIGMA`` over the median of the live film, or None."""
     return negpy_core.ir_glare(np.ascontiguousarray(plane, dtype=np.float32), np.ascontiguousarray(live), _IR_FIT_MAX_PX, _IR_GLARE_SIGMA)
@@ -888,11 +897,12 @@ def route_wide_defects(score: np.ndarray, *, budget: Optional[float] = _IR_ROUTE
     return routed
 
 
-def _ir_decontaminate(ratio: np.ndarray, vis_log: np.ndarray) -> Tuple[np.ndarray, float]:
+def _ir_decontaminate(ratio: np.ndarray, vis_log: np.ndarray, film: Optional[np.ndarray] = None) -> Tuple[np.ndarray, float]:
     """Divide the visible-image ghost out of the normalized IR: robust LS fit of
     log(ir) on log(vis) over clean film, then ``ratio / Π vis_c^b_c``. Exponents clamp
     to ≥0 (density can only block IR) and fit to ~0 on a clean scanner (→ no-op). Also
-    returns the exponent sum — ghost strength, which is how ``ir_ratio_and_gain`` bails."""
+    returns the exponent sum — ghost strength, which is how ``ir_ratio_and_gain`` bails.
+    ``film`` limits the fit, not the division."""
     if ratio.size < 500:
         return ratio, 0.0
     # Fit on clean film only. Dust dips *both* planes, so a fit that sees it explains the
@@ -900,7 +910,11 @@ def _ir_decontaminate(ratio: np.ndarray, vis_log: np.ndarray) -> Tuple[np.ndarra
     # fixed cutoff fails because a strong ghost drags clean film below it, and residual
     # fails because the dust fits itself perfectly.
     ratio = np.ascontiguousarray(ratio, dtype=np.float32)
-    keep = _fit_sample(ratio >= np.float32(negpy_core.percentiles(ratio.ravel(), [_IR_XTALK_TRIM])[0]))
+    fitted = ratio.ravel() if film is None else ratio[film]
+    if fitted.size < 500:
+        return ratio, 0.0
+    clean = ratio >= np.float32(negpy_core.percentiles(fitted, [_IR_XTALK_TRIM])[0])
+    keep = _fit_sample(clean if film is None else clean & film)
     y = np.log(np.clip(ratio.ravel()[keep], 1e-4, 1.0))
     x = vis_log.reshape(-1, vis_log.shape[-1])[keep]
     if y.size < 500:
@@ -977,7 +991,7 @@ def ir_ratio(ir_det: np.ndarray, img_det: np.ndarray) -> Tuple[np.ndarray, np.nd
         img_det = negpy_core.resize_area(np.ascontiguousarray(img_det, dtype=np.float32), (ratio.shape[1], ratio.shape[0]))
 
     vis_log = negpy_core.ir_vis_log(img_det, _ir_win(_IR_BASE_WIN, _ir_detect_scale(img_det)))
-    ratio, ghost = _ir_decontaminate(ratio, vis_log)
+    ratio, ghost = _ir_decontaminate(ratio, vis_log, _ir_film_interior(live))
     # On the fitted exponent, not on how far the ratio dips. A few percent of IR noise,
     # deepened by the min-preserving downsample, reads as silver on clean C41 rolls.
     degenerate = ghost > _IR_DEGENERATE_GHOST

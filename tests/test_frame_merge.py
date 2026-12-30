@@ -285,6 +285,8 @@ def test_finish_swaps_the_frame_and_trashes_its_exposures(tmp_path, monkeypatch)
     out = str(tmp_path / "IMG_1_RGB.tif")
     open(out, "wb").close()
     write_sidecar(red, _triplet_config(green, blue))
+    infrared = f"{os.path.splitext(red)[0]}_IR.ARW"
+    open(infrared, "wb").close()
     asset = _asset(red, green, blue)
     results = [FrameMergeResult(asset, out, kind="rgb", new_hash="new")]
     ctrl, trashed, finish = _finish(tmp_path, monkeypatch, results)
@@ -297,7 +299,7 @@ def test_finish_swaps_the_frame_and_trashes_its_exposures(tmp_path, monkeypatch)
     assert list(swapped) == [1]
     assert swapped[1]["path"] == out and swapped[1]["hash"] == "new"
     assert ctrl.session.repo.load_file_settings("new") is not None
-    assert trashed == [red, green, blue, sidecar_path_for(red)]
+    assert trashed == [red, green, blue, sidecar_path_for(red), infrared]
 
 
 def test_finish_keeps_the_exposures_of_a_frame_that_failed(tmp_path, monkeypatch):

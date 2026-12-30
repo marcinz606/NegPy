@@ -174,6 +174,7 @@ from negpy.services.export.frame_merge import (
     can_merge,
     describes_a_merge,
     frame_files,
+    merged_ir_path,
     merged_path_for,
     needs_camera_matrix,
     part_files,
@@ -287,6 +288,8 @@ from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG, ren
 from negpy.kernel.system.logging import get_logger
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 from negpy.services.rendering.preview_manager import PreviewManager
+from negpy.infrastructure.loaders.constants import camera_ir_path
+from negpy.services.rendering.camera_ir import camera_ir_token
 from negpy.services.rendering.source_identity import source_token
 from negpy.services.rendering.ice import ice_settings
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
@@ -754,6 +757,7 @@ class AppController(QObject):
     zoom_requested = pyqtSignal(float)
     zoom_changed = pyqtSignal(float)
     _render_cleanup_requested = pyqtSignal(object)  # texture to spare, or None
+    _ir_token_changed = pyqtSignal(str)  # the infrared RAW beside the open frame
     status_message_requested = pyqtSignal(str, int, str)
     status_progress_requested = pyqtSignal(int, int)
     # "" when no refresh is running.
@@ -1293,6 +1297,7 @@ class AppController(QObject):
         self.render_requested.connect(self.render_worker.process)
         self.proof_requested.connect(self.render_worker.build_proof)
         self._render_cleanup_requested.connect(self.render_worker.cleanup)
+        self._ir_token_changed.connect(self.render_worker.set_ir_token)
         self.render_worker.proof_frame.connect(self.on_proof_frame)
         self.render_worker.proof_failed.connect(self.on_proof_failed)
         self.render_worker.busy.connect(self._on_render_busy)
@@ -3832,6 +3837,7 @@ class AppController(QObject):
         self._decoded_source_token = source_token(self.state.config)
         self.state.preview_proxy = _interactive_proxy(raw)
         self.state.preview_ir = ir_preview
+        self._ir_token_changed.emit(camera_ir_token(file_path, *self.state.config.stitch.stitch_paths))
         self.state.preview_ir_proxy = _interactive_ir_proxy(ir_preview, self.state.preview_proxy)
         self.state.preview_detect = detect_preview
         self.state.preview_detect_proxy = _interactive_ir_proxy(detect_preview, self.state.preview_proxy)
@@ -8379,7 +8385,7 @@ class AppController(QObject):
         return mergeable, skipped
 
     def move_frames_to_trash(self, indices: list[int]) -> None:
-        """Move each plain frame's file and its sidecar to the Trash and unload it. A file the
+        """Move each plain frame's file, its sidecar and its infrared RAW to the Trash and unload it. A file the
         Trash refuses stays loaded. Edits stay in the database, so a restored file finds its edit."""
         frames = [(i, self.state.uploaded_files[i]) for i in indices if 0 <= i < len(self.state.uploaded_files)]
         if not frames or any(composite_kind(f) for _, f in frames):
@@ -8393,10 +8399,10 @@ class AppController(QObject):
                 errors.append(error)
                 logger.warning("Move to Trash could not move %s: %s", path, error)
                 continue
-            sidecar = sidecar_path_for(path)
-            if os.path.exists(sidecar) and (error := move_to_trash(sidecar)):
-                errors.append(error)
-                logger.warning("Move to Trash could not move the sidecar %s: %s", sidecar, error)
+            for companion in (sidecar_path_for(path), camera_ir_path(path)):
+                if companion and os.path.exists(companion) and (error := move_to_trash(companion)):
+                    errors.append(error)
+                    logger.warning("Move to Trash could not move the companion %s: %s", companion, error)
             trashed.append(i)
         self.session.remove_files(trashed)
         if errors:
@@ -8443,10 +8449,12 @@ class AppController(QObject):
         existing = self.session.repo.path_for_file_hash(r.new_hash)
         if not existing or existing == r.out_path or not os.path.exists(existing):
             return None
-        try:
-            os.remove(r.out_path)
-        except OSError as e:
-            logger.warning("Merge to TIFF Negative could not remove the duplicate %s: %s", r.out_path, e)
+        for duplicate in (r.out_path, merged_ir_path(r.out_path)):
+            try:
+                if os.path.exists(duplicate):
+                    os.remove(duplicate)
+            except OSError as e:
+                logger.warning("Merge to TIFF Negative could not remove the duplicate %s: %s", duplicate, e)
         return existing
 
     def _on_frame_merge_finished(self, results: list, aborted: bool) -> None:
@@ -8478,6 +8486,7 @@ class AppController(QObject):
             primary = r.asset["path"]
             parts = part_files(r.asset, r.kind)
             sidecars = [sidecar_path_for(p) for p in frame_files(r.asset, r.kind)]
+            infrared = [ir for p in (primary, *parts) if (ir := camera_ir_path(p))]
             # A stitch's hash keeps its "#stitch" suffix; only a roll fork is stripped.
             old_hash = rolls.unforked_hash(r.asset["hash"])
             try:
@@ -8509,7 +8518,7 @@ class AppController(QObject):
                 if r.asset["hash"] in self._orient_unseen:  # the merge took over its unturned edit
                     unseen.add(new_asset["hash"])
             if self._frame_merge_trash:
-                for path in (primary, *parts, *sidecars):
+                for path in (primary, *parts, *sidecars, *infrared):
                     if os.path.exists(path) and (error := move_to_trash(path)):
                         kept += 1
                         logger.warning("Merge to TIFF Negative could not move %s to the Trash: %s", path, error)

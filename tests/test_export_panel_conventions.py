@@ -1,7 +1,11 @@
+from dataclasses import replace
+
 from conftest import FakeController, FakeRepo
 from PyQt6.QtWidgets import QCheckBox, QPushButton
 
 from negpy.desktop.view.sidebar.export import ExportSidebar
+from negpy.features.hdr.models import HdrConfig
+from negpy.features.stitch.models import StitchConfig
 
 
 def _sidebar() -> ExportSidebar:
@@ -80,3 +84,16 @@ def test_flat_analyze_grays_without_a_roll_and_says_why(qapp):
         sidebar._sync_flat_roll_warning()
         assert sidebar.flat_bake_btn.isEnabled() is enabled
         assert sidebar.flat_roll_warning.text() == text
+
+
+def test_a_composite_offers_no_infrared_correction_in_linear_output():
+    sidebar = _sidebar()
+    config = sidebar.state.config
+    sidebar.state.has_ir = True
+    sidebar._refresh_linear_expansion_combo()
+    assert not sidebar.linear_ice_btn.isHidden()
+    hdr = HdrConfig(hdr_enabled=True, hdr_paths=("b.ARW",), hdr_ratios=(1.0, 0.5))
+    for composite in (replace(config, stitch=StitchConfig(stitch_enabled=True, stitch_paths=("b.ARW",))), replace(config, hdr=hdr)):
+        sidebar.state.config = composite
+        sidebar._refresh_linear_expansion_combo()
+        assert sidebar.linear_ice_btn.isHidden()
