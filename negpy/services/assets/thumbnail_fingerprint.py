@@ -81,8 +81,12 @@ def _file_identity(path: Optional[str]) -> Optional[str]:
     return f"{path}|{stat.st_size}|{stat.st_mtime_ns}"
 
 
+_encode = json.JSONEncoder(sort_keys=True, default=str).encode  # json.dumps makes a new encoder for each value
+
+
 def _serialize(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, default=str)
+    # JSON writes a float as its repr. Half the fields are floats, and the encoder takes ten times as long.
+    return repr(value) if type(value) is float else _encode(value)
 
 
 @functools.cache

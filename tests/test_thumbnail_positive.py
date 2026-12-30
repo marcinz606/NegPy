@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import patch
+from itertools import product
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -97,13 +98,18 @@ class TestPictureArea(unittest.TestCase):
         self.assertTrue(np.array_equal(np.asarray(preview_positive(preview, "Color Negative")), negpy_core.log_stretch_u8(linear)))
 
 
-def test_a_picture_turns_like_the_geometry() -> None:
+def test_a_picture_turns_like_the_geometry(monkeypatch) -> None:
     pixels = np.random.default_rng(1).integers(0, 256, (3, 5, 3), dtype=np.uint8)
-    for rotation in range(4):
-        for flip_h in (False, True):
-            for flip_v in (False, True):
-                img = turned_image(Image.fromarray(pixels), (0, False, False), (rotation, flip_h, flip_v))
-                assert np.array_equal(np.asarray(img), apply_geometry_orientation(pixels, rotation, flip_h, flip_v))
+    ways = list(product(range(4), (False, True), (False, True)))
+    standing = {way: apply_geometry_orientation(pixels, *way) for way in ways}
+    # Its threads develop the photos: a roll turned meanwhile would wait for them at each frame.
+    monkeypatch.setattr(negpy_core, "orient", Mock(side_effect=AssertionError("waits for the threads of negpy_core")))
+    for stands, wanted in product(ways, ways):
+        img = Image.fromarray(standing[stands])
+        img.info["comment"] = b"the mark of the old way up"
+        turned = turned_image(img, stands, wanted)
+        assert np.array_equal(np.asarray(turned), standing[wanted]), (stands, wanted)
+        assert not turned.info and img.info
 
 
 class TestPreviewPositive(unittest.TestCase):

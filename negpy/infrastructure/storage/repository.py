@@ -12,6 +12,9 @@ from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Parsed edits kept in memory. One with thousands of retouch points takes over a megabyte, so it is read again instead.
+_KEPT_EDITS, _KEPT_EDIT_CHARS = 512, 32_768
+
 
 class StorageRepository(IRepository):
     """
@@ -29,6 +32,8 @@ class StorageRepository(IRepository):
         # History panel refreshes re-read every step; WorkspaceConfig is frozen, so a parse keyed
         # by its JSON text is safe to share and needs no invalidation.
         self._history_parse: dict[str, WorkspaceConfig] = {}
+        # The same for saved edits, by file hash: one change to a roll reads each frame's several times.
+        self._settings_parse: dict[str, tuple[str, WorkspaceConfig]] = {}
         # Hashes whose edit row was written ("*" for every row) and global keys whose value changed,
         # since the last take_*_writes(): what tells a reader that a frame other than its own moved.
         self._edit_writes: set[str] = set()
@@ -296,10 +301,18 @@ class StorageRepository(IRepository):
                 (file_hash,),
             )
             row = cursor.fetchone()
-            if row:
-                data = json.loads(row[0])
-                return WorkspaceConfig.from_flat_dict(data)
-        return None
+        if not row:
+            return None
+        text = row[0]
+        kept = self._settings_parse.get(file_hash)
+        if kept is not None and kept[0] == text:
+            return kept[1]
+        config = WorkspaceConfig.from_flat_dict(json.loads(text))
+        if len(text) <= _KEPT_EDIT_CHARS:
+            if len(self._settings_parse) >= _KEPT_EDITS:
+                self._settings_parse.clear()
+            self._settings_parse[file_hash] = (text, config)
+        return config
 
     def path_for_file_hash(self, file_hash: str) -> Optional[str]:
         """The file this hash's edit was last saved against, or None."""
