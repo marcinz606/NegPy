@@ -897,6 +897,11 @@ class CompactSlider(BaseSlider):
         super().setToolTip(text)
         self.label.setToolTip(self.toolTip())
 
+    def set_name_color(self, color: str) -> None:
+        """One color for the name, edited or not, unless it has a color of its own."""
+        self._label_color = self._label_color or color
+        self._update_edited_state()
+
     def set_advisory(self, text: str) -> None:
         """Paint the value amber and show text when the pointer is on it; "" clears both."""
         if text == self._advisory:

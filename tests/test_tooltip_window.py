@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QFontMetricsF, QHelpEvent, QKeyEvent, QMouseEvent, QWheelEvent
+from PyQt6.QtGui import QColor, QFontMetricsF, QGuiApplication, QHelpEvent, QKeyEvent, QMouseEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QTableWidget, QWidget
 
@@ -70,7 +70,7 @@ def rest_on(widget: QWidget, at: QPoint | None = None) -> bool:
 
 
 def box_on_screen(tips) -> QRect:
-    edge = tooltip._SHADOW
+    edge = tooltip.SHADOW
     return tips._window.geometry().adjusted(edge, edge, -edge, -edge)
 
 
@@ -230,18 +230,19 @@ def test_name_keys_and_hint_are_all_drawn(qapp):
 
 def test_the_space_above_and_below_the_text_is_the_same(qapp):
     image = tooltip._draw(Tip(body="xxxx"), 1.0).toImage()
-    middle = range(tooltip._SHADOW + 12, image.width() - tooltip._SHADOW - 12)
+    middle = range(tooltip.SHADOW + 12, image.width() - tooltip.SHADOW - 12)
     lit = [y for y in range(image.height()) if any(image.pixelColor(x, y).lightness() > 150 for x in middle)]
     metrics = QFontMetricsF(tooltip._font())
-    above = lit[0] - tooltip._SHADOW - (metrics.ascent() - metrics.xHeight())
-    below = image.height() - tooltip._SHADOW - 1 - lit[-1] - metrics.descent()
+    above = lit[0] - tooltip.SHADOW - (metrics.ascent() - metrics.xHeight())
+    below = image.height() - tooltip.SHADOW - 1 - lit[-1] - metrics.descent()
     assert abs(above - below) <= 2
 
 
 def test_without_a_compositor_the_box_has_no_black_margin(tips, window, monkeypatch):
-    monkeypatch.setattr(tooltip, "_blends", lambda: False)
+    monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: "xcb"))
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     rest_on(add(window, QPushButton("x"), "Words"))
-    box = tips._window.rect().adjusted(tooltip._SHADOW, tooltip._SHADOW, -tooltip._SHADOW, -tooltip._SHADOW)
+    box = tips._window.rect().adjusted(tooltip.SHADOW, tooltip.SHADOW, -tooltip.SHADOW, -tooltip.SHADOW)
     assert box.adjusted(-1, -1, 1, 1).contains(tips._window.mask().boundingRect())
 
 
@@ -575,7 +576,7 @@ def test_the_words_are_a_little_larger_than_the_panel_text():
 
 def box_size(tip: Tip) -> QSize:
     image = tooltip._draw(tip, 1.0).toImage()
-    return image.size() - QSize(2 * tooltip._SHADOW, 2 * tooltip._SHADOW)
+    return image.size() - QSize(2 * tooltip.SHADOW, 2 * tooltip.SHADOW)
 
 
 def test_the_keys_take_no_room_from_the_text(qapp):

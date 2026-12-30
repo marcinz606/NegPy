@@ -2382,7 +2382,6 @@
   "Presets": "Thiết lập sẵn",
   "Presets are off for a frame opened from the command line.": "Thiết lập sẵn bị tắt cho khung hình được mở từ dòng lệnh.",
   "Presets are off while the output intent is Linear.": "Thiết lập sẵn bị tắt khi mục đích đầu ra là Tuyến tính.",
-  "Press Esc to close.": "Nhấn Esc để đóng.",
   "Press {value} and type a word such as “grade”.": "Nhấn {value} và gõ một từ như “cấp”.",
   "Press {value} for the split. Press it again to close it.": "Nhấn {value} để chia đôi. Nhấn lần nữa để đóng.",
   "Press {value} to keep this frame.": "Nhấn {value} để giữ khung hình này.",

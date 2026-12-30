@@ -2382,7 +2382,6 @@
   "Presets": "Vorgaben",
   "Presets are off for a frame opened from the command line.": "Vorgaben sind aus für ein Bild, das über die Befehlszeile geöffnet wurde.",
   "Presets are off while the output intent is Linear.": "Vorgaben sind aus, solange das Ausgabeziel Linear ist.",
-  "Press Esc to close.": "Zum Schließen Esc drücken.",
   "Press {value} and type a word such as “grade”.": "Drücke {value} und tippe ein Wort wie „Gradation“.",
   "Press {value} for the split. Press it again to close it.": "Drücke {value} für die Teilung. Drücke es erneut, um sie zu schließen.",
   "Press {value} to keep this frame.": "Drücke {value}, um dieses Bild zu behalten.",
