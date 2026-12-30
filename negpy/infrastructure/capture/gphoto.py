@@ -253,7 +253,7 @@ def _pin_locale() -> None:
 
     The library translates them through gettext, so `focusmode` comes back as 'Manuell'
     on a German desktop and 'Manual' on an English one. Only the *message* locale is
-    pinned — touching `LC_ALL` would also change number formatting for the rest of the app.
+    pinned here; `desktop.main._create_app` keeps the number format at a decimal point.
     """
     os.environ["LANGUAGE"] = "C"
 

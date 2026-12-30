@@ -1,4 +1,5 @@
 from negpy.kernel.system.i18n import DARKROOM, configure, install_qt_translations, language, tr
+import locale
 import os
 import sys
 
@@ -12,6 +13,7 @@ from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, use_scheme
 from negpy.features.geometry.orient import use_saved_orient_model
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.migrations.bounds import migrate_stale_frame_bounds
+from negpy.services.assets.migrations.capture_labels import migrate_capture_labels
 from negpy.services.assets.migrations.cast_removal import migrate_legacy_slide_cast_removal
 from negpy.services.assets.crosstalk import CrosstalkProfiles
 from negpy.services.assets.flatfield import FlatFieldProfiles
@@ -178,6 +180,16 @@ def _install_exception_hook() -> None:
             logger.warning("could not show the error dialog", exc_info=True)
 
     sys.excepthook = _hook
+
+
+def _create_app(argv: list[str]) -> QApplication:
+    """The application, with C number formatting kept at a decimal point.
+
+    Qt adopts the desktop's region on construction, and libgphoto2 prints and parses its shutter
+    and aperture labels in it. Qt's own text follows QLocale, which this leaves alone."""
+    app = QApplication(argv)
+    locale.setlocale(locale.LC_NUMERIC, "C")
+    return app
 
 
 def _show_error_notice(error: str) -> None:
@@ -373,6 +385,7 @@ def main() -> None:
         migrate_stale_frame_bounds(repo)
         migrate_bw_source_color(repo)
         migrate_roll_names(repo)
+        migrate_capture_labels(repo)
 
         scale = _saved_ui_scale(repo)
         if scale != 1.0 and "QT_SCALE_FACTOR" not in os.environ:
@@ -384,7 +397,7 @@ def main() -> None:
             QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
 
         qInstallMessageHandler(_filter_qt_messages)
-        app = QApplication(sys.argv)
+        app = _create_app(sys.argv)
 
         install_qt_translations(app)
         app.setApplicationName("NegPy")
