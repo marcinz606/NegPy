@@ -2,6 +2,7 @@
 
 import gc
 from dataclasses import replace
+from functools import partial
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -407,3 +408,127 @@ def test_new_display_colors_print_the_round_again(ctl):
     assert ctl.state.proof is proof and not proof.frames
     assert ctl.jobs[-1].display[1] == b"another screen"
     assert ctl.jobs[-1].exposures == ctl.jobs[jobs - 1].exposures
+
+
+def _render(ctl, *, on_canvas=True) -> None:
+    """A sharp render on its way, of an edit that differs from the photo on the canvas in one filter."""
+    config = ctl.state.config
+    config = replace(config, process=replace(config.process, local_floors=(-1.4, -1.6, -1.9), local_ceils=(-0.4, -0.5, -0.8)))
+    ctl.state.auto_meters[ctl.state.current_file_hash] = {"taken_under": ctl._readings_key(ctl.state.current_file_hash, config)}
+    if on_canvas:
+        ctl.state.last_metrics["render_identity"] = (ctl.state.current_file_hash, config)
+    ctl.state.config = replace(config, exposure=replace(config.exposure, wb_magenta=0.2))
+    ctl.request_render()
+
+
+def _lands(ctl, task) -> None:
+    pixels = np.zeros((8, 8, 3), np.float32)
+    identity = (task.source_hash, task.config)
+    ctl._on_render_finished(
+        None, {"source_hash": task.source_hash, "memo_key": task.memo_key, "base_positive": pixels, "render_identity": identity}
+    )
+
+
+def test_a_proof_goes_ahead_of_the_photo_behind_it(ctl):
+    _render(ctl)
+    ctl.toggle_ring_around()
+    assert ctl.render_worker.unwanted == ctl.renders[0].number and len(ctl.jobs) == 1
+
+    ctl._on_render_stopped(ctl.renders[0])
+    first, again = ctl.renders
+    assert again.config == first.config and again.memo_key == first.memo_key, "the photo renders again behind the view"
+    assert ctl.render_worker.unwanted != again.number and ctl.state.proof is not None
+
+    ctl.set_proof_step(2)
+    assert ctl.render_worker.unwanted == again.number, "a new round goes ahead of it too"
+
+
+@pytest.mark.parametrize("canvas", ["another photo", "another crop", "the embedded picture", "the uncropped scan"])
+def test_a_proof_waits_for_a_photo_that_it_takes_its_zoom_and_headings_from(ctl, canvas):
+    _render(ctl, on_canvas=False)
+    config, shown = ctl.state.config, ctl.state.last_metrics
+    cropped = replace(config, geometry=replace(config.geometry, crop_rect=(0.3, 0.3, 0.7, 0.7)))
+    shown["render_identity"] = {
+        "another photo": ("hz", config),
+        "another crop": (ctl.state.current_file_hash, cropped),
+        "the embedded picture": (ctl.state.current_file_hash, config),
+        "the uncropped scan": None,
+    }[canvas]
+    shown["splash"] = canvas == "the embedded picture"
+    ctl.render_worker.unwanted = None
+    ctl.toggle_ring_around()
+    assert ctl.render_worker.unwanted is None and len(ctl.jobs) == 1
+
+
+def test_an_edit_that_waits_goes_in_the_place_of_the_stopped_photo(ctl):
+    _render(ctl)
+    ctl.toggle_ring_around()
+    ctl.cancel_proof()
+    ctl._on_render_stopped(ctl.renders[0])
+    assert len(ctl.renders) == 2 and ctl._pending_render_task is None
+
+
+def test_the_baseline_of_a_split_that_the_proof_ended_does_not_take_its_place(ctl):
+    _render(ctl)
+    ctl.request_render(readback_metrics=False, config_override=ctl.state.config, compare_capture=True)
+    ctl.toggle_ring_around()
+    ctl._shown_pool_stamp = ctl._pool_overwrites
+    ctl._on_render_stopped(ctl.renders[0])
+    assert [task.compare for task in ctl.renders] == [False, False] and ctl.state.proof is not None
+
+
+@pytest.mark.parametrize("stopped", [True, False], ids=["stopped", "too late to stop"])
+def test_a_pick_drops_the_photo_and_its_undo_brings_it_back(ctl, stopped):
+    _render(ctl)
+    _open(ctl, ProofKind.COLOR)
+    ctl.pick_proof_cell(1)
+    (ctl._on_render_stopped if stopped else partial(_lands, ctl))(ctl.renders[0])
+    assert len(ctl.renders) == 1 and "base_positive" not in ctl.state.last_metrics
+
+    ctl.undo_proof_pick()
+    first, again = ctl.renders
+    assert again.config == first.config and ctl.state.proof is not None
+    _lands(ctl, again)
+    assert "base_positive" in ctl.state.last_metrics and len(ctl.renders) == 2
+
+
+@pytest.mark.parametrize("readings", ["to come", "known from before"])
+def test_a_pick_does_not_refuse_the_first_photo_of_a_crop(ctl, readings):
+    """The canvas still shows the old crop, so the view waits for this photo, its zoom and its readings."""
+    _render(ctl)
+    config = ctl.state.config
+    ctl.state.config = replace(config, geometry=replace(config.geometry, crop_rect=(0.2, 0.2, 0.8, 0.8)))
+    ctl.request_render()
+    _open(ctl, ProofKind.COLOR)
+    _lands(ctl, ctl.renders[0])
+    if readings == "known from before":
+        photo = ctl.state.current_file_hash
+        ctl.state.auto_meters[photo] = {"taken_under": ctl._readings_key(photo, ctl.state.config)}
+    ctl.pick_proof_cell(1)
+    _lands(ctl, ctl.renders[1])
+    assert "base_positive" in ctl.state.last_metrics
+    assert ctl.state.last_metrics["render_identity"][1].geometry == ctl.state.config.geometry
+
+
+def test_a_pick_does_not_refuse_the_photo_that_brings_the_readings(ctl):
+    """Auto Grade has just been turned on: the headings and the cards need what this photo measures."""
+    _render(ctl)
+    exposure = ctl.state.config.exposure
+    ctl.state.config = replace(ctl.state.config, exposure=replace(exposure, auto_normalize_contrast=not exposure.auto_normalize_contrast))
+    ctl.request_render()
+    _lands(ctl, ctl.renders[0])
+    _open(ctl, ProofKind.COLOR)
+    assert ctl.render_worker.unwanted != ctl.renders[1].number
+    ctl.pick_proof_cell(1)
+    assert "base_positive" not in ctl.state.last_metrics
+    _lands(ctl, ctl.renders[1])
+    assert "base_positive" in ctl.state.last_metrics
+
+
+def test_a_stopped_photo_does_not_come_back_on_another_one(ctl):
+    _render(ctl)
+    _open(ctl, ProofKind.COLOR)
+    ctl.session.select_file(1)
+    before = len(ctl.renders)
+    ctl._on_render_stopped(ctl.renders[0])
+    assert len(ctl.renders) == before

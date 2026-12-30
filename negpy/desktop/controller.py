@@ -285,6 +285,8 @@ from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.infrastructure.storage.local_asset_store import LocalAssetStore
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG, render_scale_factor
 from negpy.kernel.system.logging import get_logger
+from negpy.services.rendering.gpu_engine import _analysis_cache_key
+from negpy.services.rendering.image_processor import _bake_keys
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 from negpy.services.rendering.preview_manager import PreviewManager
 from negpy.services.rendering.source_identity import source_token
@@ -1070,6 +1072,11 @@ class AppController(QObject):
         self._is_rendering = False
         self._busy_toast = False
         self._pending_render_task: Any = None
+        self._render_number = 0
+        # (number, `_readings_key`, Masking) of the running render, if it is a sharp one that a drag or a proof may stop.
+        self._stoppable: Optional[tuple] = None
+        # (photo, edit) of a sharp render that never landed; asked for again if the edit is still or again that one.
+        self._unlanded: Optional[tuple] = None
         # Renders that never reach the screen (compare captures, proofs) but
         # overwrite the engine's output texture. Every RenderTask carries the count it started at.
         self._pool_overwrites = 0
@@ -1297,6 +1304,7 @@ class AppController(QObject):
         self.render_worker.proof_failed.connect(self.on_proof_failed)
         self.render_worker.busy.connect(self._on_render_busy)
         self.render_worker.finished.connect(self._on_render_finished)
+        self.render_worker.stopped.connect(self._on_render_stopped)
         self.render_worker.metrics_updated.connect(self._on_metrics_updated)
         self.render_worker.error.connect(self._on_render_error)
 
@@ -4729,6 +4737,9 @@ class AppController(QObject):
             raw = self.state.preview_raw
             self._pool_overwrites += 1
             self._shared_texture_taken()
+            if self._shows_all_but_exposure():
+                # The view covers the sharp picture, which renders again once the versions are printed.
+                self._stop_sharp_render()
             self.proof_requested.emit(
                 ProofTask(
                     buffer=raw,
@@ -4751,6 +4762,13 @@ class AppController(QObject):
             )
         self.proof_changed.emit()
 
+    def _shows_all_but_exposure(self) -> bool:
+        """The photo on the canvas is metered and framed as the edit is. A proof takes its zoom and its headings from it."""
+        shown, config = self.state.last_metrics.get("render_identity"), self.state.config
+        if not shown or self.state.last_metrics.get("splash"):
+            return False
+        return shown[0] == self.state.current_file_hash and replace(shown[1], exposure=config.exposure) == config
+
     def on_proof_frame(self, request: int, exposure: Any, frame: Any) -> None:
         proof = self.state.proof
         if proof is None or request != self._proof_request:
@@ -4765,7 +4783,11 @@ class AppController(QObject):
     def _set_proof_center(self, exposure: ExposureConfig) -> None:
         """The edit follows the center as an unsaved preview, so the cards show what the picks did."""
         self.session.update_config(replace(self.state.config, exposure=exposure), persist=False, render=False)
+        if self._shows_all_but_exposure() and self._has_readings(self._readings_key(self.state.current_file_hash or "", self.state.config)):
+            # The photo that still renders behind the view is another edit. Without these two, the view still needs it.
+            self._expected_render_key = self._render_memo_key()
         self._print_proof()
+        self._render_unlanded()
         self.config_updated.emit()
 
     def pick_proof_cell(self, index: int) -> None:
@@ -9655,7 +9677,9 @@ class AppController(QObject):
             halves = tuple(flat_master_config(half) for half in halves)
         cam_xyz, camera_wb = self._effective_cam_xyz()
         interactive_scopes = self._interactive_scopes() if interactive and config_override is None and not ephemeral else None
+        self._render_number += 1
         task = RenderTask(
+            number=self._render_number,
             buffer=preview_raw,
             config=config_override if config_override is not None else self.state.config,
             config_override=config_override is not None,
@@ -9709,6 +9733,11 @@ class AppController(QObject):
             if compare_capture and self._pending_render_task is not None and not self._pending_render_task.compare:
                 return
             self._pending_render_task = task
+            # The release renders the frame again. A step without a drag has no soft picture, so it waits its turn,
+            # and a tool that shows the uncropped scan brings no other print.
+            lets_go_to_print = self.state.active_tool not in UNCROPPED_PREVIEW_TOOLS
+            if interactive and plain and not ephemeral and lets_go_to_print:
+                self._stop_sharp_render()
             return
 
         self._emit_render_task(task)
@@ -9841,7 +9870,32 @@ class AppController(QObject):
         moved = bool(identity) and identity[1].geometry != task.config.geometry
         if (shown, moved, self._pool_overwrites) != (task.displayed_output, task.displayed_moved, task.pool_stamp):
             task = replace(task, displayed_output=shown, displayed_moved=moved, pool_stamp=self._pool_overwrites)
+        self._stoppable = None
+        if task.memo_key:
+            self._stoppable = task.number, self._readings_key(task.source_hash, task.config), task.config.lab.sharpen_masking
+            self._unlanded = None
         self.render_requested.emit(task)
+
+    def _stop_sharp_render(self) -> None:
+        """Not one that brings new readings: the sliders and a proof need them, and a drag back to where it began would
+        lose them. The frames of a warp drag hold the readings they have, and its release always renders."""
+        if self._stoppable is None:
+            return
+        number, key, masking = self._stoppable
+        lab = self.state.config.lab
+        if lab.sharpen_auto_masking and lab.sharpen_masking != masking:
+            return  # Auto Masking reads the finished print, which every edit changes, so its own slider waits for it
+        if self._warping or self.hand_geometry is not None or self._has_readings(key):
+            self.render_worker.unwanted = number
+
+    def _readings_key(self, photo: str, config: WorkspaceConfig) -> tuple:
+        """What the stored readings of a photo (`auto_meters`) depend on: the engine's own key, and the decode. Repairs
+        hardly move them."""
+        source = _bake_keys(photo, replace(config, retouch=RetouchConfig()), config.process.demosaic_preview, False)[0]
+        return _analysis_cache_key(config, source), self.state.hq_preview
+
+    def _has_readings(self, key: tuple) -> bool:
+        return self.state.auto_meters.get(self.state.current_file_hash or "", {}).get("taken_under") == key
 
     def _interactive_scopes(self) -> frozenset[str]:
         """The scope passes a drag frame runs: those of the Analysis tab in front. The joint color
@@ -11768,6 +11822,8 @@ class AppController(QObject):
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
             self._film = None
+            if self.state.proof is not None and metrics.get("memo_key"):
+                self._unlanded = metrics.get("render_identity")  # a pick refused it, and may be undone
             if metrics.get("compare"):
                 self._in_flight_compare_key = ""
                 if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
@@ -12112,13 +12168,15 @@ class AppController(QObject):
             self.request_render(keep_overlays=unchanged)
 
     def _dispatch_pending_render(self) -> None:
-        """Start the render queued while the last one was running, if any."""
-        if self._pending_render_task:
+        """Start the render queued while the last one was running, if any, or the one that never landed."""
+        if self._pending_render_task is None:
+            self._render_unlanded()
+        else:
             task = self._pending_render_task
             self._pending_render_task = None
             if task.compare:
                 if not (self.state.compare_mode or self.state.compare_hold):
-                    if not self._is_rendering and self._pool_overwritten():
+                    if not self._render_unlanded() and not self._is_rendering and self._pool_overwritten():
                         AppController._reprint_view(self)
                     return
                 if self.state.last_metrics.get("display_orient") is not None:
@@ -12178,6 +12236,12 @@ class AppController(QObject):
             if not proc.lock_bounds and (bounds.floors != proc.local_floors or bounds.ceils != proc.local_ceils):
                 changes["local_floors"] = bounds.floors
                 changes["local_ceils"] = bounds.ceils
+
+        identity, readings = metrics.get("render_identity"), self.state.auto_meters.get(src or "")
+        if metrics.get("memo_key") and identity and readings is not None and not metrics.get("dropped"):
+            box = metrics.get("meter_resolved")
+            found = changes if box is None else {**changes, "meter_rect": box.rect}
+            readings["taken_under"] = self._readings_key(identity[0], replace(identity[1], process=replace(identity[1].process, **found)))
 
         if changes:
             before = self.state.config
@@ -12241,6 +12305,27 @@ class AppController(QObject):
         self.set_status(tr("Failed to load file: {message}", message=message), 5000, kind="error")
         self.load_failed.emit()
         AppController._continue_background_work(self)
+
+    def _on_render_stopped(self, task: RenderTask) -> None:
+        """A drag or a proof overtook the sharp picture: the frame on screen stays until the next one lands."""
+        self._is_rendering = False
+        self._clear_busy_toast()
+        self._unlanded = (task.source_hash, task.config)
+        self._dispatch_pending_render()
+        AppController._continue_background_work(self)
+
+    def _render_unlanded(self) -> bool:
+        """Ask for the sharp picture that never landed, if the edit is that one and nothing else renders it: behind
+        a proof, and after a drag back to where it began, which commits nothing. A warp drag asks by itself."""
+        if self._is_rendering or self._warping or self.hand_geometry is not None:
+            return False
+        if self.state.average_peek or self._zone_preview_shown:  # the canvas shows another print, which ends with a render
+            return False
+        if self._unlanded != (self.state.current_file_hash or "preview", self.state.config):
+            return False
+        self._unlanded = None
+        self.request_render(keep_overlays=True)
+        return True
 
     def _on_render_error(self, message: str) -> None:
         self.state.is_processing = self._is_rendering = False

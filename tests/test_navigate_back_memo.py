@@ -49,7 +49,9 @@ def _stub(memo, **overrides):
         _in_flight_compare_key="",
         _freeze_resolved_auto_crop=MagicMock(),
         _freeze_resolved_meter=MagicMock(),
+        _render_unlanded=MagicMock(),
         state=SimpleNamespace(
+            proof=None,
             config=object(),
             metrics_lock=MagicMock(__enter__=lambda s: None, __exit__=lambda s, *a: None),
             last_metrics={},
