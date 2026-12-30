@@ -1,7 +1,7 @@
 """The slide renders: a Slide as captured and a Positive frame. The engine routes here by
 process.path.render_path."""
 
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import negpy_core
 import numpy as np
@@ -29,6 +29,8 @@ from negpy.features.exposure.normalization import (
     roi_on,
     unmix_log_image,
 )
+from negpy.features.local.logic import frame_local_maps
+from negpy.features.local.models import LocalAdjustmentsConfig
 from negpy.features.process.fade import (
     apply_crossover,
     crossover_offsets,
@@ -49,11 +51,13 @@ from negpy.features.transparency.logic import (
     fade_white_grid,
     density_stage,
     measure_transfer_neutral_axis,
+    slide_mask_params,
     transfer_assumed_anchor,
     transfer_auto_terms,
     transfer_bounds,
     transfer_cast_affine,
     transfer_curve_params,
+    transfer_mask_scales,
     transfer_point_offsets,
 )
 
@@ -191,8 +195,10 @@ class TransferProcessor:
         positive_source: bool = False,
         white_target: Optional[float] = None,
         mono_weights: Optional[tuple[float, float, float]] = None,
+        local_config: Optional[LocalAdjustmentsConfig] = None,
     ):
         self.config = config
+        self.local_config = local_config
         self.positive_source = positive_source
         self.white_target = white_target
         self.mono_weights = mono_weights
@@ -249,6 +255,14 @@ class TransferProcessor:
         if self.mono_weights is not None:
             # B&W: one density before the curve, and luma after it so per-channel trims cannot tint.
             image = negpy_core.matmul_3x3(np.ascontiguousarray(image, dtype=np.float32), collapse_matrix(self.mono_weights))
+        local_kw: Dict[str, Any] = {}
+        local_maps = frame_local_maps(self.local_config, image.shape, context)
+        if local_maps is not None and self.local_config is not None:
+            local_kw = {
+                "local_maps": local_maps,
+                "mask_scales": transfer_mask_scales(final_bounds, self.config.grade, contrast),
+                "key_params": slide_mask_params(self.local_config, self.config, context.metrics, self.positive_source),
+            }
         out = apply_transfer_curve(
             image,
             exposure_offset,
@@ -270,6 +284,7 @@ class TransferProcessor:
                 self.config.dye_separation_trim_blue,
             ),
             damping=self.config.separation_damping,
+            **local_kw,
         )
         if self.mono_weights is not None:
             return negpy_core.gray_to_rgb(get_luminance(out))

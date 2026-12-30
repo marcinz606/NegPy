@@ -15,6 +15,7 @@ from PIL import Image
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.geometry.models import orients_on_arm
 from negpy.features.geometry.orient import orientation_key
+from negpy.features.process.path import RenderPath, render_path
 
 # Bump in any change that alters rendered pixels for unchanged settings, a changed default included.
 THUMBNAIL_RENDER_VERSION = 51
@@ -129,6 +130,9 @@ def thumbnail_fingerprint(
     if config.finish.carrier_width > 0.0:
         # The carrier's width is in print units, so the export print size reaches its pixels.
         payload["carrier_print_size"] = config.export.export_print_size
+    if any(m.enabled for m in config.local.masks) and render_path(config.process) is not RenderPath.PRINT:
+        # Slides printed no masks at first. Only these thumbnails changed, so the version did not have to.
+        payload["slide_masks"] = True
     blob = json.dumps(payload, sort_keys=True, default=str)
     digest, geometry = hashlib.sha256(blob.encode()).hexdigest(), config.geometry
     return digest + UPRIGHT if geometry.crop_from_auto and orients_on_arm(geometry) else standing(digest, orientation_key(geometry))

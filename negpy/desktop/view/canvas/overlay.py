@@ -54,7 +54,7 @@ from negpy.features.exposure.analysis import (
     zone_region_labels,
     zone_shares,
 )
-from negpy.features.exposure.bw_filter import printed_exposure, printed_local
+from negpy.features.exposure.bw_filter import collapse_weights, printed_exposure, printed_local
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.geometry.logic import (
@@ -73,9 +73,10 @@ from negpy.features.exposure.placement import key_edges
 from negpy.features.exposure.shown_units import as_shown
 from negpy.features.local.logic import limited_indices, min_points, outline_points, overlapping_masks, rasterise
 from negpy.features.local.models import MaskShape
-from negpy.features.process.path import RenderPath, render_path
+from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.features.retouch.models import HEAL_SIZE_REF
 from negpy.features.retouch.logic import trace_scratch
+from negpy.features.transparency.logic import slide_key_edges
 from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 from negpy.services.view.printing_notes import mask_notes, recipe_lines
@@ -3557,8 +3558,7 @@ class CanvasOverlay(QWidget):
         masks = self.state.config.local.masks
         self._local_mask_screen_polys = []
         self._local_mask_screen_ctrl = []
-        # A slide prints no masks, so it draws no tint and no handle to grab.
-        if not masks or render_path(self.state.config.process) is not RenderPath.PRINT:
+        if not masks:
             return
 
         with self.state.metrics_lock:
@@ -3652,7 +3652,10 @@ class CanvasOverlay(QWidget):
         if content.width() <= 0 or content.height() <= 0:
             return None
         conf = self.state.config
-        edges = key_edges(mask, conf.exposure, conf.process.process_mode, metrics)
+        if render_path(conf.process) is RenderPath.PRINT:
+            edges = key_edges(mask, conf.exposure, conf.process.process_mode, metrics)
+        else:
+            edges = slide_key_edges(mask, conf.exposure, metrics, conf.process.positive_source)
         roi = metrics.get("active_roi")
         crop_full = bool(metrics.get("crop_preview_full"))
         # Box relative to the content, so panning reuses the cache.
@@ -3676,16 +3679,18 @@ class CanvasOverlay(QWidget):
         return key, build
 
     def _tone_luma(self, metrics: Dict[str, Any]) -> Optional[np.ndarray]:
-        """The normalized log's luma, read back once per render."""
+        """The tone a limit reads off the normalized log, read back once per render. B&W reads it through its filter."""
         nl = metrics.get("normalized_log")
         if nl is None:
             return None
+        conf = self.state.config
+        weights = collapse_weights(conf.process, conf.exposure) if is_mono(conf.process) else (LUMA_R, LUMA_G, LUMA_B)
         serial = metrics.get("render_serial")
-        if self._tone_luma_cache is not None and serial is not None and self._tone_luma_cache[0] == serial:
+        if self._tone_luma_cache is not None and serial is not None and self._tone_luma_cache[0] == (serial, weights):
             return self._tone_luma_cache[1]
         arr = nl if isinstance(nl, np.ndarray) else np.asarray(nl.readback_region(0, 0, nl.width, nl.height), dtype=np.float32)
-        lum = (LUMA_R * arr[..., 0] + LUMA_G * arr[..., 1] + LUMA_B * arr[..., 2]).astype(np.float32)
-        self._tone_luma_cache = (serial, lum)
+        lum = sum(w * arr[..., ch] for ch, w in enumerate(weights)).astype(np.float32)
+        self._tone_luma_cache = ((serial, weights), lum)
         return lum
 
     def _draw_gradient_axis(self, painter: QPainter, a: QPointF, b: QPointF) -> None:
@@ -4292,8 +4297,6 @@ class CanvasOverlay(QWidget):
         """The selected mask and its screen control points, or None."""
         idx = getattr(self.state, "local_selected_mask", -1)
         masks = self.state.config.local.masks
-        if render_path(self.state.config.process) is not RenderPath.PRINT:
-            return None
         if 0 <= idx < len(masks) and idx < len(self._local_mask_screen_ctrl):
             pts = self._local_mask_screen_ctrl[idx]
             if len(pts) >= min_points(masks[idx].shape):

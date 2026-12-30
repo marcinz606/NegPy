@@ -9,7 +9,9 @@ from PIL import Image
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.hdr.models import HdrConfig
 from negpy.features.lab.models import SharpenMethod
-from negpy.features.process.models import DemosaicMode
+from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask
+from negpy.features.process.models import DemosaicMode, ProcessMode
+from negpy.features.process.path import RenderPath
 from negpy.infrastructure.storage.local_asset_store import LocalAssetStore
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.services.assets import thumbnail_fingerprint as tf
@@ -234,6 +236,27 @@ class TestAssetStoreFingerprint:
         self.store.save_thumbnail("h3", self.img, fingerprint="deadbeef")
         self.store.clear_thumbnails()
         assert self.store.get_thumbnail_fingerprint("h3") is None
+
+
+def test_only_a_slide_with_masks_is_out_of_date_since_slides_print_masks(monkeypatch) -> None:
+    mask = LocalMask(vertices=((0.0, 0.0), (0.5, 0.0), (0.5, 0.5)), stops=1.0)
+
+    def fingerprints():
+        found = {}
+        for mode, positive in ((ProcessMode.C41, False), (ProcessMode.BW, False), (ProcessMode.E6, False), (ProcessMode.E6, True)):
+            for masks in ((), (mask,), (replace(mask, enabled=False),)):
+                config = WorkspaceConfig()
+                process = replace(config.process, process_mode=mode, positive_source=positive)
+                found[mode, positive, any(m.enabled for m in masks), len(masks)] = _fp(
+                    replace(config, process=process, local=LocalAdjustmentsConfig(masks=masks))
+                )
+        return found
+
+    now = fingerprints()
+    monkeypatch.setattr(tf, "render_path", lambda process: RenderPath.PRINT)
+    before = fingerprints()
+    changed = {key for key in now if now[key] != before[key]}
+    assert changed == {(ProcessMode.E6, False, True, 1), (ProcessMode.E6, True, True, 1)}
 
 
 _DEFAULTS_GOLDEN = os.path.join(os.path.dirname(__file__), "thumbnail_fingerprint_defaults.json")

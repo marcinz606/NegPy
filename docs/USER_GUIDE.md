@@ -391,16 +391,16 @@ The paper the picture prints on, and how it turns light into tones from black to
 <!-- panel:local -->
 ### 5.4 Dodge & Burn: lighten or darken areas
 
-Draw a shape, then make only that area lighter (dodge) or darker (burn). A slide does not use this card, but its masks stay.
+Draw a shape, then make only that area lighter (dodge) or darker (burn).
 
 *   **Draw**: click to place points. Double-click, press Enter or click near the start to close the shape. Drag a point to move it, click a "+" on an edge to add one, and right-click a point to delete it.
 *   **Oval**: drag out an oval. Its handles move, stretch and turn it.
 *   **Card**: a burn that fades out, like a card moved over the paper. Drag from the full-strength edge (solid line) to where it ends (dashed line).
 *   **Mask list**: click a mask to select it. Its icons turn it on or off, invert it (act everywhere except inside it), show its outline or delete it. The controls for the selected mask show under the list.
-*   **Burn**: positive darkens the area, negative lightens it. The unit is stops: +1 doubles the light.
+*   **Burn**: positive darkens the area, negative lightens it. The unit is stops: +1 doubles the light on a print, and halves it on a slide.
 *   **Feather**: how soft the edge is.
 *   **Grade**: contrast inside the mask. Negative gives more contrast.
-*   **Flash**: brings back detail in bright areas inside the mask, like Preflash.
+*   **Flash**: brings back detail in bright areas inside the mask, like Preflash. Slides do not use it.
 *   **Filtration** (fold): **Cyan**, **Magenta** and **Yellow** change the color inside the mask only, on top of the Filtration card. Add Yellow to warm a blue shadow. Black and white does not use it.
 *   **Tone Limit**: **Highlights** or **Shadows** makes the mask act only on tones lighter or darker than **Tone Zone** (0 is black, V middle gray, X white). A sky burn then stops at the skyline. **Tone Softness** sets how gradually it starts.
 

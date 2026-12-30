@@ -51,7 +51,7 @@ from negpy.features.exposure.normalization import (
     effective_crosstalk_matrix,
     unmix_log_image,
 )
-from negpy.features.local.logic import compute_local_maps, has_filter_planes, limited_indices
+from negpy.features.local.logic import frame_local_maps, has_filter_planes, limited_indices
 from negpy.features.local.models import LocalAdjustmentsConfig
 from negpy.features.process.models import ProcessConfig, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
 from negpy.kernel.image.logic import get_luminance
@@ -208,25 +208,6 @@ class PhotometricProcessor:
         self.local_config = local_config
         self.bw_weights = bw_weights
 
-    def _build_local_maps(self, image: ImageBuffer, context: PipelineContext) -> Optional[np.ndarray]:
-        if self.local_config is None or not self.local_config.masks:
-            return None
-        h, w = image.shape[:2]
-        geo = context.metrics.get("geometry_params", {})
-        return compute_local_maps(
-            self.local_config,
-            h,
-            w,
-            orig_shape=context.original_size,
-            rotation=geo.get("rotation", 0),
-            fine_rotation=geo.get("fine_rotation", 0.0),
-            flip_horizontal=geo.get("flip_horizontal", False),
-            flip_vertical=geo.get("flip_vertical", False),
-            distortion_k1=context.metrics.get("distortion_k1", 0.0),
-            converge_v=geo.get("converge_v", 0.0),
-            converge_h=geo.get("converge_h", 0.0),
-        )
-
     def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
         if self.config.render_intent == RenderIntent.FLAT:
             return self._process_flat(image, context)
@@ -326,7 +307,7 @@ class PhotometricProcessor:
             # instead of mixing three.
             image = negpy_core.matmul_3x3(np.ascontiguousarray(image, dtype=np.float32), collapse_matrix(self.bw_weights))
 
-        local_maps = self._build_local_maps(image, context)
+        local_maps = frame_local_maps(self.local_config, image.shape, context)
         if local_maps is not None:
             local_maps = np.ascontiguousarray(local_maps, dtype=np.float32)
         ev_map = None if local_maps is None else negpy_core.extract_channel(local_maps, 0)

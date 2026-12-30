@@ -55,8 +55,7 @@ def test_selected_mask_editable_without_draw_tool() -> None:
     assert ev.isAccepted()
 
 
-def test_a_slide_mask_cannot_be_edited_on_the_canvas() -> None:
-    """A slide prints no masks and grays the panel, so the canvas must not edit them either."""
+def test_a_slide_mask_is_edited_on_the_canvas_too() -> None:
     overlay = _overlay_with_mask(ToolMode.NONE)
     cfg = overlay.state.config
     overlay.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6))
@@ -69,8 +68,9 @@ def test_a_slide_mask_cannot_be_edited_on_the_canvas() -> None:
     )
     overlay.mousePressEvent(ev)
 
-    assert overlay._local_drag_vertex is None
-    assert overlay.try_delete_local_vertex(QPointF(80, 20)) is False
+    assert overlay._local_drag_vertex == 0
+    overlay._local_drag_vertex = None
+    assert overlay.try_delete_local_vertex(QPointF(80, 20)) is True
 
 
 def test_press_grabs_mask_vertex() -> None:

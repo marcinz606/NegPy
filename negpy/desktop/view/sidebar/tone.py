@@ -454,8 +454,8 @@ class ToneSidebar(BaseSidebar):
             # Zone Density with the print's own weights, and they are the only controls there that
             # open shadows without moving the whole scale. Split Grade does not, because it rotates
             # contrast about the same centres and the transfer curve has no per-zone slope to rotate.
-            # The transfer curve takes no dodge/burn map, and the mask rides it; it takes no
-            # diffusion plane or flash either, and always fades a lift at the bottom of its window.
+            # The transfer curve takes no diffusion plane or flash either, and always fades a lift at
+            # the bottom of its window.
             for w in (self.split_grade_fold.content, self.aids_fold.content, self.hold_black_action):
                 w.setVisible(not transfer)
             # Per-layer trims are meaningless on a single-emulsion B&W paper.

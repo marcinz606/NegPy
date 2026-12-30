@@ -112,11 +112,16 @@ def key_edges(mask: LocalMask, exposure: Any, process_mode: Optional[str], metri
 
 
 def limited_mask_params(local: LocalAdjustmentsConfig, exposure: Any, process_mode: Optional[str], metrics: Any) -> Optional[np.ndarray]:
+    """`mask_param_rows` on the print curve."""
+    return mask_param_rows(local, lambda mask: key_edges(mask, exposure, process_mode, metrics))
+
+
+def mask_param_rows(local: LocalAdjustmentsConfig, edges: Callable[[LocalMask], Tuple[float, float]]) -> Optional[np.ndarray]:
     """(stops, ISO-R delta, e0, e1, filter_stops) per tone-limited mask, in plane order; None when there is none."""
     masks = limited_masks(local)
     if not masks:
         return None
-    return np.array([(m.stops, m.grade, *key_edges(m, exposure, process_mode, metrics), *filter_stops(m)) for m in masks], dtype=np.float64)
+    return np.array([(m.stops, m.grade, *edges(m), *filter_stops(m)) for m in masks], dtype=np.float64)
 
 
 def solve_placement(

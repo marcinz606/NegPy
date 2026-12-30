@@ -1,8 +1,13 @@
-import numpy as np
+from dataclasses import replace
 
+import numpy as np
+import pytest
+
+from negpy.desktop.session import AppState
 from negpy.desktop.view.canvas.overlay import feathered_mask_image, tone_weight
 from negpy.features.local.logic import rasterise
 from negpy.features.local.models import MaskShape
+from negpy.features.process.models import ProcessMode
 from PyQt6.QtGui import QColor, QImage
 
 DODGE = QColor(232, 200, 74)
@@ -81,9 +86,7 @@ _CENTRES = {"selected": (20, 20), "crossing": (65, 65), "clear": (85, 15)}
 
 def _overlay_with_three_masks():
     """A 100x100 view with mask 0 selected, ready for _draw_local_masks."""
-    from dataclasses import replace
     from PyQt6.QtCore import QRectF
-    from negpy.desktop.session import AppState
     from negpy.desktop.view.canvas.overlay import CanvasOverlay
     from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask
     from negpy.services.view.coordinate_mapping import CoordinateMapping
@@ -112,6 +115,13 @@ def _tint_alphas(overlay) -> dict:
 
 def test_every_mask_is_tinted_when_idle(qapp):
     assert all(a > 0 for a in _tint_alphas(_overlay_with_three_masks()).values())
+
+
+def test_every_mask_is_tinted_on_a_slide_too(qapp):
+    overlay = _overlay_with_three_masks()
+    cfg = overlay.state.config
+    overlay.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6))
+    assert all(a > 0 for a in _tint_alphas(overlay).values())
 
 
 def test_slider_drag_holds_off_the_selected_tint_and_the_ones_it_crosses(qapp):
@@ -175,3 +185,71 @@ def test_the_tone_weight_is_zero_off_the_frame():
     lum = np.full((10, 20), 0.2, dtype=np.float32)
     w = tone_weight(lum, (0.6, 0.4), np.array([-0.1, 0.5, 1.2]), np.array([0.5]), roi=None, crop_full=False)
     np.testing.assert_array_equal(w, [[0.0, 1.0, 0.0]])
+
+
+@pytest.mark.parametrize(
+    "process_mode, changes, exposure",
+    [
+        (ProcessMode.E6, {"slide_bw": True}, {}),
+        (ProcessMode.E6, {}, {}),
+        (ProcessMode.E6, {"positive_source": True}, {"density": 1.2}),
+        (ProcessMode.E6, {}, {"auto_exposure": True, "auto_normalize_contrast": True}),
+        (ProcessMode.BW, {}, {}),
+    ],
+)
+def test_the_tint_marks_the_tones_the_render_burns(qapp, process_mode, changes, exposure):
+    """The same curve, metered values and B&W filter decide both, so the tint names no tone the burn leaves alone."""
+    from negpy.features.exposure.models import BwFilter
+    from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskKey
+    from tests.test_transparency_transfer import _e6_config, _run_stages
+
+    cfg = _e6_config()
+    process = replace(cfg.process, process_mode=process_mode, source_color=True, **changes)
+    cfg = replace(cfg, process=process, exposure=replace(cfg.exposure, bw_filter=BwFilter.RED_25, **exposure))
+    grays = np.geomspace(0.004, 0.9, 60)
+    colors = [(0.08, 0.2, 0.04), (0.5, 0.05, 0.05), (0.12, 0.28, 0.62), (0.3, 0.25, 0.1), *((g, g, g) for g in grays)]
+    img = np.ascontiguousarray(np.repeat(np.array(colors, dtype=np.float32)[None], 8, axis=0))
+    mask = LocalMask(vertices=((-1, -1), (2, -1), (2, 2), (-1, 2)), feather=0.0, stops=1.0, key=MaskKey.HIGHLIGHTS, key_zone=5.0)
+    plain, ctx = _run_stages(img, cfg, cam_xyz=None)
+    burned = _run_stages(img, replace(cfg, local=LocalAdjustmentsConfig(masks=(mask,))), cam_xyz=None)[0]
+
+    overlay = _overlay_with_three_masks()
+    overlay.state.config = cfg
+    _key, build = overlay._tone_tint(mask, {**ctx.metrics, "render_serial": 1}, 0.0, 0.0, W, H)
+    weight = build(len(colors), 1)[0]
+    moved = np.abs(burned - plain)[4].max(axis=-1) > 1e-5
+    assert moved[weight > 0.01].all() and not moved[weight == 0.0].any()
+    assert moved.any() and not moved.all()
+
+
+def test_the_tint_reads_color_and_gray_scans_without_a_filter(qapp):
+    from negpy.features.exposure.bw_filter import collapse_weights
+    from negpy.features.exposure.models import BwFilter
+    from negpy.kernel.image.logic import LUMA_B, LUMA_G, LUMA_R
+
+    luma = (LUMA_R, LUMA_G, LUMA_B)
+    gray = collapse_weights(replace(AppState().config.process, process_mode=ProcessMode.BW, source_color=False), AppState().config.exposure)
+
+    values = np.array([0.1, 0.5, 0.9], dtype=np.float32)
+    metrics = {"normalized_log": values[None, None], "render_serial": 1}
+    overlay = _overlay_with_three_masks()
+    cfg = overlay.state.config
+    for mode, source_color, weights in ((ProcessMode.C41, True, luma), (ProcessMode.E6, True, luma), (ProcessMode.BW, False, gray)):
+        process = replace(cfg.process, process_mode=mode, source_color=source_color)
+        overlay.state.config = replace(cfg, process=process, exposure=replace(cfg.exposure, bw_filter=BwFilter.RED_25))
+        overlay._tone_luma_cache = None
+        assert float(overlay._tone_luma(metrics)[0, 0]) == pytest.approx(float(values @ weights), abs=1e-6), mode
+
+
+def test_another_bw_filter_reads_the_tint_again(qapp):
+    from negpy.features.exposure.models import BwFilter
+
+    overlay = _overlay_with_three_masks()
+    cfg = overlay.state.config
+    metrics = {"normalized_log": np.array([[[0.1, 0.5, 0.9]]], dtype=np.float32), "render_serial": 1}
+    seen = []
+    for bw_filter in (BwFilter.NONE, BwFilter.RED_25):
+        process = replace(cfg.process, process_mode=ProcessMode.BW, source_color=True)
+        overlay.state.config = replace(cfg, process=process, exposure=replace(cfg.exposure, bw_filter=bw_filter))
+        seen.append(float(overlay._tone_luma(metrics)[0, 0]))
+    assert seen[0] != pytest.approx(seen[1], abs=0.05)

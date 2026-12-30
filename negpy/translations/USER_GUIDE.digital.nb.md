@@ -109,19 +109,19 @@ Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til
     *   **Høylysmykhet** (Mørkerom: Skulder): former hvordan høylysene går over i hvitt. Positiv gjør overgangen mykere, negativ gjør den hardere og kan miste detaljer. Hvitt flytter seg ikke.
 *   **Global / R / G / B**: R, G eller B bruker kurvekontrollene på ett fargelag.
 
-<!-- panel:local src:510facee -->
+<!-- panel:local src:4db95faa -->
 ## 5.4 Skygging og etterbelysning: gjør områder lysere eller mørkere
 
-Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (etterbelysning). Et dias bruker ikke dette kortet, men maskene blir stående.
+Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (etterbelysning).
 
 *   **Tegn**: klikk for å plassere punkter. Dobbeltklikk, trykk Enter eller klikk nær starten for å lukke formen. Dra et punkt for å flytte det, klikk en "+" på en kant for å legge til et, og høyreklikk et punkt for å slette det.
 *   **Oval**: dra ut en oval. Håndtakene flytter, strekker og dreier den.
 *   **Kort**: en etterbelysning som toner ut, som et kort som flyttes over papiret. Dra fra kanten med full styrke (heltrukket linje) til der den slutter (stiplet linje).
 *   **Maskeliste**: klikk en maske for å velge den. Ikonene slår den på eller av, inverterer den (virker overalt unntatt innenfor den), viser omrisset eller sletter den. Kontrollene for den valgte masken vises under listen.
-*   **Etterbelysning**: positiv gjør området mørkere, negativ gjør det lysere. Enheten er blendertrinn: +1 dobler lyset.
+*   **Etterbelysning**: positiv gjør området mørkere, negativ gjør det lysere. Enheten er blendertrinn: +1 dobler lyset på en kopi og halverer det på et dias.
 *   **Mykning**: hvor myk kanten er.
 *   **Kontrast** (Mørkerom: Gradering): kontrast innenfor masken. Positiv gir mer kontrast.
-*   **Høylysdetaljer** (Mørkerom: Forbelysning): henter tilbake detaljer i lyse områder innenfor masken.
+*   **Høylysdetaljer** (Mørkerom: Forbelysning): henter tilbake detaljer i lyse områder innenfor masken. Dias bruker dem ikke.
 *   **Farge** (Mørkerom: Filtrering; fold): **Rød/cyan**, **Grønn/magenta** og **Blå/gul** endrer fargen bare innenfor masken, i tillegg til kortet Farge. Øk Blå/gul for å varme opp en blå skygge. Svart-hvitt bruker den ikke.
 *   **Tonegrense**: **Høylys** eller **Skygger** får masken til å virke bare på toner lysere eller mørkere enn **Tonesone** (0 er svart, V mellomgrå, X hvit). En etterbelysning av himmelen stopper da ved horisonten. **Tonemykhet** angir hvor gradvis den starter.
 

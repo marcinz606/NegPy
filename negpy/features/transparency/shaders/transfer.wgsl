@@ -34,11 +34,26 @@ struct TransferUniforms {
     separation: vec4<f32>,
     // B&W slide: xyz = collapse weights, w = on. Mirrors TransferProcessor's mono_weights.
     mono: vec4<f32>,
+    // Dodge & Burn, mirroring negpy_core/src/transfer.rs: x = density of one stop, y = on,
+    // z = the filter planes are in use. w unused.
+    local: vec4<f32>,
+    // xyz = density of one filtration stop, ahead of the contrast.
+    filter_stop: vec4<f32>,
+    // x = tone-limited masks, y = the frame's ISO-R grade, zw = the ladder it is clamped to.
+    key_meta: vec4<f32>,
+    // Per tone-limited mask: (stops, ISO-R delta, e0, e1), then its filtration stops.
+    keyed: array<vec4<f32>, 4>,
+    key_filter: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
 @group(0) @binding(1) var output_tex: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var<uniform> params: TransferUniforms;
+// Dodge & Burn (compute_local_maps): r = stops (positive darkens), b = ISO-R deltas; g is the
+// print's flash, always 0 here. Then the tone-limited masks' alphas and the filtration planes.
+@group(0) @binding(3) var ev_tex: texture_2d<f32>;
+@group(0) @binding(4) var key_tex: texture_2d<f32>;
+@group(0) @binding(5) var filter_tex: texture_2d<f32>;
 
 // width * log(1 + exp(x / width)), overflow-safe; mirrors softplus in negpy_core/src/transfer.rs.
 fn softplus(x: f32, width: f32) -> f32 {
@@ -119,17 +134,60 @@ fn separation_damping_gain(k: f32, damping: f32, chroma: f32) -> f32 {
     return min(pow(k, (1.0 - damping) + damping * h), 3.0);
 }
 
+// A tone-limited mask's weight; mirrors exposure.wgsl's.
+fn tone_key_weight(lum: f32, e0: f32, e1: f32) -> f32 {
+    let t = clamp((lum - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The masks at one pixel: xyz = density ahead of the contrast, w = a factor on the contrast.
+// The frame's filtration and the masks' print the same at every Grade, so both are divided by it.
+fn local_masks(norm: vec3<f32>, coords: vec2<i32>) -> vec4<f32> {
+    if (params.local.y == 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let maps = textureLoad(ev_tex, coords, 0);
+    var ev = maps.r;
+    var dr = maps.b;
+    var filtration = vec3<f32>(0.0);
+    if (params.local.z != 0.0) {
+        filtration = textureLoad(filter_tex, coords, 0).rgb;
+    }
+    let n_key = i32(params.key_meta.x);
+    if (n_key > 0) {
+        // The capture's own tone: no mask can move the pixels it selects.
+        let lum = dot(norm, vec3<f32>(0.2974, 0.6273, 0.0753));
+        let alphas = textureLoad(key_tex, coords, 0);
+        for (var k = 0; k < n_key; k++) {
+            let e = params.keyed[k];
+            let a = alphas[k] * tone_key_weight(lum, e.z, e.w);
+            ev = ev + e.x * a;
+            dr = dr + e.y * a;
+            filtration = filtration + params.key_filter[k].xyz * a;
+        }
+    }
+    let r0 = params.key_meta.y;
+    // r0 / r0 is not always 1 on a GPU, and would shift the slide outside the mask.
+    var soft = 1.0;
+    if (dr != 0.0) {
+        soft = clamp(r0 + dr, params.key_meta.z, params.key_meta.w) / r0;
+    }
+    let add = vec3<f32>(ev * params.local.x) + filtration * params.filter_stop.xyz * soft
+        + params.cmy.xyz * params.density_range * (soft - 1.0);
+    return vec4<f32>(add, 1.0 / soft);
+}
+
 // One channel's capture density through every control above Dye Separation. Mirrors
-// apply_transfer_curve's shape().
-fn shape(d_in: f32, ch: i32) -> f32 {
+// apply_transfer_curve's shape(); `masks` is local_masks at the pixel.
+fn shape(d_in: f32, ch: i32, masks: vec4<f32>) -> f32 {
     var d = d_in;
 
     // Cast Removal: the channel's neutral refs onto green's. First, so every
     // control below shapes the corrected signal.
     d = d * params.cast_gain[ch] + params.cast_offset[ch];
 
-    d = d - params.exposure_offset + params.cmy[ch] * params.density_range;
-    d = params.pivot + (d - params.pivot) * params.contrast;
+    d = d - params.exposure_offset + params.cmy[ch] * params.density_range + masks[ch];
+    d = params.pivot + (d - params.pivot) * (params.contrast * masks.w);
 
     // Shadows/Highlights WB: regional CMY, mirroring exposure.wgsl's own blend.
     if (params.shadow_cmy[ch] != 0.0 || params.highlight_cmy[ch] != 0.0) {
@@ -183,8 +241,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var res: vec3<f32>;
     var dens: vec3<f32>;
     let capture = norm * params.density_range;
+    let masks = local_masks(norm, coords);
     for (var ch = 0; ch < 3; ch++) {
-        dens[ch] = shape(capture[ch], ch);
+        dens[ch] = shape(capture[ch], ch, masks);
     }
 
     // Dye Separation: each channel scales its own deviation from a reference density by
@@ -197,9 +256,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let d_lo = min(capture.x, min(capture.y, capture.z));
         let cap = 2.5 + softplus(d_lo + (1.5 - 2.5), 0.15);
         let capped = vec3<f32>(
-            shape(cap - softplus(cap - capture.x, 0.15), 0),
-            shape(cap - softplus(cap - capture.y, 0.15), 1),
-            shape(cap - softplus(cap - capture.z, 0.15), 2),
+            shape(cap - softplus(cap - capture.x, 0.15), 0, masks),
+            shape(cap - softplus(cap - capture.y, 0.15), 1, masks),
+            shape(cap - softplus(cap - capture.z, 0.15), 2, masks),
         );
         let d_ref = (capped.x + capped.y + capped.z) / 3.0;
         let e = dens - vec3<f32>(d_ref);

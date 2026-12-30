@@ -73,6 +73,7 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
         settings.process.positive_source,
         fade_white_target(settings.process, white_space),
         slide_mono_weights(settings.process, settings.exposure),
+        printed_local(settings.process, settings.local),
     )
 
 
