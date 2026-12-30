@@ -96,7 +96,7 @@ from negpy.features.hdr.logic import merge_bracket
 from negpy.features.hdr.models import hdr_active, hdr_token
 from negpy.features.stitch.models import stitch_has_triplets, stitch_token
 from negpy.domain.interfaces import PipelineContext
-from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
+from negpy.services.rendering.base_read import NOT_READ, base_log_at_other_size, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
 from negpy.services.rendering.gpu_engine import CropWindow, GPUEngine, crop_window
 from negpy.services.rendering.source_identity import size_token, without_size
@@ -461,6 +461,11 @@ def _bake_keys(source_hash: str, settings: WorkspaceConfig, demosaic: str, has_i
     luma = luma_bake_token(settings.retouch)
     repair = pre + manual_bake_token(settings.retouch) + luma
     return pre + luma, repair, repair + clone_token(settings.retouch)
+
+
+def repairs_source(retouch: RetouchConfig, has_ir: bool) -> bool:
+    """Whether a render repairs defects in its source before it meters."""
+    return bool(luma_bake_token(retouch) or ir_bake_token(retouch, has_ir) or manual_bake_token(retouch) or clone_token(retouch))
 
 
 class _TwoSlotCache:
@@ -1058,7 +1063,11 @@ class ImageProcessor:
         timing.lap("flat-field/unmix")
         source_base = NOT_READ
         if film_base is None and render_path(settings.process) is RenderPath.PRINT:
-            source_base = base_log_for(pre_key, img) if readback_metrics and cache_stages else cached_base_log(pre_key)
+            # A drag on a high resolution preview renders its smaller copy, and the film has one base.
+            if interactive_scopes is not None:
+                source_base = base_log_at_other_size(pre_key)
+            if source_base is NOT_READ:
+                source_base = base_log_for(pre_key, img) if readback_metrics and cache_stages else cached_base_log(pre_key)
         timing.lap("base read")
         h_orig, w_cols = img.shape[:2]
         # Fold the buffer resolution into source_hash: toggling HQ re-decodes the same file
