@@ -315,15 +315,20 @@ def test_a_kept_backdrop_never_shows_an_older_scope(qapp) -> None:
     second[100:130, 10:60] = 40.0
     states = [((300, 260), False, first), ((300, 260), False, second), ((300, 260), True, second), ((420, 200), True, second)]
     states += [((420, 200), True, None), ((300, 260), False, first)]
+
+    def paint(widget, size, log, counts) -> np.ndarray:
+        widget.resize(*size)
+        widget.set_log_scale(log)
+        widget.set_data(counts)
+        return _scope_pixels(widget)
+
+    # On Linux, Qt moves a figure's outline by up to 1/64 px when it first draws the figure at a new
+    # quarter of a pixel. With every ring value drawn once before, the pictures below can be compared exactly.
+    for state in states:
+        paint(VectorscopeWidget(), *state)
     used = VectorscopeWidget()
-    for size, log, counts in states:
-        shown = []
-        for widget in (used, VectorscopeWidget()):
-            widget.resize(*size)
-            widget.set_log_scale(log)
-            widget.set_data(counts)
-            shown.append(_scope_pixels(widget))
-        assert np.array_equal(*shown), (size, log)
+    for state in states:
+        assert np.array_equal(paint(used, *state), paint(VectorscopeWidget(), *state)), state[:2]
 
 
 def test_an_update_draws_the_rings_and_their_values_once(qapp, monkeypatch) -> None:
