@@ -1,5 +1,5 @@
 from negpy.kernel.system.i18n import tr
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
@@ -139,6 +139,14 @@ def _step_file(window, controller, step: int) -> None:
         (controller.session.next_file if step > 0 else controller.session.prev_file)()
 
 
+def _sequences(key: str, taken: Collection[str]) -> list[QKeySequence]:
+    """A binding, and Ctrl+= with Ctrl++: many keyboards type the plus with Shift."""
+    keys = [QKeySequence(key)]
+    if keys[0] == QKeySequence("Ctrl++") and QKeySequence("Ctrl+=") not in [QKeySequence(k) for k in taken]:
+        keys.append(QKeySequence("Ctrl+="))
+    return keys
+
+
 def _zoom_light_table(window, steps: int) -> None:
     if window.light_table_active():
         window.file_browser.light_table_view.zoom(steps)
@@ -181,7 +189,8 @@ def _context_cancel(controller, window) -> None:
         window.set_light_table(False)
         return
     if controller.state.proof is not None:
-        controller.cancel_proof()
+        if not window.canvas.proof_view.put_back():
+            controller.cancel_proof()
         return
     if controller.state.negative_peek:
         controller.toggle_negative_peek(force=False)
@@ -766,6 +775,7 @@ class ShortcutManager:
             "skip_pick_better": controller.skip_proof_round,
             "finish_pick_better": controller.keep_proof,
             "undo_pick_better": controller.undo_proof_pick,
+            "reset_paper_order": controller.reorder_papers,
             "toggle_ring_around": controller.toggle_ring_around,
             "toggle_grain_focuser": controller.toggle_grain_focuser,
             "toggle_lith": controller.toggle_lith,
@@ -865,6 +875,8 @@ class ShortcutManager:
             "toggle_light_table": lambda: self.window.set_light_table(not self.window.light_table_active()),
             "light_table_zoom_in": lambda: _zoom_light_table(self.window, 1),
             "light_table_zoom_out": lambda: _zoom_light_table(self.window, -1),
+            "paper_strip_larger": lambda: self.window.canvas.proof_view.enlarge(1),
+            "paper_strip_smaller": lambda: self.window.canvas.proof_view.enlarge(-1),
             "show_analysis_help": self.window.right_panel.show_analysis_help,
             "check_for_updates": lambda: self.window.update_notice.check_for_updates(),
             "show_about": self.window.show_about,
@@ -908,7 +920,8 @@ class ShortcutManager:
             key = self.bindings.get(action_id, "")
             if not key:
                 continue
-            shortcut = QShortcut(QKeySequence(key), self.window)
+            shortcut = QShortcut(self.window)
+            shortcut.setKeys(_sequences(key, self.bindings.values()))
             held = self._held_actions.get(action_id)
             if held is not None:
                 # Autorepeat would re-run the press while the key is down.

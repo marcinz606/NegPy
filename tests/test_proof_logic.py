@@ -10,9 +10,13 @@ from negpy.features.proof.logic import (
     MEDIUM,
     cell_rects,
     clamp_pan,
+    in_order,
     layout,
+    put_at,
     neighbor,
     paper_cells,
+    paper_order,
+    paper_pages,
     pick_cells,
     ring_cells,
     source_window,
@@ -81,7 +85,7 @@ def test_a_paper_keeps_its_place_whichever_one_the_edit_is_on():
     def places(key, aspect):
         cells = paper_cells(replace(BASE, paper_profile=key), _papers(4, 7, 2))
         assert cells[0].exposure.paper_profile == key
-        return {c.exposure.paper_profile: rect for c, rect in zip(cells, layout(cells, aspect, 1200, 700, 6, 24))}
+        return {c.exposure.paper_profile: rect for c, rect in zip(cells, paper_pages(cells, aspect, 1200, 700, 6, 24)[0])}
 
     for aspect in (0.66, 1.5):
         assert places("p0.0", aspect) == places("p1.4", aspect)
@@ -91,7 +95,7 @@ def test_each_group_of_papers_has_its_own_rows_and_a_wide_photo_shorter_ones():
     rows = {}
     for aspect in (0.66, 1.5):
         cells = paper_cells(BASE, _papers(4, 7, 2))
-        rects = layout(cells, aspect, 1200, 700, 6, 24)
+        rects = paper_pages(cells, aspect, 1200, 700, 6, 24)[0]
         at = {}
         for cell, (_, y, *_) in zip(cells, rects):
             at.setdefault(round(y), []).append(cell.group)
@@ -100,6 +104,57 @@ def test_each_group_of_papers_has_its_own_rows_and_a_wide_photo_shorter_ones():
         left = min(x for x, *_ in rects)
         assert all(rect[0] == pytest.approx(left) for cell, rect in zip(cells, rects) if not cell.slot[0])
     assert rows == {0.66: [4, 7, 2], 1.5: [4, 4, 3, 2]}
+
+
+def _order(cells):
+    return [(c.exposure.paper_profile, c.slot, c.group) for c in sorted(cells, key=lambda c: (c.slot[1], c.slot[0]))]
+
+
+def test_an_order_makes_one_run_without_groups_and_keeps_the_center_first():
+    cells = paper_cells(replace(BASE, paper_profile="p1.1"), _papers(2, 3))
+    assert paper_order(cells) == ["p0.0", "p0.1", "p1.0", "p1.1", "p1.2"]
+    run = in_order(cells, ["p1.2", "p0.1", "p0.0", "p1.0", "p1.1"])
+    assert _order(run) == [(key, (i, 0), "") for i, key in enumerate(["p1.2", "p0.1", "p0.0", "p1.0", "p1.1"])]
+    assert [c.exposure for c in run] == [c.exposure for c in cells], "the pictures stay with their cells"
+
+
+def test_an_old_order_takes_a_new_paper_at_its_end_and_drops_one_that_is_gone():
+    cells = paper_cells(BASE, _papers(2, 2))
+    run = in_order(cells, ["gone", "p1.1", "p0.0", "p1.1"])
+    assert [key for key, _, _ in _order(run)] == ["p1.1", "p0.0", "p0.1", "p1.0"]
+    assert sorted(c.slot[0] for c in run) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("place, order", [(0, "cabd"), (1, "acbd"), (2, "abcd"), (3, "abdc")])
+def test_a_moved_paper_takes_the_place_it_is_given(place, order):
+    assert put_at("abcd", "c", place) == list(order)
+
+
+@pytest.mark.parametrize("aspect", [1.5, 1.0, 0.66, 3.0])
+@pytest.mark.parametrize("size", [(1400, 900), (600, 1200), (300, 200)])
+@pytest.mark.parametrize("grouped", [True, False])
+def test_each_page_size_has_larger_pictures_up_to_one_that_fills_the_view(aspect, size, grouped):
+    cells = paper_cells(BASE, _papers(4, 7, 2))
+    cells = cells if grouped else in_order(cells, paper_order(cells))
+    pages = paper_pages(cells, aspect, *size, 6, 24, 10)
+    widths = [page[0][2] for page in pages]
+    assert all(b >= 1.1 * a for a, b in zip(widths, widths[1:])) and len(pages) > 1
+    assert widths[-1] == pytest.approx(min(size[0] - 10, (size[1] - 24) * aspect))
+    for number, page in enumerate(pages):
+        assert all(w / h == pytest.approx(aspect) for _, _, w, h in page)
+        room = size[0] - (10 if number else 0)
+        assert min(x for x, *_ in page) >= -1e-6 and max(x + w for x, _, w, _ in page) <= room + 1e-6
+        assert min(y for _, y, *_ in page) >= -1e-6
+        bottom = max(y + h for _, y, _, h in page) + 24
+        assert (bottom > size[1]) == bool(number), "only the first page fits"
+        for i, (x, y, w, h) in enumerate(page):
+            for x2, y2, _, _ in page[:i]:
+                assert abs(x - x2) >= w + 6 - 1e-6 or abs(y - y2) >= h + 24 + 6 - 1e-6
+        assert _reached(page) == set(range(len(cells)))
+
+
+def test_a_page_without_room_has_one_empty_size():
+    assert paper_pages(paper_cells(BASE, _papers(4, 7, 2)), 1.5, 10, 10, 6, 24, 10) == [[]]
 
 
 def test_a_paper_of_another_mode_leaves_the_first_one_marked():
@@ -158,9 +213,12 @@ def _reached(rects) -> set:
 def test_the_arrow_keys_reach_every_version(aspect):
     pick = pick_cells(BASE, replace(BASE, density=1.3), replace(BASE, density=0.7))
     proofs = [ring_cells(BASE, MEDIUM, 0), tone_cells(BASE, MEDIUM), pick]
-    proofs += [paper_cells(BASE, _papers(*counts)) for counts in ((1,), (4, 7, 2), (1, 9), (1, 1, 12), (3, 3, 3))]
-    for cells in proofs:
-        assert _reached(layout(cells, aspect, 1400, 900, 6)) == set(range(len(cells)))
+    pages = [layout(cells, aspect, 1400, 900, 6) for cells in proofs]
+    for counts in ((1,), (4, 7, 2), (1, 9), (1, 1, 12), (3, 3, 3)):
+        cells = paper_cells(BASE, _papers(*counts))
+        pages += [paper_pages(cells, aspect, 1400, 900, 6)[0], paper_pages(in_order(cells, ()), aspect, 1400, 900, 6)[0]]
+    for page in pages:
+        assert _reached(page) == set(range(len(page)))
 
 
 def test_an_arrow_goes_straight_first_and_stops_at_the_edge():

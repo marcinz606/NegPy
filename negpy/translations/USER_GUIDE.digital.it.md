@@ -93,13 +93,13 @@ Questo riquadro (Camera oscura: Filtratura) corregge il colore della stampa, com
 *   **Rimozione della dominante**: rimuove una dominante di colore diversa tra le parti scure e chiare dell'immagine. Parte da 0,5 (metà) sui negativi a colori e da 0 sulle diapositive. Foglie, cielo e acqua non contano come grigio, quindi mantengono il loro colore.
 *   **Filtro**: un filtro colorato, come sull'obiettivo della fotocamera per la pellicola in bianco e nero. Compare solo su un negativo a colori o una diapositiva a colori in B/N, e sostituisce i controlli precedenti. Ogni filtro scurisce i colori opposti al proprio. Giallo n. 8, Giallo intenso n. 15, Arancione n. 21 e Rosso n. 25 scuriscono un cielo blu, passo dopo passo. Il rosso rende anche scure le foglie e pallida la pelle. Giallo-verde n. 11 e Verde n. 58 schiariscono le foglie e scuriscono la pelle. Nessuno dà l'aspetto di una normale pellicola in bianco e nero.
 
-<!-- panel:paper src:c553a8a3 -->
+<!-- panel:paper src:9e85c009 -->
 ## 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
 
 *   **Supporto di stampa**: la carta. Una carta reale stabilisce la curva di contrasto e i colori in base ai dati del produttore. **Digitale (Adobe RGB)**, quella predefinita, è una carta ideale. **Digitale (Pakon)** ha i colori di uno scanner da laboratorio Pakon. **Digitale (Frontier)** ha i colori e la curva di contrasto di una scansione da laboratorio Fujifilm Frontier. **Digitale (Nikon Scan)** ha quelli di Nikon Scan, il software degli scanner per pellicola Nikon Coolscan.
-*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta, nei gruppi dell'elenco Supporto di stampa. Fai clic su una carta per usarla, poi premi **Tieni**.
+*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta, nei gruppi dell'elenco Supporto di stampa. Fai clic su una carta per usarla, poi premi **Tieni**. Un doppio clic fa entrambe le cose. Trascina una carta per cambiare l'ordine.
 *   **Saturazione di stampa** (Camera oscura: Separazione dei coloranti): intensità del colore nella stampa. 1 è invariato. **Protezione dei colori** (Camera oscura: Smorzamento della separazione) applica più modifica ai colori spenti e meno a quelli intensi. **Saturazione** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.

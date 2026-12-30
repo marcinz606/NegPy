@@ -81,8 +81,10 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Ctrl + Shift + L` | Dock the controls panel and expand the Film Strip |
 | `Shift + H` | Hide the controls panel and collapse the Film Strip, or bring both back |
 | `Shift + G` | Light Table: the whole roll in rows, in place of the canvas |
-| ` + ` | Light Table: larger frames, fewer to a row |
+| `+` | Light Table: larger frames, fewer to a row |
 | `-` | Light Table: smaller frames, more to a row |
+| `Ctrl + +` | Paper Test Strip: larger pictures, fewer to a row |
+| `Ctrl + -` | Paper Test Strip: smaller pictures, more to a row |
 | `Shift + R` | Reference view: pin this frame beside the canvas to match others to it |
 | `0` | Fit to window |
 | `1` | Zoom 100% |
@@ -185,17 +187,19 @@ Actions with no default key are not listed; every one of them can still be bound
 | `?` | Show shortcuts |
 <!-- shortcuts:end -->
 
-While a proof is open, the arrow keys pick the version on that side, `Ctrl+Z` takes back the last pick, `Enter` keeps the center, and `Esc` puts back the edit you started with. The first `Esc` clears in-progress points; the second puts the tool down. While a retouch tool is active, `Delete` or `Backspace` deletes the repair under the pointer.
+While a proof is open, the arrow keys frame the version on that side, `Ctrl+Z` takes back the last pick or paper move, `Enter` keeps the center, and `Esc` puts back the edit you started with. In Paper Test Strip, `Alt` and an arrow key move the framed paper. The first `Esc` clears in-progress points; the second puts the tool down. While a retouch tool is active, `Delete` or `Backspace` deletes the repair under the pointer.
 
 ## Mouse
 | Input | Action |
 |-----|--------|
-| `Mouse Wheel` | Zoom in / out (up to 400%); **Reverse scroll zoom** in Preferences flips the direction |
+| `Mouse Wheel` | Zoom in / out (up to 400%); **Reverse scroll zoom** in Preferences flips the direction. In Paper Test Strip it scrolls the page; hold `Shift` to zoom there |
+| `Ctrl` + `Mouse Wheel` | Picture size in Paper Test Strip, and frame size on the Light Table |
 | `Alt` + `Mouse Wheel` | Brush Size up / down, for the heal, scratch and exclusion brushes |
 | `Pinch` | Zoom in / out; sizes the brush instead while the Heal or Scratch tool is live, or a right-click is set to exclude |
 | `Middle Click` + `Drag` | Pan zoomed image |
 | `Left Click` + `Drag` | Pan zoomed image (when no tool is active) |
 | `Space` + `Left-Drag` | Pan zoomed image while a canvas tool is active |
+| `Shift` + `Left-Drag` | Pan zoomed image in Paper Test Strip, where a plain drag moves the paper |
 
 ## Menu bar (macOS only)
 

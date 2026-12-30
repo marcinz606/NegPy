@@ -11,7 +11,7 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.process.models import ProcessMode
-from negpy.features.proof.logic import ProofKind
+from negpy.features.proof.logic import ProofKind, paper_cells, paper_order
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.rendering.preview_manager import PreviewManager
 
@@ -204,6 +204,137 @@ def test_the_papers_follow_the_print_stock_list(ctl):
     listed = [key for key, _ in profiles_for_mode(ctl.state.config.process.process_mode)]
     assert [cell.exposure.paper_profile for cell in sorted(proof.cells, key=lambda cell: cell.slot[::-1])] == listed
     assert list(dict.fromkeys(cell.group for cell in proof.cells)) == ["Digital", "Paper", "Print film"]
+
+
+_C41 = str(ProcessMode.C41)
+
+
+def _papers(proof):
+    return paper_order(proof.cells)
+
+
+def test_a_new_order_of_the_papers_is_kept_for_the_next_time(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    first, jobs, frames = _papers(proof), len(ctl.jobs), dict(proof.frames)
+    new = [first[-1], *first[:-1]]
+    ctl.reorder_papers(new)
+    assert _papers(proof) == new and not any(cell.group for cell in proof.cells)
+    assert proof.cells[0].exposure == ctl.state.config.exposure, "the center stays the center"
+    assert len(ctl.jobs) == jobs and proof.frames == frames, "nothing prints again"
+    ctl.cancel_proof()
+    proof = _open(ctl, ProofKind.PAPER)
+    assert _papers(proof) == new and tuple(new) == proof.order
+
+
+def test_each_film_type_has_its_own_order(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    color = _papers(proof)[::-1]
+    ctl.reorder_papers(color)
+    ctl.keep_proof()
+    process = ctl.state.config.process
+    ctl.state.config = replace(ctl.state.config, process=replace(process, process_mode=ProcessMode.BW))
+    proof = _open(ctl, ProofKind.PAPER)
+    assert proof.order == () and any(cell.group for cell in proof.cells)
+    gray = _papers(proof)[::-1]
+    ctl.reorder_papers(gray)
+    ctl.keep_proof()
+    ctl.state.config = replace(ctl.state.config, process=process)
+    assert _papers(_open(ctl, ProofKind.PAPER)) == color
+
+
+def test_reset_and_undo_bring_an_order_back(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    first = [(cell.slot, cell.group) for cell in proof.cells]
+    new = _papers(proof)[::-1]
+    ctl.reorder_papers(new)
+    ctl.reorder_papers(new)
+    assert len(proof.picks) == 1, "the same order again is no step"
+    ctl.reorder_papers()
+    assert [(cell.slot, cell.group) for cell in proof.cells] == first and proof.order == ()
+    ctl.undo()
+    assert _papers(proof) == new
+    ctl.undo()
+    assert [(cell.slot, cell.group) for cell in proof.cells] == first and proof.picks == []
+    ctl.keep_proof()
+    assert _open(ctl, ProofKind.PAPER).order == ()
+
+
+def test_the_order_of_the_list_brings_its_groups_back(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    first = _papers(proof)
+    ctl.reorder_papers(first[::-1])
+    ctl.reorder_papers(first)
+    assert proof.order == () and any(cell.group for cell in proof.cells)
+
+
+def test_undo_takes_picks_and_moves_back_in_turn(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    first, start = _papers(proof), ctl.state.config.exposure
+    ctl.pick_proof_cell(3)
+    picked = ctl.state.config.exposure
+    ctl.reorder_papers(first[::-1])
+    ctl.pick_proof_cell(2)
+    ctl.undo()
+    assert ctl.state.config.exposure == picked and _papers(proof) == first[::-1]
+    ctl.undo()
+    assert ctl.state.config.exposure == picked and _papers(proof) == first
+    ctl.undo()
+    assert ctl.state.config.exposure == start and proof.picks == []
+
+
+def test_an_order_that_is_undone_is_gone_the_next_time_too(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    ctl.reorder_papers(_papers(proof)[::-1])
+    ctl.undo()
+    ctl.keep_proof()
+    assert _open(ctl, ProofKind.PAPER).order == ()
+
+
+@pytest.mark.parametrize("moves", [1, 2])
+def test_an_order_alone_is_no_edit_of_the_photo(ctl, moves):
+    config, steps = ctl.state.config, ctl.state.undo_index
+    proof = _open(ctl, ProofKind.PAPER)
+    for _ in range(moves):
+        ctl.reorder_papers(_papers(proof)[::-1])
+    ctl.undo()
+    ctl.keep_proof()
+    assert ctl.state.config == config and ctl.state.undo_index == steps
+
+
+@pytest.mark.parametrize("saved", [None, [], "x", {_C41: "abc"}, {_C41: [1, None, ["neutral"], "gone"]}, {"B&W": ["neutral"]}])
+def test_a_saved_order_it_cannot_read_leaves_every_paper_on_the_page(ctl, saved):
+    ctl.session.repo.save_global_setting("paper_strip_order", saved)
+    proof = _open(ctl, ProofKind.PAPER)
+    assert sorted(_papers(proof)) == sorted(key for key, _ in profiles_for_mode(ProcessMode.C41))
+
+
+def test_a_saved_order_that_changes_nothing_leaves_the_groups(ctl):
+    first = [key for key, _ in profiles_for_mode(ProcessMode.C41)]
+    page = _papers(_open(ctl, ProofKind.PAPER))
+    ctl.cancel_proof()
+    for saved in (page, [*page, "from a newer version"], ["gone"]):
+        ctl.session.repo.save_global_setting("paper_strip_order", {str(ProcessMode.C41): saved})
+        proof = _open(ctl, ProofKind.PAPER)
+        assert proof.order == () and any(cell.group for cell in proof.cells) and len(proof.cells) == len(first)
+        ctl.cancel_proof()
+
+
+def test_a_move_lets_the_papers_that_still_print_come_in(ctl):
+    ctl.toggle_proof(ProofKind.PAPER, True)
+    proof, request = ctl.state.proof, ctl._proof_request
+    ctl.reorder_papers(_papers(proof)[::-1])
+    assert ctl._proof_request == request and len(ctl.jobs) == 1
+    ctl.on_proof_frame(request, proof.cells[4].exposure, "print")
+    assert proof.frame(4) == "print"
+
+
+def test_the_other_proofs_take_no_order(ctl):
+    ctl.reorder_papers(["neutral"])
+    proof = _open(ctl, ProofKind.TONE)
+    slots = [cell.slot for cell in proof.cells]
+    ctl.reorder_papers(paper_order(paper_cells(ctl.state.config.exposure, ctl._paper_groups()))[::-1])
+    assert [cell.slot for cell in proof.cells] == slots and proof.picks == []
+    assert ctl.session.repo.get_global_setting("paper_strip_order") is None
 
 
 def test_skip_goes_on_a_round_and_does_nothing_in_the_other_proofs(ctl):
