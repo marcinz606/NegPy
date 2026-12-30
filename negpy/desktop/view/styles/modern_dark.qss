@@ -482,6 +482,19 @@ QLabel[hint="success"] {
     border: none;
 }
 
+/* What Find says of a command that turns something on or off. */
+QLabel[hint="on"] {
+    color: @text_primary;
+    font-size: @font_size_smallpx;
+    border: none;
+}
+
+QLabel[hint="off"] {
+    color: @text_off;
+    font-size: @font_size_smallpx;
+    border: none;
+}
+
 QPushButton#collapsible_reset_btn {
     background: transparent;
     border: 1px solid transparent;

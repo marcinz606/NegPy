@@ -967,6 +967,7 @@ class RightPanel(QWidget):
         self.film_base_btn.toggled.connect(lambda on: self.controller.set_active_tool(ToolMode.FILM_BASE if on else ToolMode.NONE))
         self.clear_film_base_btn.clicked.connect(self.controller.clear_film_base)
         self.controller.config_updated.connect(self._sync_film_base)
+        self.controls_panel.synced.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._on_tool_synced)
         self._sync_film_base()

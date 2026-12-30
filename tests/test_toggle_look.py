@@ -203,6 +203,9 @@ def test_text_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
     # A tooltip's box and the words in it.
     assert _tip_box().name() == QColor(THEME.bg_selected).name()
     assert _contrast(THEME.text_secondary, THEME.bg_selected) >= 4.5
+    # A row of Find: at rest, under the pointer and picked with the arrow keys.
+    for ground in (THEME.bg_card, THEME.bg_header, THEME.bg_selected):
+        assert _contrast(THEME.text_off, ground) >= 4.5, ground
 
 
 def _tip_box() -> QColor:

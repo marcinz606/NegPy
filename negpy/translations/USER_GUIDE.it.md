@@ -89,7 +89,7 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 *   **Focometro** (`Maiusc+L`, menu **Sovrapposizioni**): una lente sotto il puntatore che mostra i pixel esportati alla loro dimensione reale, con un valore di nitidezza.
 *   **Vista di riferimento** (`Maiusc+R`): fissa questo fotogramma accanto all'area di lavoro, per adeguarvi gli altri fotogrammi.
 *   **Sonda sul cursore** (`Maiusc+I`, menu **Sovrapposizioni**): mostra la densità e la zona sotto il puntatore.
-*   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**).
+*   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**). Un comando che attiva o disattiva qualcosa indica anche lo stato attuale: **Attivato** o **Disattivato**. Non indica nulla se la foto o il dispositivo non può usarlo.
 
 `Esc` chiude qualsiasi sbirciata o divisione. In una prova ripristina la modifica di partenza. Mentre scrivi in una casella, il primo `Esc` esce dalla casella. In una casella di ricerca o di filtro cancella anche la ricerca.
 
