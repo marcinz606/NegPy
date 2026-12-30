@@ -44,6 +44,10 @@ class WheelGlide(QObject):
             self._timer.stop()
             self._bar.setValue(round(self._target))
 
+    def glide_to(self, value: int) -> bool:
+        """Glide to this value of the bar, wherever a running glide was going; False when it is there."""
+        return self._glide_by(value - (self._target if self._timer.isActive() else self._bar.value()))
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         kind = event.type()
         if isinstance(obj, QWindow):
