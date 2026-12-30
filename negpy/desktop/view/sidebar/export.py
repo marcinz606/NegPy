@@ -131,6 +131,7 @@ class ExportSidebar(BaseSidebar):
         self.form.changed.connect(self.update_timer.start)
         self.form.changed.connect(self._refresh_proof_mismatch_warning)
         self.form.changed.connect(self._refresh_export_enabled)
+        self.form.profile_picked.connect(self._on_profile_picked)
 
         self.soft_proof_btn.toggled.connect(self.controller.set_soft_proof)
         self.soft_proof_btn.toggled.connect(lambda _: self._sync_proof_controls())
@@ -1243,6 +1244,11 @@ class ExportSidebar(BaseSidebar):
             lines.append(tr("Saves to {folder}", folder=f'<span style="color: {THEME.text_primary}">{escape(where)}</span>'))
         self.export_summary.setText("<br>".join(lines))
         self.export_summary.setToolTip("\n".join(folders))
+
+    def _on_profile_picked(self) -> None:
+        """The photo on screen follows the profile, so it skips the pause meant for typing."""
+        if self.update_timer.isActive():
+            self._flush_export_settings()
 
     def _flush_export_settings(self) -> None:
         """Stop the debounce timer and write the form into state immediately."""
