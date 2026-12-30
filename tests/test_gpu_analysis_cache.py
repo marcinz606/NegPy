@@ -181,6 +181,32 @@ class TestAnalysisReuseOnGPU(unittest.TestCase):
         finally:
             eng.destroy_all()
 
+    def test_a_new_target_prints_again_without_metering_again(self):
+        from unittest.mock import patch
+
+        import negpy.services.rendering.gpu_engine as ge
+        from negpy.features.exposure.models import DEFAULT_TARGETS, apply_targets
+
+        eng = self.GPUEngine()
+        self.addCleanup(eng.destroy_all)
+        self.addCleanup(apply_targets, dict(DEFAULT_TARGETS))
+
+        def printed():
+            return self._render(eng, WorkspaceConfig(), analysis_source_hash="frame")[0].readback()
+
+        meters = ("analyze_log_exposure_bounds_from_log", "measure_midtone_from_log")
+        with (
+            patch.object(ge, meters[0], wraps=getattr(ge, meters[0])) as bounds,
+            patch.object(ge, meters[1], wraps=getattr(ge, meters[1])) as mid,
+        ):
+            first = printed()
+            for key, value in (("anchor_target_density", 1.1), ("anchor_meter_strength", 1.0), ("auto_grade_target", 1.2)):
+                apply_targets(dict(DEFAULT_TARGETS, **{key: value}))
+                self.assertFalse((printed() == first).all(), key)
+            apply_targets(dict(DEFAULT_TARGETS))
+            self.assertTrue((printed() == first).all())
+        self.assertEqual((bounds.call_count, mid.call_count), (1, 1))
+
     def test_no_hash_disables_cache(self):
         import negpy.services.rendering.gpu_engine as ge
 

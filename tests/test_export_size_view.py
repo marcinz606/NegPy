@@ -10,6 +10,7 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState, DesktopSessionManager
 from negpy.desktop.view.canvas.overlay import export_loupe_center
 from negpy.domain.models import ExportConfig, ExportResolutionMode, WorkspaceConfig
+from negpy.features.exposure.models import DEFAULT_TARGETS, apply_targets
 from negpy.services.rendering.image_processor import ImageProcessor
 from negpy.services.rendering.preview_manager import PreviewManager
 
@@ -95,6 +96,44 @@ class TestExportSizeView(unittest.TestCase):
         self.controller.state.config = replace(self.controller.state.config, lab=replace(self.controller.state.config.lab, sharpen=0.9))
         self.controller._schedule_export_view()
         self.assertIsNone(self.controller.state.export_view)
+
+    def test_other_auto_targets_drop_the_export_render(self):
+        """They are no part of the edit, but the print changes with them."""
+        self.addCleanup(apply_targets, dict(DEFAULT_TARGETS))
+        self.controller.toggle_export_size_view(force=True)
+        self._land()
+        before = self.controller._export_view_task()[0]
+        self.controller._export_view_timer.stop()
+        apply_targets(dict(DEFAULT_TARGETS, anchor_target_density=0.9))
+        self.controller._schedule_export_view()
+        self.assertIsNone(self.controller.state.export_view)
+        self.assertTrue(self.controller._export_view_timer.isActive())
+        self._land(before)  # one that was under way while they moved
+        self.assertIsNone(self.controller.state.export_view)
+
+    def test_the_loupes_export_render_of_older_targets_is_not_shown(self):
+        self.addCleanup(apply_targets, dict(DEFAULT_TARGETS))
+        self.controller.state.grain_focuser = True
+        self._land()
+        self.controller.toggle_export_size_view(force=True)
+        self.assertIs(self.controller.state.peek_frame["base_positive"], self.export_buffer)
+        self.controller.toggle_export_size_view(force=False)
+        self.controller._export_view_timer.stop()
+        self.controller.state.peek_frame = None
+        apply_targets(dict(DEFAULT_TARGETS, anchor_target_density=0.9))
+        self.controller.toggle_export_size_view(force=True)
+        self.assertIsNone(self.controller.state.peek_frame)
+        self.assertTrue(self.controller._export_view_timer.isActive())
+
+    def test_the_targets_page_waits_for_no_export_render(self):
+        self.controller.toggle_export_size_view(force=True)
+        self.controller._export_view_timer.stop()
+        self.controller.state.targets_page = MagicMock()
+        self.controller._schedule_export_view()
+        self.assertFalse(self.controller._export_view_timer.isActive())
+        self.controller.state.targets_page = None
+        self.controller._schedule_export_view()
+        self.assertTrue(self.controller._export_view_timer.isActive())
 
     def test_the_loupe_alone_asks_for_the_export_render(self):
         self.controller.toggle_grain_focuser(force=True)

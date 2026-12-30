@@ -145,7 +145,7 @@ Auto-Aufrichten braucht ein kleines Modell (43 MB). NegPy bietet den Download an
 
 Schneide vor einer starken Neigung oder Schwenkung zu. Sonst kann der Filmrand ins Bild kommen und den Abzug abdunkeln. Objektivverzeichnung korrigierst du unter **Optik** ([§10.7](#107-optics)).
 
-<!-- panel:tone src:fe45925b -->
+<!-- panel:tone src:c239ec18 -->
 ### 5.1 Tonwerte: Helligkeit und Kontrast
 
 Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
@@ -153,7 +153,7 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 *   **Abzugsdichte**: wie hell oder dunkel der Abzug ist (die Belichtungszeit in der Dunkelkammer). Niedriger ist heller.
 *   **ISO-R-Gradation**: Kontrast (die Papiergradation in der Dunkelkammer). Eine niedrigere Zahl gibt mehr Kontrast. Etwa 110 ist normal.
 *   **Auto** (der Zauberstab, auch in der Leiste des Tabs Belichtung): **Auto-Dichte** und **Auto-Gradation** stellen Helligkeit und Kontrast für jedes Bild ein, damit eine Rolle gleichmäßig abgezogen wird. Ein Regler zeigt dann den automatischen Wert: Bewege ihn zum Anpassen, doppelklicke darauf für den Rückweg. Ein Rechtsklick auf den Zauberstab schaltet beide ein oder aus. Das Auto-Menü enthält außerdem:
-    *   **Zielwerte festlegen…**: die Helligkeit und den Kontrast, die Auto anstrebt.
+    *   **Zielwerte festlegen…**: die Helligkeit und den Kontrast, die Auto anstrebt, für alle Rollen. Fotos der geöffneten Rolle zeigen das Ergebnis. Drücke **Behalten**, wenn es stimmt.
     *   **Auto-Dichte/Gradation fixieren**: behält die automatischen Werte dieses Bildes und schaltet Auto dafür aus.
     *   **Schwarz halten**: Wenn du die Schatten aufhellst, bleiben die tiefsten Schwarztöne schwarz.
 *   **Probestreifen** (`Shift+T`): Versionen rund um dein Foto, nach unten dunkler und nach rechts kontrastreicher. Klicke auf eine, um dorthin zu gehen, und drücke dann **Behalten**.

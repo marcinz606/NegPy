@@ -1,12 +1,11 @@
 from negpy.kernel.system.i18n import tr
 from dataclasses import replace
 
-from PyQt6.QtWidgets import QDialog, QHBoxLayout
+from PyQt6.QtWidgets import QHBoxLayout
 
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.auto_sliders import grade_softest_reached, shown_values, stored_value
 from negpy.desktop.settings_catalog import TONE_FIELDS
-from negpy.desktop.view.confirm import warn_targets_affect_unbaked
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, TEST_STRIP_SWEEP, gradient_icon, hint_label, wrap_tooltip
@@ -17,7 +16,7 @@ from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.hdr.models import hdr_active
 from negpy.features.exposure.auto_sliders import NEUTRAL
-from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.exposure.shown_units import shown_scale
 from negpy.features.proof.logic import ProofKind
 
@@ -121,7 +120,7 @@ class ToneSidebar(BaseSidebar):
         self.auto_btn.choice_menu.addSeparator()
         targets_action = self.auto_btn.choice_menu.addAction(tr("Set Targets…"))
         targets_action.setToolTip(tr("Set the brightness and contrast that Auto aims for, for every frame."))
-        targets_action.triggered.connect(self._open_targets_dialog)
+        targets_action.triggered.connect(self.controller.open_targets_page)
         self.auto_bake_action = self.auto_btn.choice_menu.addAction(tr("Bake Auto Density/Grade"))
         self.auto_bake_action.setToolTip(tr("Keep this frame's automatic values as fixed settings and turn Auto off for it."))
         self.auto_bake_action.triggered.connect(self._bake_auto_density_grade)
@@ -257,31 +256,6 @@ class ToneSidebar(BaseSidebar):
             # A diffuser spreads every layer's light alike.
             self.diffusion_slider,
         )
-
-    def _open_targets_dialog(self) -> None:
-        from negpy.desktop.view.widgets.exposure_targets_dialog import ExposureTargetsDialog
-
-        self._targets_snapshot = {k: float(EXPOSURE_CONSTANTS[k]) for k in TUNABLE_TARGETS}
-        dlg = ExposureTargetsDialog(self._targets_snapshot, parent=self, repo=self.controller.session.repo)
-        dlg.targets_previewed.connect(self._on_targets_preview)
-        dlg.finished.connect(lambda result: self._on_targets_finished(dlg, result))
-        self._targets_dialog = dlg  # keep a reference so the modeless dialog isn't GC'd
-        dlg.show()
-
-    def _on_targets_preview(self, values: dict) -> None:
-        apply_targets(values)
-        self.controller.request_render(readback_metrics=True)
-
-    def _on_targets_finished(self, dlg, result: int) -> None:
-        if result == QDialog.DialogCode.Accepted:
-            values = dlg.values()
-            apply_targets(values)
-            self.controller.session.repo.save_global_setting("exposure_targets", values)
-            if any(abs(values[k] - self._targets_snapshot[k]) > 1e-6 for k in values):
-                warn_targets_affect_unbaked(self, self.controller.session.repo)
-        else:
-            apply_targets(self._targets_snapshot)
-        self.controller.request_render(readback_metrics=True)
 
     def _bake_auto_density_grade(self) -> None:
         """Freeze this frame's metered Auto Density and Auto Grade into its settings, then turn both off.

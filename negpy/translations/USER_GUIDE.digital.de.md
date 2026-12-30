@@ -60,7 +60,7 @@ Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eige
 
 Wenn sich dieser Tab öffnet, gehen die Karten Farbe, Ton und Papieransprache zurück auf **Global**. So ändern diese Regler das ganze Bild.
 
-<!-- panel:tone src:8be3ea0e -->
+<!-- panel:tone src:35fe9fd2 -->
 ### 5.1 Tonwerte: Helligkeit und Kontrast
 
 Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
@@ -68,7 +68,7 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 *   **Belichtung** (Dunkelkammer: Abzugsdichte): wie hell oder dunkel der Abzug ist. Höher ist heller.
 *   **Kontrast** (Dunkelkammer: ISO-R-Gradation): Höher gibt mehr Kontrast. Etwa 0 ist normal.
 *   **Auto** (der Zauberstab, auch in der Leiste des Tabs Belichtung): **Auto-Belichtung** und **Auto-Kontrast** stellen Helligkeit und Kontrast für jedes Bild ein, damit eine Rolle gleichmäßig abgezogen wird. Ein Regler zeigt dann den automatischen Wert: Bewege ihn zum Anpassen, doppelklicke darauf für den Rückweg. Ein Rechtsklick auf den Zauberstab schaltet beide ein oder aus. Das Auto-Menü enthält außerdem:
-    *   **Zielwerte festlegen…**: die Helligkeit und den Kontrast, die Auto anstrebt.
+    *   **Zielwerte festlegen…**: die Helligkeit und den Kontrast, die Auto anstrebt, für alle Rollen. Fotos der geöffneten Rolle zeigen das Ergebnis. Drücke **Behalten**, wenn es stimmt.
     *   **Auto-Belichtung/-Kontrast einrechnen**: behält die automatischen Werte dieses Bildes und schaltet Auto dafür aus.
     *   **Schwarz halten**: Wenn du die Schatten aufhellst, bleiben die tiefsten Schwarztöne schwarz.
 *   **Probestreifen** (`Shift+T`): Versionen rund um dein Foto, nach unten dunkler und nach rechts kontrastreicher. Klicke auf eine, um dorthin zu gehen, und drücke dann **Behalten**.

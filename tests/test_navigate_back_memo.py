@@ -50,6 +50,7 @@ def _stub(memo, **overrides):
         _freeze_resolved_auto_crop=MagicMock(),
         _freeze_resolved_meter=MagicMock(),
         state=SimpleNamespace(
+            targets_page=None,
             config=object(),
             metrics_lock=MagicMock(__enter__=lambda s: None, __exit__=lambda s, *a: None),
             last_metrics={},

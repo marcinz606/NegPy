@@ -87,6 +87,7 @@ def test_it_covers_the_canvas_while_a_proof_is_up_and_goes_with_it(canvas):
     QApplication.processEvents()
     assert view.size() == canvas.overlay.size()
     canvas.state.proof = None
+    canvas.state.targets_page = None
     view.sync()
     assert view.isHidden() and not view._drawn and not view._drawn_cells
 
@@ -136,6 +137,7 @@ def paper_page(canvas):
     def keep():
         done.append("keep")
         canvas.state.proof = None
+        canvas.state.targets_page = None
         canvas.proof_view.sync()
 
     canvas.proof_picked.connect(pick)
@@ -265,6 +267,7 @@ def test_it_opens_on_what_the_canvas_showed_and_leaves_that_alone(canvas):
     assert (x + w / 2, y + h / 2) == pytest.approx((seen.center().x(), seen.center().y()))
     view.zoom_at(1.0)
     canvas.state.proof = None
+    canvas.state.targets_page = None
     view.sync()
     assert canvas.zoom_level == 3.0
 
@@ -436,6 +439,7 @@ def test_the_spinner_turns_only_while_a_cell_prints(canvas):
     view.sync()
     assert view._spin_timer.isActive()
     canvas.state.proof = None
+    canvas.state.targets_page = None
     view.sync()
     assert not view._spin_timer.isActive()
 
@@ -484,6 +488,7 @@ def test_the_file_step_keys_move_the_frame_while_a_proof_is_open(canvas):
     assert proof.cells[canvas.proof_view._hover].slot == (1, 0)
     controller.session.next_file.assert_not_called()
     canvas.state.proof = None
+    canvas.state.targets_page = None
     _step_file(window, controller, 1)
     controller.session.next_file.assert_called_once_with()
 
@@ -528,6 +533,7 @@ def test_closing_gives_the_keyboard_back_to_the_canvas(canvas):
     QApplication.processEvents()
     assert canvas.proof_view.hasFocus()
     canvas.state.proof = None
+    canvas.state.targets_page = None
     canvas.proof_view.sync()
     assert canvas.overlay.hasFocus()
 

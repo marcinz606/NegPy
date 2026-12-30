@@ -292,37 +292,6 @@ def test_bake_item_disabled_when_both_autos_off(qapp):
     assert not sidebar.auto_bake_action.isEnabled()
 
 
-def test_confirmed_target_change_warns_but_no_change_does_not(qapp, monkeypatch):
-    from PyQt6.QtWidgets import QDialog
-
-    from negpy.desktop.view.sidebar import tone as tone_mod
-    from negpy.features.exposure.models import TUNABLE_TARGETS
-
-    controller, sidebar = _metered_sidebar()
-    sidebar.sync_ui()
-    sidebar._targets_snapshot = {k: 1.0 for k in TUNABLE_TARGETS}
-
-    warned = []
-    monkeypatch.setattr(tone_mod, "warn_targets_affect_unbaked", lambda parent, repo: warned.append(parent))
-    monkeypatch.setattr(tone_mod, "apply_targets", lambda values: None)
-
-    class _Changed:
-        def values(self):
-            return dict(sidebar._targets_snapshot, anchor_target_density=2.0)
-
-    sidebar._on_targets_finished(_Changed(), int(QDialog.DialogCode.Accepted))
-    assert len(warned) == 1
-
-    warned.clear()
-
-    class _Same:
-        def values(self):
-            return dict(sidebar._targets_snapshot)
-
-    sidebar._on_targets_finished(_Same(), int(QDialog.DialogCode.Accepted))
-    assert len(warned) == 0
-
-
 def test_flat_negative_shows_the_softest_grade_hint(qapp):
     controller = MagicMock()
     controller.state = AppState()
@@ -418,3 +387,9 @@ def test_flat_scan_leaves_only_the_points_and_the_selector_live(qapp, channel):
         sidebar.aids_fold.content,
     )
     assert not any(w.isEnabled() for w in print_only)
+
+
+def test_set_targets_opens_the_page(qapp):
+    controller, sidebar = _metered_sidebar()
+    next(action for action in sidebar.auto_btn.choice_menu.actions() if "Targets" in action.text()).trigger()
+    controller.open_targets_page.assert_called_once()

@@ -981,12 +981,13 @@ class ImageProcessor:
         gain_slices: tuple = (),
         source_orientation: int = 1,
         full_size: bool = False,
+        always: bool = False,
     ) -> Optional[ProofSource]:
         """*img* pre-corrected and repaired as `run_pipeline` renders it, averaged down until its print is *print_edge*
-        px long, with its `crop_window`, if that saves enough. None for a photo no larger than the print. The repairs
-        run at full size, so the frame on the canvas keeps its own in the caches."""
+        px long, with its `crop_window`, if that saves enough. None for a photo no larger than the print, unless
+        *always*. The repairs run at full size, so the frame on the canvas keeps its own in the caches."""
         h, w = img.shape[:2]
-        if max(h, w) <= print_edge:
+        if not always and max(h, w) <= print_edge:
             return None
         pre_key = precorrect_key(source_hash, img.shape, settings, False, gain_slices, source_orientation)
         img = self._precorrected(img, settings, pre_key, gain_slices, source_orientation)

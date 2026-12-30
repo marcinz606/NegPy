@@ -378,6 +378,7 @@ def _batch_orient_finish_controller(tmp_path, names: Sequence[str] = ("a", "b"))
     controller = AppController.__new__(AppController)
     controller.session = session
     controller.state = session.state
+    controller._nobody_asked = False
     controller._active_batch = "orient"
     controller._active_batch_token = 7
     controller._orient_batch_token = 7

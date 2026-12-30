@@ -23,6 +23,7 @@ def _controller(stored: dict):
     c = MagicMock()
     c.state.uploaded_files = [dict(SLIDE), dict(FRESH)]
     c.state.thumbnails = {}
+    c.state.targets_page = None
     c.session.stored_mode_and_orientation = lambda asset: (stored.get(asset["hash"], ""), (0, False, False))
     c.session.opening_process_mode = lambda asset: stored.get(asset["hash"], "Color Negative")
     return c
@@ -96,6 +97,7 @@ class BatchRequest(unittest.TestCase):
 
     def test_rendered_active_thumbnail_resumes_the_background_queue(self):
         controller = MagicMock()
+        controller.state.targets_page = None
         controller._thumbnails_paused_for_foreground = True
         controller._foreground_preview_generation = None
         controller._is_rendering = False
@@ -120,6 +122,7 @@ class BatchRequest(unittest.TestCase):
 
     def test_idle_continuation_starts_deferred_prefetch_before_thumbnails(self):
         controller = MagicMock()
+        controller.state.targets_page = None
         controller._thumbnails_paused_for_foreground = True
         controller._foreground_preview_generation = None
         controller._is_rendering = False

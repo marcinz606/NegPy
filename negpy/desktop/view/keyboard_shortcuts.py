@@ -38,6 +38,40 @@ from negpy.desktop.view.slider_targets import slider_widget_map
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 
 
+# These act on the selected frames without a change on the canvas.
+_FOR_THE_SELECTION = (
+    "remove_from_roll",
+    "merge_selected",
+    "assign_capture_times",
+    "assign_sequential_frame",
+    "update_thumbnails_selection",
+    "toggle_keep",
+    "toggle_reject",
+    "move_to_trash",
+    "hdr_merge",
+    "hdr_unmerge",
+    "triplet_merge",
+    "triplet_edit",
+    "triplet_split",
+    "half_frame_undiptych",
+)
+# These act on the open frame as well, and an edit of that is shown.
+_FOR_FRAMES_OR_SELECTION = (
+    "rotate_cw",
+    "rotate_ccw",
+    "flip_h",
+    "flip_v",
+    "auto_orient",
+    "reanalyze_frame",
+    "estimate_fade_roll",
+    "copy",
+    "copy_with_bounds",
+    "paste",
+    "sync_bounds",
+    "apply_tab",
+)
+
+
 def _toggle_if_live(button) -> None:
     """Toggle a panel button only while it can be used: a grayed-out or gated one keeps its setting."""
     if button.isEnabled() and not hidden_by_gating(button):
@@ -167,12 +201,13 @@ def _leave_typing(window) -> bool:
     elif isinstance(focused, QLineEdit) and focused.isClearButtonEnabled():
         focused.clear()
     # Enter keeps a crop and opens a Light Table frame only where the focus is.
-    (window.file_browser.light_table_view if window.light_table_active() else window.canvas.overlay).setFocus()
+    canvas = window.canvas.overlay if window.controller.state.targets_page is None else window.canvas.targets_view
+    (window.file_browser.light_table_view if window.light_table_active() else canvas).setFocus()
     return not isinstance(focused, QAbstractSpinBox)
 
 
 def _context_cancel(controller, window) -> None:
-    """Esc ladder: whatever has taken the canvas over goes first: the proof view, any peek,
+    """Esc ladder: whatever has taken the canvas over goes first: the proof view or the targets page, any peek,
     the before/after split — then the grain focuser loupe, then an armed zone, then
     in-progress tool geometry (polyline points, straighten line, zone pins), then the tool
     itself (Crop and Draw Region put back what they changed), or the Zone Overlay when no
@@ -180,7 +215,7 @@ def _context_cancel(controller, window) -> None:
     if window.light_table_active():
         window.set_light_table(False)
         return
-    if controller.state.proof is not None:
+    if controller.state.proof is not None or controller.state.targets_page is not None:
         controller.cancel_proof()
         return
     if controller.state.negative_peek:
@@ -856,7 +891,7 @@ class ShortcutManager:
             "save_work_print": self.window.right_panel.history_panel.save_work_print,
             "apply_work_print_metadata": lambda: self.window.right_panel.history_panel.apply_metadata_btn.click(),
             "undo": controller.undo,
-            "redo": controller.session.redo,
+            "redo": controller.redo,
             "show_shortcuts": lambda: _show_shortcuts(self.window),
             "show_tour": self.window.show_tutorial,
             "command_palette": self.window.show_command_palette,
@@ -890,7 +925,23 @@ class ShortcutManager:
             getter = widgets[group.id]
             actions[group.inc_action] = self._slider_adjuster(getter, group.inc_action)
             actions[group.dec_action] = self._slider_adjuster(getter, group.dec_action)
+        for name in _FOR_THE_SELECTION:
+            actions[name] = self._with_selection_shown(actions[name])
+        for name in _FOR_FRAMES_OR_SELECTION:
+            actions[name] = lambda action=actions[name]: controller.selection_is_hidden() or action()
         return actions
+
+    def _with_selection_shown(self, action: Callable[[], None]) -> Callable[[], None]:
+        """On the targets page the Film Strip marks the photos of the page, not the selection."""
+        controller = self.window.controller
+
+        def run() -> None:
+            if controller.state.targets_page is None:
+                action()
+            else:
+                controller.set_status(tr("Close the targets page first"), 3000)
+
+        return run
 
     def action_for(self, action_id: str) -> Optional[Callable[[], None]]:
         """The handler a shortcut runs. The macOS menu bar dispatches through this, so a

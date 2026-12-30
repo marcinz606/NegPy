@@ -36,6 +36,7 @@ def _make_toolbar() -> ActionToolbar:
     controller.session.state.config.flatfield.profile_id = ""
     controller.session.state.zones_overlay = False
     controller.session.state.proof = None
+    controller.session.state.targets_page = None
     controller.session.state.clipping_overlay = False
     controller.session.state.printing_notes = False
     controller.session.state.grain_focuser = False

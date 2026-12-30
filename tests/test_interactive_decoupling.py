@@ -90,6 +90,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
             _freeze_resolved_auto_crop=MagicMock(),
             _freeze_resolved_meter=MagicMock(),
             state=SimpleNamespace(
+                targets_page=None,
                 config=object(),
                 metrics_lock=MagicMock(__enter__=lambda s: None, __exit__=lambda s, *a: None),
                 last_metrics={},
@@ -140,6 +141,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
 
         stub = SimpleNamespace(
             state=SimpleNamespace(
+                targets_page=None,
                 metrics_lock=MagicMock(__enter__=lambda s: None, __exit__=lambda s, *a: None),
                 last_metrics={},
                 ir_degenerate=False,

@@ -50,6 +50,7 @@ def window(qapp):
         setattr(state, view, False)
     state.zone_arm_target = None
     state.proof = None
+    state.targets_page = None
     win.controller = MagicMock(state=state)
     manager = ShortcutManager.__new__(ShortcutManager)
     manager.window, manager.key_hold = win, MagicMock()

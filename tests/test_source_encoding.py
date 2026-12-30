@@ -180,12 +180,14 @@ def test_out_of_gamut_colors_keep_their_hue() -> None:
 
 
 def test_a_stale_deferred_reload_does_nothing() -> None:
+    from contextlib import nullcontext
     from types import SimpleNamespace
 
     from negpy.desktop.controller import AppController
 
     loads = []
-    fake = SimpleNamespace(state=SimpleNamespace(current_file_path="/b.tif"), load_file=lambda path, **_: loads.append(path))
+    state = SimpleNamespace(current_file_path="/b.tif")
+    fake = SimpleNamespace(state=state, load_file=lambda path, **_: loads.append(path), _unasked=nullcontext)
     AppController._reload_if_open(fake, "/a.tif")
     AppController._reload_if_open(fake, "/b.tif")
     assert loads == ["/b.tif"]

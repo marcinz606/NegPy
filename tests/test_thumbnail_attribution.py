@@ -28,6 +28,7 @@ def _controller(selected_idx, metrics):
     c.state.current_file_path = "/f/b.nef"
     c.state.current_file_hash = "hash-b"
     c.state.last_metrics = metrics
+    c.state.targets_page = None
     c.display_transform_params.return_value = ("sRGB", None, False)
     # The selector is the thing under test too — bind the real one to the stub.
     c._asset_for_render = lambda metrics: AppController._asset_for_render(c, metrics)

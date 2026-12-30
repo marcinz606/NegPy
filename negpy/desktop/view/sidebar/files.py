@@ -1,7 +1,7 @@
 from negpy.kernel.system.i18n import tr
 import math
 import os
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional
 
 import negpy_core
 import numpy as np
@@ -16,10 +16,12 @@ from PyQt6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRect,
     QRectF,
     QSize,
+    QSizeF,
     QTimer,
     pyqtSignal,
     pyqtSlot,
@@ -61,6 +63,7 @@ from negpy.kernel.system.text import count_of
 from negpy.desktop.controller import SCENES_NEED_A_ROLL, AppController
 from negpy.desktop.session import AppState, RETOUCH_TOOLS, can_edit_triplet, composite_kind, is_plain_triplet, trichrome_merge_indices
 from negpy.desktop.view.canvas.toolbar import CANVAS_COLORS
+from negpy.desktop.view.widgets.carried_photo import Carried, CarriedPhoto
 from negpy.desktop.view.confirm import (
     prompt_delete_scene,
     confirm_reset_frames,
@@ -141,6 +144,7 @@ class _ThumbnailDelegate(QStyledItemDelegate):
 
     def __init__(self, parent=None, state: Optional[AppState] = None) -> None:
         super().__init__(parent)
+        self.on_page: Optional[frozenset[str]] = None  # while the targets page is open: its photos, shown as selected ones are
         self._state = state
         self._placeholder_icon = qta.icon("ph.image", color=THEME.text_muted)
         self._activity_icon = qta.icon("ph.image", color=THEME.text_secondary)
@@ -418,7 +422,7 @@ class _ThumbnailDelegate(QStyledItemDelegate):
         )
         scaled.setDevicePixelRatio(ratio)
 
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected) if self.on_page is None else file_info.get("hash") in self.on_page
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         rejected = bool(file_info.get("excluded"))
         keeper = bool(file_info.get("keeper"))
@@ -743,8 +747,13 @@ def _rgb_pixels(image: QImage) -> np.ndarray:
 
 def print_dmax(image: QImage) -> Optional[tuple[int, int, int]]:
     """A print's D-max tone: the mean color of the darkest pixels of a thumbnail, its padding left out."""
-    pixels = np.ascontiguousarray(_rgb_pixels(image.copy(picture_in_thumbnail(image))))
-    return negpy_core.print_dmax(pixels, _DMAX_SHARE)
+    return negpy_core.print_dmax(np.ascontiguousarray(thumbnail_pixels(image)[1]), _DMAX_SHARE)
+
+
+def thumbnail_pixels(image: QImage) -> tuple[QImage, np.ndarray]:
+    """The picture inside a thumbnail, and its RGB pixels."""
+    picture = image.copy(picture_in_thumbnail(image))
+    return picture, _rgb_pixels(picture)
 
 
 def picture_in_thumbnail(image: QImage) -> QRect:
@@ -1145,7 +1154,7 @@ class _FilmGridView(ThumbnailGridView):
             rows=rows, grab=move["press"] - self.visualRect(pressed).topLeft(), ghosts=[self._ghost(model.index(row, 0)) for row in carried]
         )
 
-    def _ghost(self, index: QModelIndex) -> QPixmap:
+    def _ghost(self, index: QModelIndex, state: QStyle.StateFlag = QStyle.StateFlag.State_None) -> QPixmap:
         """The frame as its cell shows it, unselected."""
         size, ratio = self.visualRect(index).size(), self.devicePixelRatioF()
         pixmap = QPixmap(size * ratio)
@@ -1154,6 +1163,7 @@ class _FilmGridView(ThumbnailGridView):
         option = QStyleOptionViewItem()
         self.initViewItemOption(option)
         option.rect = QRect(0, 0, size.width(), size.height())
+        option.state |= state
         painter = QPainter(pixmap)
         self.itemDelegate().paint(painter, option, index)
         painter.end()
@@ -1314,10 +1324,16 @@ class _FilmGridView(ThumbnailGridView):
         self._paint_scene_move(painter)
         painter.end()
 
+    def _marks_open(self, index: QModelIndex) -> bool:
+        return self.itemDelegate().is_active(index.data(Qt.ItemDataRole.UserRole) or {})
+
+    def _marked_rows(self) -> set[int]:
+        selection = self.selectionModel()
+        return {index.row() for index in selection.selectedIndexes()} if selection is not None else set()
+
     def _paint_marks(self, painter: QPainter, delegate: _FilmDelegate, area: QRect) -> None:
         """A red line around a selected frame's picture, the lighter red on the open frame."""
-        model, selection = self.model(), self.selectionModel()
-        rows = {index.row() for index in selection.selectedIndexes()} if selection is not None else set()
+        model, rows = self.model(), self._marked_rows()
         if self._scene_move is not None and self._scene_move["dragging"]:
             rows -= set(self._scene_move["rows"])
         # Centered in the border, half as wide, so film shows on both sides of the line and two
@@ -1329,7 +1345,7 @@ class _FilmGridView(ThumbnailGridView):
             index = model.index(row, 0)
             cell = self.visualRect(index)
             if cell.adjusted(-width, 0, width, 0).intersects(area):
-                marks.append((delegate.is_active(index.data(Qt.ItemDataRole.UserRole) or {}), delegate._window(cell)))
+                marks.append((self._marks_open(index), delegate._window(cell)))
         # The film's ends hold half a border: the line moves in there, or the view would cut it to half its width.
         scroll = self.horizontalScrollBar()
         first = width / 2 - scroll.value()
@@ -1396,8 +1412,16 @@ class _FilmStripView(_FilmGridView):
     STRIP_GAP = 2 * THEME.space_xl
     DRAG_SELECTS = True
 
+    photo_clicked = pyqtSignal(str)  # the hash of a frame, while the targets page is open
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        # The frames on the targets page, by hash, while it is open: the strip is then where its photos come from.
+        self._on_page: Optional[frozenset[str]] = None
+        self._page_press: Optional[tuple[QPersistentModelIndex, QPoint]] = None
+        self._page_button = False  # a button went down while it was open: up to the release this is no gesture of the list
+        self.carried = CarriedPhoto(self)
+        self.print_shape: Callable[[dict], QSizeF] = lambda _asset: QSizeF()  # of a frame on the targets page
         # The film runs off the left and right edges.
         self.setViewportMargins(0, 0, 0, 0)
         self.setFlow(QListView.Flow.LeftToRight)
@@ -1411,6 +1435,86 @@ class _FilmStripView(_FilmGridView):
         # Never as needed: the viewport height sizes the frames, so it must not change as the row grows.
         policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOn if shown else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         self.setHorizontalScrollBarPolicy(policy)
+
+    def set_on_page(self, hashes: Optional[frozenset[str]]) -> None:
+        """While the targets page is open a click or a drag gives it a photo, and the red line marks those it has."""
+        if hashes != self._on_page:
+            self._on_page, self._page_press = hashes, None
+            self.itemDelegate().on_page = hashes
+            self.carried.call_off()
+            # Enter keeps the targets, so a click here leaves the page its focus.
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if hashes is None else Qt.FocusPolicy.NoFocus)
+            if hashes is None:
+                self.viewport().unsetCursor()
+            else:
+                self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+            self.viewport().update()
+
+    def _marks_open(self, index: QModelIndex) -> bool:
+        # On the page every marked photo is an open one.
+        return self._on_page is not None or super()._marks_open(index)
+
+    def _marked_rows(self) -> set[int]:
+        if self._on_page is None:
+            return super()._marked_rows()
+        model, rows = self.model(), set()
+        for row in range(model.rowCount()):
+            index = model.index(row, 0)
+            left = self.visualRect(index).left()
+            if left > self.viewport().width():
+                break
+            if left > -self.viewport().width() and (index.data(Qt.ItemDataRole.UserRole) or {}).get("hash") in self._on_page:
+                rows.add(row)
+        return rows
+
+    def mousePressEvent(self, event) -> None:
+        self._page_button = self._on_page is not None
+        if self._on_page is None:
+            super().mousePressEvent(event)
+            return
+        pos = event.position().toPoint()
+        index = self.indexAt(pos)
+        pressed = event.button() == Qt.MouseButton.LeftButton and index.isValid()
+        self._page_press = (QPersistentModelIndex(index), pos) if pressed else None
+
+    def mouseMoveEvent(self, event) -> None:
+        self._page_button = self._page_button and bool(event.buttons())
+        if not self._page_button:
+            super().mouseMoveEvent(event)
+            return
+        pos, pointer = event.position().toPoint(), event.globalPosition().toPoint()
+        if self.carried.active:
+            self.carried.carry(pointer)
+        elif self._page_press is not None and (pos - self._page_press[1]).manhattanLength() >= QApplication.startDragDistance():
+            (pressed, at), self._page_press = self._page_press, None
+            if pressed.isValid():
+                self._lift_photo(QModelIndex(pressed), at, pointer)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if not self._page_button:
+            super().mouseReleaseEvent(event)
+            return
+        press, self._page_press = self._page_press, None
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.carried.drop(event.globalPosition().toPoint())
+        if press is not None and press[0].isValid():
+            self.photo_clicked.emit(press[0].data(Qt.ItemDataRole.UserRole)["hash"])
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self._on_page is None:
+            super().mouseDoubleClickEvent(event)
+        else:
+            self.mousePressEvent(event)  # of two quick clicks, each counts
+
+    def _lift_photo(self, index: QModelIndex, at: QPoint, pointer: QPoint) -> None:
+        """The frame's picture goes to the pointer, held where it was pressed."""
+        asset = index.data(Qt.ItemDataRole.UserRole)
+        shape = self.print_shape(asset)
+        if shape.isEmpty():
+            shape = QSizeF(self.itemDelegate().picture_aspect(index), 1.0)
+        what = Carried(asset["hash"], shape)
+        picture = self._ghost(index, QStyle.StateFlag.State_MouseOver)  # as bright as it is under the pointer
+        self.carried.lift(what, picture, QPointF(at - self.visualRect(index).topLeft()), pointer)
 
     def slim_cell(self, index: QModelIndex) -> QSize:
         height, border = self.viewport().height(), _FilmDelegate._BORDER
@@ -1767,6 +1871,9 @@ class FileBrowser(QWidget):
         self.library_tree.folder_roll_created.connect(self._maybe_suggest_gear)
         self.list_view.clicked.connect(self._on_item_clicked)
         self.list_view.doubleClicked.connect(self._on_item_double_clicked)
+        self.list_view.photo_clicked.connect(self.controller.toggle_on_targets_page)
+        self.list_view.print_shape = self.controller.print_shape
+        self.controller.targets_page_changed.connect(self._on_targets_page)
         self.list_view.customContextMenuRequested.connect(self._show_context_menu)
         self.light_table_view.doubleClicked.connect(self._open_from_light_table)
         self.light_table_view.found_scene_drop.connect(self._on_found_scene_drop)
@@ -2474,12 +2581,23 @@ class FileBrowser(QWidget):
         if len(selected) == 1 and selected[0].row() == index.row():
             self._activate_file(index)
 
+    def _on_targets_page(self) -> None:
+        if (page := self.session.state.targets_page) is not None:
+            page.arranged.connect(self._mark_page_photos)
+        self._mark_page_photos()
+
+    def _mark_page_photos(self) -> None:
+        page = self.session.state.targets_page
+        self.list_view.set_on_page(None if page is None else frozenset(photo.file_hash for photo in page.photos))
+
     def _on_item_double_clicked(self, index) -> None:
         self._activate_file(index)
         self.frame_opened.emit()
 
     def _show_context_menu(self, pos, view=None) -> None:
         view = view or self.list_view
+        if view is self.list_view and self.session.state.targets_page is not None:
+            return  # it opens the frame, which would close the page
         index = view.indexAt(pos)
         if not index.isValid():
             # Empty space carries the session-level tools, so they stay reachable without travelling
