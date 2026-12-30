@@ -47,6 +47,8 @@ GUIDED_KEYS = (
     "toning",
     "retouch",
     "finish",
+    "phone_preview",
+    "nfr_roll",
     "library",
     "frames",
     "export_presets",

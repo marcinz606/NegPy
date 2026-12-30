@@ -26,6 +26,7 @@ from negpy.desktop.view.sidebar.favourites import FavouritesSidebar
 from negpy.desktop.view.sidebar.history import HistoryPanel
 from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
+from negpy.desktop.view.sidebar.nfr import NfrFramePanel, NfrRollPanel, prompt_nfr_archive
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
     CARD_RAIL,
@@ -260,7 +261,7 @@ class RightPanel(QWidget):
         self.splitter.setObjectName("panel_vsplitter")
         self.splitter.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.splitter.addWidget(self.analysis_section)
-        self.splitter.addWidget(self.group_stack)
+        self.splitter.addWidget(self._build_phone_preview_split())
         analysis_open = self.analysis_section.toggle_button.isChecked()
         self.splitter.setHandleWidth(PANE_GAP if analysis_open else PANE_GAP_FOLDED)
         self.splitter.handle(1).setEnabled(analysis_open)
@@ -528,6 +529,8 @@ class RightPanel(QWidget):
         decides which of the others apply, then Frame Assembly, since it decides what a frame is; the
         cards of every roll come next, the ones set once per scanning rig last."""
         cp = self.controls_panel
+        self.nfr_roll = NfrRollPanel(self.controller, lambda: prompt_nfr_archive(self, self.controller))
+        self.nfr_roll_section = make_section(self.controller.session.repo, tr("Roll Notes"), "nfr_roll", self.nfr_roll, "ph.device-mobile")
         self.roll_tab_header = TabHeader(tr("Roll"), linked=True)
         self.roll_tab_header.bind(
             (
@@ -553,6 +556,7 @@ class RightPanel(QWidget):
             cp.demosaic_section,
             cp.optics_section,
             cp.sensor_section,
+            self.nfr_roll_section,
         )
         return held_page(cards, self.roll_tab_header)
 
@@ -715,6 +719,48 @@ class RightPanel(QWidget):
         scan.output_body.setVisible(film)
         scan.action_row.setVisible(film)
         cam.action_row.setVisible(not film)
+
+    def _build_phone_preview_split(self) -> QSplitter:
+        """The tabs over the NFR pane, which shows only on the Frame tab of a roll linked to an NFR roll."""
+        repo = self.controller.session.repo
+        self.nfr_frame = NfrFramePanel(self.controller)
+        self.phone_preview_section = make_section(repo, tr("Roll Notes"), "phone_preview", self.nfr_frame, "ph.device-mobile", True)
+        self.phone_preview_section.main_layout.setContentsMargins(CARD_RAIL, THEME.space_sm, CARD_RAIL, THEME.space_lg)
+        self.phone_preview_section.setVisible(False)
+        self.preview_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.preview_splitter.setHandleWidth(PANE_GAP)
+        self.preview_splitter.addWidget(self.group_stack)
+        self.preview_splitter.addWidget(self.phone_preview_section)
+        self.preview_splitter.setCollapsible(0, False)
+        self.preview_splitter.setCollapsible(1, False)
+        self.preview_splitter.setStretchFactor(0, 1)
+        self.preview_splitter.setStretchFactor(1, 0)
+        saved = repo.get_global_setting("phone_preview_height")
+        self._phone_preview_height = int(saved) if isinstance(saved, (int, float)) and saved > 0 else 260
+        self.preview_splitter.splitterMoved.connect(self._on_phone_preview_moved)
+        self.phone_preview_section.expanded_changed.connect(lambda _on: self._fit_phone_preview())
+        self.controller.session.file_selected.connect(lambda _path: self._sync_phone_preview())
+        self.controller.nfr_changed.connect(self._sync_phone_preview)
+        return self.preview_splitter
+
+    def _sync_phone_preview(self) -> None:
+        on_frame_tab = bool(getattr(self, "_group_keys", None)) and self._group_keys[self._active_group] == "frame"
+        shown = on_frame_tab and self.nfr_frame.has_link()
+        if shown:
+            self.nfr_frame.refresh()
+        if shown != self.phone_preview_section.isVisible():
+            self.phone_preview_section.setVisible(shown)
+            if shown:
+                self._fit_phone_preview()
+
+    def _fit_phone_preview(self) -> None:
+        header = max(1, self.phone_preview_section.sizeHint().height())
+        fit_pane(self.preview_splitter, 1, self.phone_preview_section.toggle_button.isChecked(), self._phone_preview_height, header, 120)
+
+    def _on_phone_preview_moved(self, *_) -> None:
+        if self.phone_preview_section.isVisible() and self.phone_preview_section.toggle_button.isChecked():
+            self._phone_preview_height = self.preview_splitter.sizes()[1]
+            self.controller.session.repo.save_global_setting("phone_preview_height", self._phone_preview_height)
 
     def show_analysis_help(self) -> None:
         from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog
@@ -997,6 +1043,7 @@ class RightPanel(QWidget):
         self.controller.pixel_readout.connect(self._on_pixel_readout)
         self.controller.densitometer_readout.connect(self._on_densitometer)
         self.controller.zone_pins_changed.connect(self._refresh_zone_placement)
+        self.controller.nfr_changed.connect(self._sync_metering_btn)
         self.zone_strip.zone_clicked.connect(lambda zone: self.controller.arm_zone_target(float(zone)))
         self.controller.zone_arm_changed.connect(lambda zone: self.zone_strip.set_armed(None if zone is None else int(zone)))
         self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
@@ -1074,6 +1121,7 @@ class RightPanel(QWidget):
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
         self._sync_suspended_tool()
+        self._sync_phone_preview()
         self.analysis_overlay_changed.emit()
 
         if index == self._scan_group_index:
@@ -1344,12 +1392,17 @@ class RightPanel(QWidget):
     def _refresh_zone_placement(self) -> None:
         # readouts() first: it is what refreshes the cached solution the caption reads.
         self.zone_placement.refresh(self.controller.zone_pin_readouts(), self.controller.zone_solve_caption())
+        self._sync_metering_btn()
+
+    def _sync_metering_btn(self) -> None:
+        self.nfr_frame.sync_metering_btn()
 
     def _update_analysis(self) -> None:
         metrics = self.controller.session.state.last_metrics
         prints = self.controller.zone_placement_available()
         self.zone_strip.set_placement_enabled(prints)
         self.curve_widget.set_traceable(prints)
+        self._sync_metering_btn()
         # The film mode picks the vectorscope's scale, and it can change with the frame.
         self._sync_scale_btn()
 

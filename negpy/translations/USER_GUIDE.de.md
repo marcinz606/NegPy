@@ -19,7 +19,7 @@ Eine Ordnerrolle enthält nur die Dateien ihres Ordners. Eine Datei, die du aus 
 
 Um die Bilder im Filmstreifen als Rolle zu speichern, nutze den Filmstreifen. **In Ordnerrolle speichern** macht aus Bildern, die alle aus einem Ordner stammen, die Rolle dieses Ordners. Seine anderen Dateien erscheinen als entfernt. **Als virtuelle Rolle speichern…** behält genau diese Bilder, aus beliebigen Ordnern. In Ordnerrolle speichern macht auch aus einer virtuellen Rolle eines Ordners die Rolle dieses Ordners. Die neue Rolle startet mit den Einstellungen, den Kartensperren und den nur in dieser Rolle gemachten Bearbeitungen der geöffneten Rolle. Ein Bild hat in jeder Rolle, die es enthält, dieselbe Bearbeitung. Rechtsklick → **In dieser Rolle unabhängig bearbeiten** gibt ihm in einer Rolle eine eigene Bearbeitung.
 
-<!-- panel:frames src:6fc745ad -->
+<!-- panel:frames src:29f0af49 -->
 ### Filmstreifen
 
 Der **Filmstreifen** zeigt die geöffneten Bilder in einer Reihe. Ziehe seinen oberen Rand nach oben, um die Bilder zu vergrößern. Ein Doppelklick öffnet den Tab **Bild**.
@@ -32,7 +32,7 @@ Die Zeile **Rolle** der Werkzeugleiste enthält:
 *   **Bogenfilter**: alle Bilder, nur behaltene, verworfene ausblenden, nur unmarkierte oder die Bilder, bei denen Auto-Aufrichten unsicher war. Die Schaltfläche ist hervorgehoben, solange ein Filter Bilder ausblendet.
 *   **Rolleneinstellungen** (das Etikett): Ausrüstung und Filmdetails für dieses Bild, die Auswahl oder die Rolle.
 *   **Anwenden**: kopiert gewählte Einstellungen dieses Bildes auf die Auswahl oder die Rolle.
-*   **Bilder**: **Dateien hinzufügen…**, **Ordner hinzufügen…**, **In Ordnerrolle speichern**, **Als virtuelle Rolle speichern…**, **Vorschaubilder aktualisieren**, **Hot Folder** (lädt neue Dateien, die ein Scanner im Ordner des neuesten Bildes speichert), **Entladen…**, **Alle entladen…** (leert den Filmstreifen; die Rolle bleibt in der Bibliothek), **Bilder auf Standard zurücksetzen…**, **Entfernte Bilder wiederherstellen…** und **Hilfe zum Filmstreifen…**.
+*   **Bilder**: **Dateien hinzufügen…**, **Ordner hinzufügen…**, **Rollennotizen importieren…**, **In Ordnerrolle speichern**, **Als virtuelle Rolle speichern…**, **Vorschaubilder aktualisieren**, **Hot Folder** (lädt neue Dateien, die ein Scanner im Ordner des neuesten Bildes speichert), **Entladen…**, **Alle entladen…** (leert den Filmstreifen; die Rolle bleibt in der Bibliothek), **Bilder auf Standard zurücksetzen…**, **Entfernte Bilder wiederherstellen…** und **Hilfe zum Filmstreifen…**.
 
 Die Raster-Schaltfläche öffnet den **Leuchttisch** (`Shift+G`): die ganze Rolle in Zeilen, zum Sortieren. Ein Klick wählt ein Bild, ein Doppelklick oder `Enter` öffnet es im Tab **Bild**. Die Werkzeugleiste wirkt auf die gewählten Bilder: **Behalten**, **Verwerfen**, Drehen und Spiegeln, **Auto-Zuschnitt** und **Export**. Das Menü **Auswahl** enthält das ganze Rechtsklick-Menü. Der Regler **Bilder pro Zeile**, `+` und `-` oder `Ctrl` mit dem Mausrad ändern die Bildgröße. `Esc` geht zurück, ebenso ein Werkzeug oder eine Vorschau auf der Arbeitsfläche.
 
@@ -303,6 +303,16 @@ Wie der Abzug präsentiert wird. Die übrigen Regler jedes Effekts erscheinen, s
 *   **Ausgefeilte Bildbühne**: **Breite** zeichnet einen rauen schwarzen Rahmen um das Bild, wie eine im Labor breiter gefeilte Negativbühne. **Rauheit**, **Streulicht** (ein graues Glühen außerhalb des Rahmens) und **Ecken** formen ihn.
 *   **Rand**: **Breite** legt ein Passepartout um den Abzug. **Unteres Gewicht** macht den unteren Rand breiter, wie bei einem Bilderrahmen. **Farbe**: **Papierweiß** passt zum Papier, **Benutzerdefiniert** nutzt eine Farbe, die du wählst.
 
+<!-- panel:phone_preview src:257baf3f -->
+### 7.3 Rollennotizen
+
+Zeigt, was die Rollendatei über die Aufnahme sagt. Es erscheint unter den Reitern des Reiters Bild, wenn die Rolle Rollennotizen hat (§10.9).
+
+*   **Bild**: das Bild der Rollendatei zu diesem Scan. Wähle ein anderes Bild, wenn der Scan falsch zugeordnet ist, oder **Keine**.
+*   Darunter stehen Verschlusszeit, Blende, ISO und Belichtungskorrektur.
+*   **Messpunkte laden**: setzt die gemessenen Stellen auf ihre geplanten Zonen (§3). Ziehe einen Pin, der sein Motiv verfehlt.
+*   Mit dem Handyfoto vergleichst du den Abzug mit der Szene. Die nummerierten Marken sind die gemessenen Stellen. Ziehe die Leiste über dem Panel, um das Foto zu vergrößern.
+
 <!-- panel:favourites src:fa8109e1 -->
 ### Favoriten
 
@@ -470,6 +480,18 @@ Korrigiert Farbfehler, die von Lichtquelle, Kamera und Film kommen.
 *   Die Farbfeld-Schaltfläche öffnet **Aus Testtafel messen** (Farbnegative): Sie misst eine Matrix aus einer Aufnahme eines ColorChecker 24, SpyderCheckr 24 oder DKC-Pro auf dem Film. Ziehe die vier Punkte auf die Eckfelder.
 
 **Farbton-Trimmung** (Kamera mit schmalbandigem Licht): dreht alle Farben auf dem Farbkreis, für ein Licht, das Gelb orange oder Grün oliv färbt. Lass den Wert bei weißem Licht auf 0. Sie wirkt auch bei Dias, wo das Sensor-Farbvermischungsprofil nicht wirkt.
+
+<!-- panel:nfr_roll src:9f65149b -->
+### 10.9 Rollennotizen
+
+Verknüpft die Rolle mit einer [NFR](https://github.com/MatthiasToberer/nfr-format)-Datei (Negative Film Roll) der Version 1, dem offenen Format, das Film-Protokoll-Apps wie Negativicer schreiben. Kamera, Objektiv, Film, Entwicklung, Belichtung, Datum und GPS-Position füllen dann die leeren Metadatenfelder jedes Bildes.
+
+*   **Importieren…**: wählt die `.nfr`- oder `.nfr.json`-Datei oder eine ältere `.negativicer`-Datei. Lade zuerst die Scans der Rolle.
+*   Die Zeile oben nennt die Datei und zählt die Scans, die ein Bild gefunden haben.
+*   **Zuordnen nach**: wie ein Scan sein Bild findet. **Dateinummer** nimmt die Zahl am Ende des Dateinamens. **Reihenfolge** nimmt die Reihenfolge der Dateinamen. **Automatisch** versucht zuerst die Zahl, dann die Reihenfolge. Nimm **Reihenfolge**, wenn die Namen mit einem Bildzähler der Kamera enden.
+*   **Erstes Bild**: das Bild des ersten Scans, für **Reihenfolge**. Stelle es ein, wenn die Rolle mit Bildern beginnt, die du nicht gescannt hast.
+*   **Gemessene Verschlusszeiten**: fügt jeder Belichtung die gemessene Verschlusszeit der Kamera hinzu, wenn die Datei eine enthält.
+*   **Notizen entfernen…**: löst die Verknüpfung und leert die Werte, die die Notizen eingetragen haben. Werte, die du eingegeben hast, bleiben.
 
 <!-- panel:metadata_gear src:1940cf12 -->
 ### Film und Ausrüstung

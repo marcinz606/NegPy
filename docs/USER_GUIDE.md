@@ -182,7 +182,7 @@ On the Film Strip, **Save to Folder Roll** makes frames that all come from one f
 <!-- panel:frames -->
 ### Film Strip
 
-The **Film Strip** shows the open frames in one row. Drag its top edge up for larger frames. A double-click opens the **Frame** tab.
+The **Film Strip** shows the open frames in one row. Drag its top edge for larger frames. A double-click opens the **Frame** tab.
 
 The toolbar's **Roll** row holds:
 
@@ -192,7 +192,7 @@ The toolbar's **Roll** row holds:
 *   **Sheet filter**: all frames, keepers, hide rejected, unmarked, or **Auto Orient Not Sure**. It is highlighted while it hides frames.
 *   **Roll Settings** (the tag): gear and film details for this frame, the selection or the roll.
 *   **Apply**: copies chosen settings of this frame to the selection or the roll.
-*   **Frames**: **Add Files…**, **Add Folder…**, **Save to Folder Roll**, **Save as Virtual Roll…**, **Update Thumbnails**, **Hot Folder** (loads new files that a scanner saves in the newest frame's folder), **Unload…**, **Unload All…** (empties the Film Strip; the roll stays in the Library), **Reset Frames to Defaults…**, **Restore Removed Frames…** and **Film Strip Guide…**.
+*   **Frames**: **Add Files…**, **Add Folder…**, **Import Roll Notes…**, **Save to Folder Roll**, **Save as Virtual Roll…**, **Update Thumbnails**, **Hot Folder** (loads new files a scanner saves in the newest frame's folder), **Unload…**, **Unload All…** (empties the Film Strip; the roll stays in the Library), **Reset Frames to Defaults…**, **Restore Removed Frames…** and **Film Strip Guide…**.
 
 The grid button opens the **Light Table** (`Shift+G`): the whole roll in rows, for sorting. A click selects a frame; a double-click or `Enter` opens it on **Frame**. The toolbar acts on the selected frames: **Keep**, **Reject**, rotate and flip, **Auto Crop** and **Export**, and the **Selected** menu holds the right-click menu. Its **Frames per Row** slider, `+` and `-`, or `Ctrl` with the wheel change the frame size. `Esc`, a canvas tool or a peek goes back.
 
@@ -509,6 +509,16 @@ How the print is presented. The other sliders of each effect show once its first
 *   **Filed Carrier**: **Width** draws a rough black frame around the picture, as a darkroom negative carrier that was filed wider does. **Roughness**, **Flare** (a gray glow outside the frame) and **Corners** shape it.
 *   **Border**: **Width** puts a mat around the print. **Bottom Weight** makes the bottom wider, as on a framing mat. **Color**: **Paper White** matches the paper, **Custom** uses a color you pick.
 
+<!-- panel:phone_preview -->
+### 7.3 Roll Notes
+
+Shows what the roll file says about the shot. It shows below the tabs of the Frame tab when the roll has roll notes (§10.9).
+
+*   **Frame**: the roll file's frame for this scan. Pick another frame when the scan matched the wrong one, or **None**.
+*   Under it are the shutter speed, aperture, ISO and exposure compensation.
+*   **Load Metering Points**: pins the spots you metered on their planned zones (§3). Drag a pin that misses its subject.
+*   The phone picture lets you compare the print with the scene. The numbered marks are the metered spots. Drag the bar above the panel to make the picture larger.
+
 ---
 
 ## 8. Favorites and Presets
@@ -692,6 +702,18 @@ Corrects color errors that come from your light, camera and film.
 *   The swatch button opens **Measure from Chart** (color negatives): it measures a matrix from a ColorChecker 24, SpyderCheckr 24 or DKC-Pro shot on the film. Drag the four dots onto the corner patches.
 
 **Hue Trim** (camera with narrowband light): turns all hues, for a light that makes yellows orange or greens olive. Keep 0 for white light. Unlike the sensor profile, it also works on slides.
+
+<!-- panel:nfr_roll -->
+### 10.9 Roll Notes
+
+Links the roll to an [NFR](https://github.com/MatthiasToberer/nfr-format) (Negative Film Roll) file of version 1, the open format that film logging apps such as Negativicer write. Camera, lens, film, development, exposure, date and GPS position then fill the empty Metadata fields of each frame.
+
+*   **Import…**: picks the `.nfr` or `.nfr.json` file, or an older `.negativicer` file. Load the scans of the roll first.
+*   The line at the top names the file and counts the scans that found a frame.
+*   **Match by**: how a scan finds its frame. **File Number** takes the number at the end of the file name. **Order** takes the order of the file names. **Automatic** tries the number first, then the order. Use **Order** when the names end in a camera counter.
+*   **First frame**: the frame of the first scan, for **Order**. Set it when the roll starts with frames you did not scan.
+*   **Measured Shutter Speeds**: adds the camera's measured shutter speed, when the file has one, to each exposure.
+*   **Remove Notes…**: unlinks the roll and clears the values that the notes filled. Values that you typed stay.
 
 ---
 

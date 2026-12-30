@@ -432,6 +432,8 @@ class MetadataSidebar(BaseSidebar):
         self.exposure_edit.textChanged.connect(self._mark_dirty)
 
         self.controller.session.file_selected.connect(self._on_file_selected)
+        # An import rewrites fields the panel has not touched, so it reads them again.
+        self.controller.nfr_changed.connect(lambda: self._on_file_selected(""))
 
     def _open_preview_guide(self) -> None:
         SectionHelpDialog("metadata_preview", tr("Metadata Preview"), self, repo=self.controller.session.repo).exec()

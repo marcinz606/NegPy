@@ -86,7 +86,7 @@ from negpy.services.assets.composites import remember_composites
 from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.triplets import remember_triplets, triplet_record
 from negpy.services.assets.flatfield import FlatFieldProfiles
-from negpy.services.assets import rolls
+from negpy.services.assets import nfr, rolls
 from negpy.services.assets import semantic_model
 from negpy.services.assets.rolls import unforked_hash
 from negpy.services.assets.migrations.roll_fields import with_frame_seed
@@ -1887,6 +1887,7 @@ class DesktopSessionManager(QObject):
             # The saved bounds were measured under the row's own values.
             if not same_meter_inputs(config, saved_config):
                 config = replace(config, process=replace(config.process, **invalidate_local_bounds(config.process)))
+            config = self._with_nfr_notes(config, asset)
             return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(config, asset), asset), asset)
         # Sticky settings include the global process mode, which a composite must not take over
         # the mode of the frames it was built from. _asset_defaults applies after.
@@ -1897,6 +1898,7 @@ class DesktopSessionManager(QObject):
         config = self._with_read_film(config, asset)
         config = self._overlay_roll_defaults(self._with_capture_facts(config, asset["path"]), asset, fresh=True)
         config = with_ice_default(self._asset_defaults(config, asset), asset["path"])
+        config = self._with_nfr_notes(config, asset)
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
     def _with_read_film(self, config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
@@ -1923,6 +1925,11 @@ class DesktopSessionManager(QObject):
                 meta, capture_roll=roll or meta.capture_roll, capture_frame=frame if frame is not None else meta.capture_frame
             ),
         )
+
+    def _with_nfr_notes(self, config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
+        """After the roll overlay, so an imported note fills only what neither the frame nor the roll holds."""
+        notes = nfr.frame_notes(self.repo, asset["hash"])
+        return replace(config, metadata=nfr.filled_metadata(config.metadata, notes)) if notes else config
 
     def film_scanner_file(self, path: str, asset: Optional[dict] = None) -> bool:
         """*path* is not a camera RAW, or its frame's Setup (*asset*, else the loaded frame at *path*)
