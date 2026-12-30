@@ -457,15 +457,40 @@ def measure_anchor_from_log(
     analysis_buffer: float = 0.0,
     assumed: Optional[float] = None,
 ) -> float:
+    """The frame's exposure anchor: its midtone (measure_midtone_from_log), metered in part (anchor_for_midtone)."""
+    return anchor_for_midtone(measure_midtone_from_log(img_log, bounds, roi, analysis_buffer), assumed)
+
+
+def measure_midtone_from_log(
+    img_log: ImageBuffer,
+    bounds: LogNegativeBounds,
+    roi: Optional[tuple[int, int, int, int]] = None,
+    analysis_buffer: float = 0.0,
+) -> float:
     """
-    Per-frame exposure anchor: where this negative's midtone sits in [0, 1],
-    replacing the fixed assumed_anchor. Read over the textured cells of the
+    Where this negative's midtone sits in [0, 1]. Read over the textured cells of the
     block-median grid, as the mean of the trimmed window and its midpoint averaged
     (Boyack & Juenger, US 5,724,456), so a skewed histogram is placed by its
-    detail-bearing span rather than by its median.
+    detail-bearing span rather than by its median. No user target enters it.
+    """
+    from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+    if roi:
+        y1, y2, x1, x2 = roi
+        img_log = img_log[y1:y2, x1:x2]
+    if analysis_buffer > 0:
+        img_log = get_analysis_crop(img_log, analysis_buffer)
+
+    grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
+    return negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
+
+
+def anchor_for_midtone(midtone: float, assumed: Optional[float] = None) -> float:
+    """
+    The exposure anchor for a measured midtone, replacing the fixed assumed_anchor.
 
     Partial metering: the anchor moves only anchor_meter_strength of the way from
-    `assumed` toward the metered median, so a deliberately low-key (dark) or
+    `assumed` toward the metered midtone, so a deliberately low-key (dark) or
     high-key (bright) scene keeps most of its intended key instead of being
     forced to mid-gray, while gross mis-exposure is still pulled toward correct.
     A linear pull (no key-dependent amplification) keeps it predictable. Finally
@@ -478,19 +503,10 @@ def measure_anchor_from_log(
     """
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
-    if roi:
-        y1, y2, x1, x2 = roi
-        img_log = img_log[y1:y2, x1:x2]
-    if analysis_buffer > 0:
-        img_log = get_analysis_crop(img_log, analysis_buffer)
-
-    grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
-    measured = negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
-
     a = float(EXPOSURE_CONSTANTS["assumed_anchor"]) if assumed is None else float(assumed)
     strength = float(EXPOSURE_CONSTANTS["anchor_meter_strength"])
     band = float(EXPOSURE_CONSTANTS["anchor_meter_band"])
-    anchor = a + strength * (measured - a)
+    anchor = a + strength * (midtone - a)
     return float(min(max(anchor, a - band), a + band))
 
 

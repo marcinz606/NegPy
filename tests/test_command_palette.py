@@ -88,6 +88,7 @@ def _fake_window():
     presets.addItem("Portra Warm")
     window = QMainWindow()
     window.setCentralWidget(QWidget())
+    window.controller = MagicMock()
     window.right_panel = panel
     window.controls_panel = SimpleNamespace(presets_sidebar=SimpleNamespace(preset_list=presets, apply_btn=MagicMock()))
     window.shortcut_manager = manager
@@ -212,6 +213,7 @@ def _real_window():
     panel = RightPanel(FakeController(FakeRepo()))
     window = QMainWindow()
     window.setCentralWidget(QWidget())
+    window.controller = panel.controller
     window.right_panel = panel
     window.controls_panel = panel.controls_panel
     window.shortcut_manager = SimpleNamespace(action_for=lambda _id: None)

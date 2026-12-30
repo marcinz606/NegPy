@@ -349,7 +349,7 @@ How light or dark the print is, and how much contrast it has.
 *   **Print Density**: how light or dark the print is (the darkroom's exposure time). Lower is lighter.
 *   **ISO-R Grade**: contrast (the darkroom's paper grade). A lower number gives more contrast; about 110 is normal.
 *   **Auto** (the wand, also on the Exposure tab's bar): **Auto Density** and **Auto Grade** set brightness and contrast for each frame, so a roll prints evenly. A slider then shows the automatic value: move it to adjust, double-click it to go back. Right-click the wand to turn both on or off. The Auto menu also has:
-    *   **Set Targets…**: the brightness and contrast Auto aims for.
+    *   **Set Targets…**: the brightness and contrast Auto aims for on every roll. Photos of the roll show the result. Press **Keep** when it looks right.
     *   **Bake Auto Density/Grade**: keeps this frame's automatic values and turns Auto off for it.
     *   **Hold Black**: when you lighten the shadows, the deepest blacks stay black.
 *   **Test Strip** (`Shift+T`): versions around your photo, darker toward the bottom and with more contrast toward the right. Click one to move there, then press **Keep**.

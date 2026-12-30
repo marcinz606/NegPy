@@ -41,6 +41,7 @@ class TestControllerDoesNotReadBack(unittest.TestCase):
                 selected_file_idx=0,
                 uploaded_files=[{"name": "a.arw", "path": "/tmp/a.arw", "hash": "h1"}],
                 last_metrics=metrics,
+                targets_page=None,
                 metrics_lock=MagicMock(__enter__=lambda s: None, __exit__=lambda s, *a: None),
             ),
             display_transform_params=lambda splash=False, proofed=True: ("Adobe RGB", None, None),

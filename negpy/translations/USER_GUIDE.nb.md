@@ -145,7 +145,7 @@ Autoroter trenger en liten modell (43 MB). NegPy tilbyr nedlastingen første gan
 
 Beskjær før en stor Tilt eller Sving, ellers kan filmkanten komme til syne og gjøre kopien mørkere. Objektivforvrengning rettes i **Optikk** ([§10.7](#107-optics)).
 
-<!-- panel:tone src:fe45925b -->
+<!-- panel:tone src:c239ec18 -->
 ### 5.1 Tone: lyshet og kontrast
 
 Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
@@ -153,7 +153,7 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 *   **Kopitetthet**: hvor lys eller mørk kopien er (eksponeringstiden i mørkerommet). Lavere er lysere.
 *   **ISO-R-gradering**: kontrast (papirgraderingen i mørkerommet). Et lavere tall gir mer kontrast; omtrent 110 er normalt.
 *   **Auto** (tryllestaven, også på linjen i fanen Eksponering): **Autotetthet** og **Autogradering** angir lyshet og kontrast for hvert bilde, så en rull kopieres jevnt. En glidebryter viser da den automatiske verdien: flytt den for å justere, og dobbeltklikk den for å gå tilbake. Høyreklikk tryllestaven for å slå begge på eller av. Auto-menyen har også:
-    *   **Angi mål…**: lysheten og kontrasten Auto sikter mot.
+    *   **Angi mål…**: lysheten og kontrasten Auto sikter mot, for alle ruller. Bilder fra den åpne rullen viser resultatet. Trykk **Behold** når det ser riktig ut.
     *   **Bak inn autotetthet/-gradering**: beholder de automatiske verdiene for dette bildet og slår av Auto for det.
     *   **Hold svart**: når du gjør skyggene lysere, forblir de dypeste svarttonene svarte.
 *   **Prøvestripe** (`Shift+T`): versjoner rundt bildet, mørkere nedover og med mer kontrast mot høyre. Klikk en for å gå dit, og trykk så **Behold**.

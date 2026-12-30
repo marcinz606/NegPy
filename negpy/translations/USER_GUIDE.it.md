@@ -337,7 +337,7 @@ Ritaglia prima di un Basculaggio o Brandeggio ampio, altrimenti il bordo della p
 
 Questi quattro riquadri impostano luminosità, contrasto e colore della stampa.
 
-<!-- panel:tone src:fe45925b -->
+<!-- panel:tone src:c239ec18 -->
 ### 5.1 Tono: luminosità e contrasto
 
 Quanto è chiara o scura la stampa, e quanto contrasto ha.
@@ -345,7 +345,7 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 *   **Densità di stampa**: quanto è chiara o scura la stampa (il tempo di esposizione della camera oscura). Più basso è più chiaro.
 *   **Gradazione ISO-R**: contrasto (la gradazione della carta in camera oscura). Un numero più basso dà più contrasto; circa 110 è normale.
 *   **Auto** (la bacchetta, anche sulla barra della scheda Esposizione): **Densità automatica** e **Gradazione automatica** impostano luminosità e contrasto per ogni fotogramma, così un rullino stampa in modo uniforme. Un cursore mostra poi il valore automatico: spostalo per regolarlo, fai doppio clic per tornare indietro. Fai clic destro sulla bacchetta per attivarle o disattivarle entrambe. Il menu Auto contiene anche:
-    *   **Imposta obiettivi…**: la luminosità e il contrasto a cui punta Auto.
+    *   **Imposta obiettivi…**: la luminosità e il contrasto a cui punta Auto, per tutti i rullini. Le foto del rullino aperto mostrano il risultato. Premi **Tieni** quando ti convince.
     *   **Fissa densità/gradazione automatiche**: mantiene i valori automatici di questo fotogramma e disattiva Auto per esso.
     *   **Mantieni il nero**: quando schiarisci le ombre, i neri più profondi restano neri.
 *   **Striscia di prova** (`Maiusc+T`): versioni attorno alla foto, più scure verso il basso e con più contrasto verso destra. Fai clic su una per spostarti lì, poi premi **Tieni**.

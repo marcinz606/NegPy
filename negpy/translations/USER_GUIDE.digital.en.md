@@ -77,7 +77,7 @@ Choose the part of the picture to keep, by hand or with Auto Crop.
 
 Auto Crop needs the scanner light or holder to be the brightest part of the scan. It leaves a frame alone when the picture is as bright as the light, or when the next frame fills a large part of one side. Crop such a frame by hand, or use **Film edge** and trim in.
 
-<!-- panel:tone src:fe45925b -->
+<!-- panel:tone src:c239ec18 -->
 ## 5.1 Tone: brightness and contrast
 
 How light or dark the print is, and how much contrast it has.
@@ -85,7 +85,7 @@ How light or dark the print is, and how much contrast it has.
 *   **Exposure** (Darkroom: Print Density): how light or dark the print is. Higher is lighter.
 *   **Contrast** (Darkroom: ISO-R Grade): higher gives more contrast; about 0 is normal.
 *   **Auto** (the wand, also on the Exposure tab's bar): **Auto Exposure** and **Auto Contrast** set brightness and contrast for each frame, so a roll prints evenly. A slider then shows the automatic value: move it to adjust, double-click it to go back. Right-click the wand to turn both on or off. The Auto menu also has:
-    *   **Set Targets…**: the brightness and contrast Auto aims for.
+    *   **Set Targets…**: the brightness and contrast Auto aims for on every roll. Photos of the roll show the result. Press **Keep** when it looks right.
     *   **Bake Auto Exposure/Contrast**: keeps this frame's automatic values and turns Auto off for it.
     *   **Hold Black**: when you lighten the shadows, the deepest blacks stay black.
 *   **Test Strip** (`Shift+T`): versions around your photo, darker toward the bottom and with more contrast toward the right. Click one to move there, then press **Keep**.

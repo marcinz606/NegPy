@@ -53,7 +53,7 @@ from negpy.desktop.settings_catalog import (
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.sliders import BaseSlider
-from negpy.desktop.view.widgets.sub_tabs import held_page, tab_page
+from negpy.desktop.view.widgets.sub_tabs import PageScroll, held_page, tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader
 
 # Sidebar Components
@@ -66,6 +66,7 @@ from negpy.desktop.view.sidebar.scan_setup import ScanSetupSidebar, resolved_rig
 from negpy.desktop.view.sidebar.sensor import SensorSidebar
 from negpy.desktop.view.sidebar.fade import FadeSidebar
 from negpy.desktop.view.sidebar.color import ColorSidebar
+from negpy.desktop.view.sidebar.targets import TargetsCard
 from negpy.desktop.view.sidebar.tone import ToneSidebar
 from negpy.desktop.view.sidebar.paper import PaperSidebar
 from negpy.desktop.view.sidebar.geometry import GeometrySidebar
@@ -475,6 +476,7 @@ class ControlsPanel(QWidget):
         ]
 
         self.pages = []
+        self.targets_card: Optional[CollapsibleSection] = None  # the targets page's card, while it is open
         self.flat_scan_hints: dict[str, QWidget] = {}
         self.tab_headers: list[TabHeader] = []
         for key, tooltip, title, sections, section_attrs in groups:
@@ -516,6 +518,32 @@ class ControlsPanel(QWidget):
                     "header": header,
                 }
             )
+
+    def _sync_targets_card(self) -> None:
+        """The targets page has its card in the place of the Exposure tab's cards."""
+        page = self.controller.state.targets_page
+        tab = next(tab["widget"] for tab in self.pages if tab["key"] == "tone").layout()
+        if self.targets_card is not None:
+            card = tab.takeAt(tab.count() - 1).widget()
+            card.hide()
+            card.setParent(None)  # Find looks for sliders among the panel's children
+            card.deleteLater()
+            self.targets_card = None
+        for i in range(tab.count()):
+            tab.itemAt(i).widget().setVisible(page is None)
+        if page is not None:
+            targets = TargetsCard(page)
+            # Not immediately, since it takes the card away under the key press.
+            targets.kept.connect(lambda: QTimer.singleShot(0, self.controller.keep_proof))
+            self.targets_card = make_section(
+                self.controller.session.repo,
+                tr("Auto Targets"),
+                "tone",  # its guide tells what the targets do
+                targets,
+                "ph.magic-wand",
+                collapsible=False,
+            )
+            tab.addWidget(PageScroll(tab_page(self.targets_card)), 1)
 
     def _make_tab_header(self, title: str, sections: list, card_keys: list[str]) -> TabHeader:
         """One tab's header bar: how many of the cards below it are edited, and the reset
@@ -590,6 +618,7 @@ class ControlsPanel(QWidget):
         self.controller.config_updated.connect(self._on_config_updated)
         self.controller.session.slider_values_due.connect(BaseSlider.end_gesture)
         self.controller.flat_peek_changed.connect(lambda _on: self._sync_all_sidebars())
+        self.controller.targets_page_changed.connect(self._sync_targets_card)
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
         # The histogram only changes on render completion, so refresh there, not on every resync.
         self.controller.image_updated.connect(self._update_histogram)

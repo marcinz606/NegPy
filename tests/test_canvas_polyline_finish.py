@@ -274,6 +274,7 @@ def test_context_cancel_two_stage() -> None:
     controller, window = MagicMock(), MagicMock()
     window.light_table_active.return_value = False
     controller.state.proof = None
+    controller.state.targets_page = None
     controller.state.negative_peek = False
     controller.state.average_peek = False
     controller.state.embedded_peek = False
@@ -314,6 +315,7 @@ def test_context_cancel_closes_the_grain_focuser_before_any_tool() -> None:
     controller, window = MagicMock(), MagicMock()
     window.light_table_active.return_value = False
     controller.state.proof = None
+    controller.state.targets_page = None
     controller.state.negative_peek = False
     controller.state.average_peek = False
     controller.state.embedded_peek = False
@@ -390,6 +392,7 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
         controller, window = MagicMock(), MagicMock()
         window.light_table_active.return_value = False
         controller.state.proof = None
+        controller.state.targets_page = None
         controller.state.negative_peek = False
         controller.state.average_peek = False
         controller.state.embedded_peek = False

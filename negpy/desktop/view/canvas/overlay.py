@@ -39,6 +39,7 @@ from negpy.desktop.view.canvas.picture_place import PicturePlace
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
 from negpy.desktop.view.canvas.navigator import visible_part
 from negpy.desktop.view.canvas.proof_view import ProofView
+from negpy.desktop.view.canvas.targets_view import TargetsView
 from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import is_text_input_focused, with_alpha
@@ -644,6 +645,7 @@ class CanvasOverlay(QWidget):
         self._frame_washes: Dict[tuple, Optional[QImage]] = {}
 
         self.proof_view = ProofView(state, self)
+        self.targets_view = TargetsView(state, self)
 
         # Working screen points while a selected-mask vertex is dragged/added.
         self._local_edit_verts: Optional[List[QPointF]] = None
@@ -1198,6 +1200,7 @@ class CanvasOverlay(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.proof_view.setGeometry(self.rect())
+        self.targets_view.setGeometry(self.rect())
         self._recalc_view_rect()
         self.sync_retouch_hover()
 
@@ -2858,6 +2861,7 @@ class CanvasOverlay(QWidget):
     def _retouch_view_open(self, pos: Optional[QPointF] = None) -> bool:
         if (
             self.state.proof is not None
+            or self.state.targets_page is not None
             or self.state.compare_hold
             or self.state.negative_peek
             or self.state.flat_peek

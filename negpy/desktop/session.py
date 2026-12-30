@@ -43,6 +43,7 @@ from negpy.desktop.view.canvas.crop_guides import CropGuide
 from negpy.domain.models import PROOF_INTENT_LABELS, ExportPreset, ProofIntent, WorkspaceConfig
 from negpy.features.exposure.models import apply_targets
 from negpy.desktop.proof_session import ProofSession
+from negpy.desktop.targets_page import TargetsPage
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.path import is_mono, render_path
 from negpy.services.rendering.ice import ice_film
@@ -361,6 +362,8 @@ class AppState:
 
     # The open proof view, or None. Any real render closes it.
     proof: Optional[ProofSession] = None
+    # The open targets page, or None. It takes the canvas and closes as the proof view does; one of the two is up.
+    targets_page: Optional[TargetsPage] = None
     # The Filtration card's range (0 global, 1 shadows, 2 highlights); the Ring-around opens on it.
     filtration_region: int = 0
 
@@ -471,6 +474,14 @@ class AppState:
             self.local_hidden_masks_by_hash[h] = set(value)
         else:
             self.local_hidden_masks_by_hash.pop(h, None)
+
+    @property
+    def can_undo(self) -> bool:
+        return self.undo_index > 0 if self.targets_page is None else self.targets_page.can_undo
+
+    @property
+    def can_redo(self) -> bool:
+        return self.undo_index < self.max_history_index if self.targets_page is None else self.targets_page.can_redo
 
     def canvas_value(self, key: str, default: Any = None) -> Any:
         """A last_metrics key as the canvas shows it: the painted peek's value while it is on screen."""

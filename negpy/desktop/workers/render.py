@@ -16,6 +16,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 from negpy.desktop.converters import ImageConverter
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure import models as exposure_models
 from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.analysis import (
     color_histogram,
@@ -550,6 +551,7 @@ class RenderWorker(QObject):
         try:
             # The splash shares the file's source_hash but is the embedded JPEG, not the linear
             # decode, so isolate its cache identity and it cannot leak into the real render.
+            targets_revision = exposure_models.TARGETS_REVISION  # they can change while this prints
             with timing.collect() as times:
                 pipeline_source_hash = task.source_hash + ("\x00splash" if task.ephemeral else "")
                 if task.diptych is not None:
@@ -635,6 +637,7 @@ class RenderWorker(QObject):
             found = metrics.pop("autocrop_geometry", None)
             config = task.config if found is None or task.diptych is not None else replace(task.config, geometry=found)
             metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, config)
+            metrics["targets_revision"] = targets_revision
             metrics["ephemeral"] = task.ephemeral
             metrics["memo_key"] = task.memo_key
             metrics["compare"] = task.compare
@@ -2035,11 +2038,14 @@ def _peek_asset_preview_with_meta(
     file_info: dict,
     config: WorkspaceConfig,
     workspace_color_space: str,
+    *,
+    half_slice: Optional[tuple] = None,
 ) -> Optional[tuple[np.ndarray, dict]]:
     """Copy a warm single or trichrome preview out of `preview_service` without decoding or
-    reordering its LRU; None on miss or composite."""
+    reordering its LRU; None on miss or composite. *half_slice* as in `_decode_asset_preview_with_meta`."""
     from negpy.services.assets.half_frame import base_hash, slice_for_asset
 
+    cut = {} if half_slice is None else {"half_slice": half_slice}
     if stitch_active(config.stitch) or hdr_active(config.hdr):
         return None
     if is_rgb_triplet(config.rgbscan):
@@ -2056,7 +2062,7 @@ def _peek_asset_preview_with_meta(
             file_info["path"],
             workspace_color_space,
             use_camera_wb=not effective_linear_raw(config.process),
-            file_hash=base_hash(file_info.get("hash")),
+            file_hash=base_hash(file_info.get("hash")) if half_slice is None else file_info["hash"],
             demosaic=config.process.demosaic_preview,
             positive_decode=positive_decode(config.process),
             highlight_mode=effective_highlight_reconstruction(config.process),
@@ -2064,11 +2070,14 @@ def _peek_asset_preview_with_meta(
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
             ice=ice_settings(config),
+            **cut,
         )
     if hit is None:
         return None
     raw, _dims, meta = hit
     meta = {k: np.copy(v) if isinstance(v, np.ndarray) else v for k, v in meta.items()}
+    if half_slice is not None:
+        return np.copy(raw), meta
     return slice_for_asset(np.copy(raw), file_info), _slice_meta_planes(meta, file_info)
 
 
@@ -2079,6 +2088,7 @@ def _decode_asset_preview_with_meta(
     workspace_color_space: str,
     *,
     cache_for_navigation: bool = True,
+    half_slice: Optional[tuple] = None,
 ) -> tuple[np.ndarray, dict]:
     """Decode one asset the way the render path does, with its loader metadata: a stitch
     through its stored registration, a composite through the merge that assembles it, a
@@ -2087,9 +2097,12 @@ def _decode_asset_preview_with_meta(
     A batch that decodes only ``file_info["path"]`` sees one member of the composite. For a
     triplet that member holds real signal in the red channel alone, so anything measured off
     it is invalid for the assembled three-band source.
+
+    *half_slice* (`asset_slice`) cuts a plain half before the scan is shrunk, so it has as many pixels as on the canvas.
     """
     from negpy.services.assets.half_frame import base_hash, slice_for_asset
 
+    cut = {} if half_slice is None else {"half_slice": half_slice}
     rgbscan = config.rgbscan
     stitch = config.stitch
     common = {
@@ -2133,8 +2146,11 @@ def _decode_asset_preview_with_meta(
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
             ice=ice_settings(config),
+            **cut,
             **common,
         )
+        if half_slice is not None:
+            return raw, meta
     return slice_for_asset(raw, file_info), _slice_meta_planes(meta, file_info)
 
 

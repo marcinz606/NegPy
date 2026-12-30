@@ -4,6 +4,7 @@ against the syncs that land while its newest value still waits in its timers."""
 import time
 from dataclasses import replace
 from functools import partial
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -17,15 +18,15 @@ from PyQt6.QtWidgets import QApplication
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager
 from negpy.desktop.settings_catalog import rows_for_fields
+from negpy.desktop.targets_page import TargetsPage
 from negpy.desktop.view.sidebar.basic import BasicSidebar
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
+from negpy.desktop.view.sidebar.targets import TargetsCard
 from negpy.desktop.view.widgets.command_palette import _drive, make_entry
 from negpy.desktop.view.widgets.crosstalk_editor_dialog import CrosstalkEditorDialog
-from negpy.desktop.view.widgets.exposure_targets_dialog import ExposureTargetsDialog
 from negpy.desktop.view.widgets.half_frame_dialog import HalfFrameDialog
 from negpy.desktop.view.widgets.sliders import BaseSlider, CompactSlider, HueSlider, clone_slider
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.exposure.models import DEFAULT_TARGETS
 from negpy.features.local.models import LocalMask
 from negpy.infrastructure.storage.repository import StorageRepository
 
@@ -568,11 +569,6 @@ def test_a_preview_that_waits_in_the_crosstalk_editor_reaches_no_photo(app):
         assert {f: getattr(process, f) for f in fields} == before
 
 
-def _targets_dialog():
-    dlg = ExposureTargetsDialog(dict(DEFAULT_TARGETS))
-    return dlg, dlg._sliders["anchor_target_density"], dlg._restore_defaults
-
-
 def _half_frame_dialog():
     dlg = HalfFrameDialog(np.zeros((32, 48, 3), dtype=np.uint8))
     return dlg, dlg._gutter_slider, dlg._on_reset
@@ -585,7 +581,7 @@ def _crosstalk_dialog():
     return dlg, dlg._cells[0][1], lambda: dlg._set_grid(plain)
 
 
-@pytest.mark.parametrize("dialog", [_targets_dialog, _half_frame_dialog, _crosstalk_dialog])
+@pytest.mark.parametrize("dialog", [_half_frame_dialog, _crosstalk_dialog])
 def test_a_dialogs_reset_replaces_a_first_step_that_waits(qapp, dialog):
     """The slider goes back to the value it already had, which from a sync would be an echo."""
     dlg, slider, reset = dialog()
@@ -597,6 +593,24 @@ def test_a_dialogs_reset_replaces_a_first_step_that_waits(qapp, dialog):
     _let_timers_run()
     assert slider.value() == start and not sent
     sip.delete(dlg)
+
+
+def test_a_restore_of_the_targets_comes_after_a_first_step_that_waits(qapp):
+    """So Undo brings the step back, and it does not come by itself."""
+    page = TargetsPage(MagicMock(frames=[]), ())
+    card = TargetsCard(page)
+    slider = card.sliders["anchor_target_density"]
+    start = slider.value()
+    slider.slider.setValue(slider.slider.value() + 5)
+    stepped = slider.value()
+    assert _waiting() is slider and stepped != start
+    page.restore_defaults()
+    _let_timers_run()
+    assert slider.value() == page.values["anchor_target_density"] == start
+    page.undo()
+    assert slider.value() == page.values["anchor_target_density"] == pytest.approx(stepped)
+    page.close(keep=False)
+    sip.delete(card)
 
 
 def test_an_outside_value_ends_the_gesture(qapp):

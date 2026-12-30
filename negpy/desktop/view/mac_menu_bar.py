@@ -194,7 +194,7 @@ class MacMenuBar(QMenuBar):
         controller = self._window.controller
         if self._one_frame():
             controller.session.reset_settings()
-        else:
+        elif not controller.selection_is_hidden():
             _reset_selected(self._window, controller)
 
     def _frames_selected(self) -> bool:
@@ -229,8 +229,8 @@ class MacMenuBar(QMenuBar):
             return self._frame_open() or self._frames_selected()
 
         menu = self._menu(tr("Edit"))
-        self._add_main(menu, tr("Undo"), action_id="undo", ready=lambda: self._frame_open() and state.undo_index > 0)
-        self._add_main(menu, tr("Redo"), action_id="redo", ready=lambda: self._frame_open() and state.undo_index < state.max_history_index)
+        self._add_main(menu, tr("Undo"), action_id="undo", ready=lambda: self._frame_open() and state.can_undo)
+        self._add_main(menu, tr("Redo"), action_id="redo", ready=lambda: self._frame_open() and state.can_redo)
         menu.addSeparator()
         self._add_main(menu, tr("Copy Settings"), action_id="copy", ready=can_copy)
         self._add_main(menu, tr("Copy Settings + Bounds"), action_id="copy_with_bounds", ready=can_copy)

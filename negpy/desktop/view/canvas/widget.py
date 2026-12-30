@@ -218,6 +218,8 @@ class ImageCanvas(QWidget):
         self.proof_view.picked.connect(self.proof_picked.emit)
         self.proof_view.view_changed.connect(self._on_proof_view_changed)
         self.proof_view.kept.connect(self.proof_kept.emit)
+        self.targets_view = self.overlay.targets_view
+        self.targets_view.kept.connect(self.proof_kept.emit)
         self.overlay.zone_pin_moved.connect(self.zone_pin_moved.emit)
         self.overlay.zone_placement_confirmed.connect(self.zone_placement_confirmed.emit)
         self.overlay.local_mask_selected.connect(self.local_mask_selected.emit)
@@ -283,6 +285,8 @@ class ImageCanvas(QWidget):
 
     def set_zoom(self, zoom: float) -> None:
         """Sets zoom level directly (from toolbar)."""
+        if not self.targets_view.isHidden():
+            return  # its photos are always whole
         if not self.proof_view.isHidden():
             self.proof_view.zoom_at(zoom)
             return
@@ -368,6 +372,8 @@ class ImageCanvas(QWidget):
 
     def zoom_to_percent(self, percent: float) -> None:
         """Set the true pixel zoom to ``percent`` (100 = 1 source pixel : 1 device pixel)."""
+        if not self.targets_view.isHidden():
+            return
         if not self.proof_view.isHidden():
             self.proof_view.zoom_at(percent / 100.0 / self.proof_view.fit_scale())
             return
@@ -433,6 +439,7 @@ class ImageCanvas(QWidget):
             and not visible.isEmpty()
             and (visible.width() < 0.995 or visible.height() < 0.995)
             and self.proof_view.isHidden()
+            and self.targets_view.isHidden()
             and not self.state.canvas_value("crop_preview_full")
         )
         if not shown:
@@ -639,6 +646,9 @@ class ImageCanvas(QWidget):
 
     def event(self, e: QEvent) -> bool:
         t = e.type()
+        if t in (QEvent.Type.Gesture, QEvent.Type.NativeGesture) and not self.targets_view.isHidden():
+            e.accept()  # Qt hands a pinch on the targets page to the canvas under it, which grabs the gesture
+            return True
         if t == QEvent.Type.Gesture and isinstance(e, QGestureEvent):
             if self._try_pinch_gesture(e):
                 return True

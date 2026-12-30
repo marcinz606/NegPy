@@ -14,6 +14,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import QDialog, QMainWindow, QMenu, QWidget
 
+from negpy.desktop.session import AppState
 from negpy.desktop.view.mac_menu_bar import MacMenuBar, install_mac_menus
 from negpy.desktop.view.shortcut_registry import REGISTRY, default_bindings, set_current_bindings
 from negpy.desktop.view.window_menu import MENU_KEYS
@@ -36,6 +37,11 @@ class _FakeShortcuts:
         self.ran.append("open_editor")
 
 
+class _State(SimpleNamespace):
+    targets_page = None
+    can_undo, can_redo = AppState.can_undo, AppState.can_redo
+
+
 @pytest.fixture
 def window(qapp):
     win = QMainWindow()
@@ -43,7 +49,7 @@ def window(qapp):
     win.shortcut_manager = _FakeShortcuts()
     win.show_tutorial = MagicMock()
     # A frame is open with nothing to undo, redo or paste.
-    win.state = SimpleNamespace(
+    win.state = _State(
         current_file_path="/roll/a.tif",
         uploaded_files=[{"path": "/roll/a.tif"}],
         selected_file_idx=0,
@@ -427,6 +433,11 @@ def test_reset_acts_on_the_selection_like_the_right_click_menu(bar, window, fron
     window.state.uploaded_files, window.state.selected_indices = [{"path": f"/roll/{i}.tif"} for i in range(4)], [3]
     bar.edit_menu.aboutToShow.emit()
     assert _enabled(bar, "Show in Finder") == [False]
+    window.controller.selection_is_hidden.return_value = True
+    with patch("negpy.desktop.view.mac_menu_bar._reset_selected") as reset_selected:
+        _by_text(bar, "Reset 1 Frame…").trigger()
+    reset_selected.assert_not_called()
+    window.controller.selection_is_hidden.return_value = False
     with patch("negpy.desktop.view.mac_menu_bar._reset_selected") as reset_selected:
         _by_text(bar, "Reset 1 Frame…").trigger()
     reset_selected.assert_called_once_with(window, window.controller)

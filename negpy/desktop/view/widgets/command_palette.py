@@ -364,17 +364,30 @@ class CommandPalette(QDialog):
         # Spontaneous show and hide events do not pair up, so the flag keeps one connection.
         if not self._watching_app:
             QApplication.instance().applicationStateChanged.connect(self._on_app_state)
+            self._window.controller.targets_page_changed.connect(self._on_targets_page)
             self._watching_app = True
 
     def hideEvent(self, event) -> None:
         if self._watching_app:
             QApplication.instance().applicationStateChanged.disconnect(self._on_app_state)
+            self._window.controller.targets_page_changed.disconnect(self._on_targets_page)
             self._watching_app = False
         super().hideEvent(event)
 
     def _on_app_state(self, state: Qt.ApplicationState) -> None:
         if state != Qt.ApplicationState.ApplicationActive:
             self.reject()
+
+    def _on_targets_page(self) -> None:
+        """A row that edits the photo closes the targets page, which takes its sliders along."""
+        self._entries = build_index(self._window)
+        there = {id(entry.target) for entry in self._entries}
+        for i in range(self.results.count()):
+            item = self.results.item(i)
+            entry = item.data(Qt.ItemDataRole.UserRole)
+            if entry.kind == "slider" and id(entry.target) not in there:
+                self.results.itemWidget(item).setEnabled(False)
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
 
     def _refresh(self, text: str) -> None:
         self.clear_btn.setVisible(bool(text))
@@ -454,6 +467,8 @@ class CommandPalette(QDialog):
         return super().eventFilter(obj, event)
 
     def _activate(self, item: QListWidgetItem) -> None:
+        if not item.flags() & Qt.ItemFlag.ItemIsEnabled:
+            return
         entry = item.data(Qt.ItemDataRole.UserRole)
         self.accept()
         # Once the popup has closed, so a dialog the action opens is not parented to it.

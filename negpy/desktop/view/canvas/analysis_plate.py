@@ -22,7 +22,7 @@ class AnalysisPlate(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._charts: Optional[QWidget] = None
-        self._blocked = False
+        self._blocked = self._covered = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(1, 1, 1, 1)
         self.setFixedSize(_SIZE)
@@ -54,13 +54,18 @@ class AnalysisPlate(QWidget):
         self._blocked = blocked
         self._sync()
 
+    def set_covered(self, covered: bool) -> None:
+        """While other photos than the open one are on the canvas."""
+        self._covered = covered
+        self._sync()
+
     def _mark_pages(self, on_plate: bool) -> None:
         assert self._charts is not None
         for chart in self._charts.findChildren(QWidget):
             chart.setProperty(ON_PLATE, on_plate)
 
     def _sync(self) -> None:
-        self.setVisible(self._charts is not None and not self._blocked)
+        self.setVisible(self._charts is not None and not self._blocked and not self._covered)
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.update()

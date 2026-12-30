@@ -32,6 +32,7 @@ from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, INFO_OFF, frame
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
+from negpy.desktop.view.confirm import warn_targets_affect_unbaked
 from negpy.desktop.view.keyboard_shortcuts import RetouchDeleteKeyFilter, SpacePanKeyFilter, setup_keyboard_shortcuts
 from negpy.desktop.view.mac_menu_bar import install_mac_menus
 from negpy.desktop.view.shortcut_hints import HINT_MS, ShortcutHints
@@ -690,6 +691,9 @@ class MainWindow(QMainWindow):
         if self.reference_pane.isVisible():
             self.close_reference()
             return
+        if self.state.targets_page is not None:  # its targets may not stay, and the open photo need not be on it
+            self.controller.set_status(tr("Close the targets page first"), 3000)
+            return
         image = self._reference_snapshot()
         if image is None:
             self.canvas.hud.showMessage(tr("Open a frame to pin it as the reference"), 3000)
@@ -822,7 +826,7 @@ class MainWindow(QMainWindow):
         self.controller.library_cleared.connect(self.controller.invalidate_library_walk)
         self.controller.library_search_finished.connect(self._keep_search_open)
         # Found scenes are reviewed on the Light Table, where Scene sort shows each as one block.
-        self.controller.scenes_detected.connect(lambda: self.set_light_table(True))
+        self.controller.scenes_detected.connect(lambda: self.state.targets_page is None and self.set_light_table(True))
         self.update_notice.update_found.connect(self.toolbar.set_update_available)
         self.controller.session.state_changed.connect(self._update_title)
 
@@ -926,6 +930,13 @@ class MainWindow(QMainWindow):
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.refresh_compare())
         self.controller.proof_changed.connect(self.canvas.proof_view.sync)
         self.controller.proof_changed.connect(self._refresh_image_info)
+        self.controller.targets_page_changed.connect(self._on_targets_page)
+        self.controller.targets_kept.connect(self._on_targets_kept)
+        view, carried = self.canvas.targets_view, self.file_browser.list_view.carried
+        view.photo_dropped.connect(self.controller.add_to_targets_page)
+        carried.moved.connect(view.carry)
+        carried.dropped.connect(view.let_go)
+        carried.ended.connect(view.carry_ended)
         self.canvas.proof_picked.connect(self.controller.pick_proof_cell)
         self.canvas.proof_kept.connect(self.controller.keep_proof)
         self.toolbar.custom_routing_requested.connect(self._on_custom_routing_clicked)
@@ -1273,7 +1284,7 @@ class MainWindow(QMainWindow):
         if self.light_table_active() and st.selected_indices != [st.selected_file_idx]:
             self._describe_selection()
             return
-        if not st.current_file_path:
+        if not st.current_file_path or st.targets_page is not None:  # the targets page shows other photos
             self.canvas.hud.set_zoom_note("")
             self.canvas.hud.set_advisory("")
             self.canvas.hud.update_info("", "")
@@ -1297,6 +1308,18 @@ class MainWindow(QMainWindow):
             right = tr("From start: {value}", value=" · ".join(moves))
         self.canvas.hud.update_info(left, right, name=os.path.basename(st.current_file_path))
         self._on_zoom_info_changed(self.canvas.zoom_level)
+
+    def _on_targets_page(self) -> None:
+        self.canvas.targets_view.sync()
+        self.canvas._sync_navigator()
+        self.canvas.analysis_plate.set_covered(self.state.targets_page is not None)
+        if self.state.targets_page is not None:
+            self.set_light_table(False)
+        self._refresh_image_info()
+
+    def _on_targets_kept(self) -> None:
+        # What closed the page, such as the load of another frame, goes on first.
+        QTimer.singleShot(0, lambda: warn_targets_affect_unbaked(self, self.controller.session.repo))
 
     def _describe_selection(self) -> None:
         """The info line on the Light Table: the one selected frame, or how many there are."""
@@ -1322,7 +1345,7 @@ class MainWindow(QMainWindow):
 
     def _on_zoom_info_changed(self, zoom: float) -> None:
         """The zoom readout: under the navigator while it is up, else at the strip's right end."""
-        if not self.state.current_file_path:
+        if not self.state.current_file_path or self.state.targets_page is not None:
             return
         note = self.canvas.zoom_note()
         percent = f"{self.canvas.current_zoom_percent()}%"

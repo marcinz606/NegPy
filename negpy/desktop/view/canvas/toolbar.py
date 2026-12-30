@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import qtawesome as qta
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QCursor, QIcon, QPainter
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QCursor, QFont, QFontMetrics, QIcon, QPainter
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QFrame,
@@ -48,6 +48,7 @@ from negpy.desktop.view.styles.templates import (
     icon_text,
     ink_on,
     labeled_action,
+    labeled_toggle,
     section_subheader,
     set_hint_kind,
     tool_toggle,
@@ -728,27 +729,29 @@ class ActionToolbar(QWidget):
         self._menu_tip(self._ov_flip_v_action, tr("Flip Vertical"), "flip_v")
         overflow_menu.addSeparator()
 
-        self._action_copy = overflow_menu.addAction(_icon("np.pages"), tr("Copy Settings"), self.session.copy_settings)
+        self._action_copy = overflow_menu.addAction(
+            _icon("np.pages"), tr("Copy Settings"), lambda: self.controller.selection_is_hidden() or self.session.copy_settings()
+        )
         self._label(self._action_copy, tr("Copy Settings"), "copy")
         self._action_copy.setToolTip(tr("Copy this frame's settings to the clipboard"))
         self._action_copy_bounds = overflow_menu.addAction(
             _icon("np.pages-plus"),
             tr("Copy Settings + Bounds"),
-            self.session.copy_settings_with_bounds,
+            lambda: self.controller.selection_is_hidden() or self.session.copy_settings_with_bounds(),
         )
         self._label(self._action_copy_bounds, tr("Copy Settings + Bounds"), "copy_with_bounds")
         self._action_copy_bounds.setToolTip(tr("Copy settings plus the metering/normalization bounds"))
         self._action_paste = overflow_menu.addAction(
             _icon("ph.clipboard"),
             tr("Paste Settings…"),
-            lambda: open_paste_dialog(self, self.controller),
+            lambda: self.controller.selection_is_hidden() or open_paste_dialog(self, self.controller),
         )
         self._label(self._action_paste, tr("Paste Settings…"), "paste")
         self._action_paste.setToolTip(tr("Paste the copied settings onto this frame, or every selected frame"))
         self._action_sync_bounds = overflow_menu.addAction(
             _icon("ph.arrows-in-line-horizontal"),
             tr("Sync Bounds…"),
-            lambda: open_sync_bounds_dialog(self, self.session),
+            lambda: self.controller.selection_is_hidden() or open_sync_bounds_dialog(self, self.session),
         )
         self._label(self._action_sync_bounds, tr("Sync Bounds…"), "sync_bounds")
         self._action_sync_bounds.setToolTip(tr("Give other frames this frame's metering bounds, and nothing else"))
@@ -866,6 +869,7 @@ class ActionToolbar(QWidget):
         self._build_proof_row(v_layout, btn_height)
         self._build_zone_row(v_layout)
         self._build_average_row(v_layout)
+        self._build_targets_row(v_layout, btn_height)
         self._build_light_table_row(v_layout, icon_size, btn_height)
 
         main_layout.addWidget(self.mode_switch)
@@ -887,7 +891,7 @@ class ActionToolbar(QWidget):
         layout.setSpacing(THEME.space_md)
         self._tool_layout = layout
         self._shown_tool = ToolMode.NONE
-        self._shown_rows = (False, False, False, False)  # (tool, paper, zone, average); none means the view row
+        self._shown_rows = (False,) * 5  # (tool, paper, zone, average, targets); none means the view row
         self._tool_slider = None
         self._tool_slider_source = None
 
@@ -1016,6 +1020,88 @@ class ActionToolbar(QWidget):
         ]
         self.btn_proof_undo.setEnabled(bool(proof.picks))
         self._relayout()
+
+    def _build_targets_row(self, v_layout: QVBoxLayout, btn_height: int) -> None:
+        """While the targets page is open the bar names it and holds what its card cannot: its exits first of all."""
+        self._targets_row = QWidget()
+        self._targets_row.hide()
+        layout = QHBoxLayout(self._targets_row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(THEME.space_md)
+        self._targets_label = field_label(tr("Auto Density and Grade Targets"))
+        self.btn_targets_without_auto = labeled_toggle(
+            "", tr("Without Auto"), False, tr("Show the photos as they print with Auto Density and Auto Grade off.")
+        )
+        self.btn_targets_without_auto.toggled.connect(self._on_targets_without_auto)
+        self.btn_targets_layout = labeled_action("", tr("Reset Layout"), tr("Show the photos this page opened with. The targets stay."))
+        self.btn_targets_layout.clicked.connect(self._on_targets_layout)
+        self.btn_targets_restore = icon_button("ph.arrow-counter-clockwise", tr("Restore the default targets"))
+        self.btn_targets_restore.clicked.connect(self._on_targets_restore)
+        self.btn_targets_cancel = labeled_action("", tr("Cancel"), "")
+        self._tip(self.btn_targets_cancel, tr("Close and go back to the targets you started with"), "cancel_tool")
+        self.btn_targets_cancel.clicked.connect(lambda: self.controller.cancel_proof())
+        self.btn_targets_keep = labeled_action("ph.check", tr("Keep"), tr("Keep these targets for all your rolls (Enter)"), primary=True)
+        self.btn_targets_keep.clicked.connect(lambda: self.controller.keep_proof())
+        named = (self.btn_targets_layout, self.btn_targets_cancel, self.btn_targets_keep)
+        for btn in (self.btn_targets_without_auto, self.btn_targets_restore, *named):
+            btn.setFixedHeight(btn_height)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Enter belongs to the page
+        for btn in named:
+            btn.setMinimumWidth(btn.sizeHint().width())
+        # Its name is bold while it is on.
+        toggle = self.btn_targets_without_auto
+        toggle.ensurePolished()
+        bold = QFont(toggle.font())
+        bold.setWeight(QFont.Weight(THEME.weight_semibold))
+        wider = QFontMetrics(bold).horizontalAdvance(toggle.text()) - toggle.fontMetrics().horizontalAdvance(toggle.text())
+        toggle.setMinimumWidth(toggle.sizeHint().width() + max(0, wider))
+        layout.addWidget(self._targets_label)
+        layout.addWidget(self.btn_targets_without_auto)
+        layout.addWidget(self.btn_targets_layout)
+        layout.addWidget(before := self._create_separator())
+        layout.addWidget(self.btn_targets_restore)
+        layout.addWidget(after := self._create_separator())
+        layout.addWidget(self.btn_targets_cancel)
+        layout.addWidget(self.btn_targets_keep)
+        # What a narrow bar hides, in this order. Cancel and Keep always stay.
+        self._targets_folds: tuple[tuple[QWidget, ...], ...] = (
+            (self._targets_label,),
+            (self.btn_targets_layout,),
+            (toggle, before),
+            (self.btn_targets_restore, after),
+        )
+        v_layout.addWidget(self._targets_row, 0, Qt.AlignmentFlag.AlignRight)
+
+    def _on_targets_without_auto(self, on: bool) -> None:
+        if (page := self.session.state.targets_page) is not None:
+            page.set_without_auto(on)
+
+    def _on_targets_layout(self) -> None:
+        if (page := self.session.state.targets_page) is not None:
+            page.reset_layout()
+
+    def _on_targets_restore(self) -> None:
+        if (page := self.session.state.targets_page) is not None:
+            page.restore_defaults()
+
+    def _on_targets_page(self) -> None:
+        if (page := self.session.state.targets_page) is not None:
+            page.moved.connect(self._sync_targets_row)
+            page.arranged.connect(self._sync_targets_row)
+            page.moved.connect(self._sync_history_buttons)
+        self._sync_history_buttons()
+        self._sync_tool_row()
+
+    def _sync_targets_row(self) -> None:
+        page = self.session.state.targets_page
+        if page is None:
+            return
+        self.btn_targets_restore.setEnabled(not page.at_defaults)
+        self.btn_targets_layout.setEnabled(page.rearranged)
+        self.btn_targets_without_auto.setEnabled(page.moves_photos)
+        self.btn_targets_without_auto.blockSignals(True)
+        self.btn_targets_without_auto.setChecked(page.without_auto)
+        self.btn_targets_without_auto.blockSignals(False)
 
     def _build_zone_row(self, v_layout: QVBoxLayout) -> None:
         """While the Zone Overlay is up the bar shows its look, its legend and a close button."""
@@ -1302,15 +1388,19 @@ class ActionToolbar(QWidget):
         if swapped:
             self._shown_tool = mode
             self._swap_tool_slider(spec[2] if spec else "")
-        # An armed tool outranks the proof view, which outranks the Zone Overlay, which outranks
+        # An armed tool outranks the proof view and the targets page, which outrank the Zone Overlay, which outranks
         # the view row.
         proof = state.proof if spec is None else None
-        average = spec is None and proof is None and state.average_peek
-        rows = (spec is not None, proof is not None, spec is None and proof is None and not average and bool(state.zones_overlay), average)
+        targets = spec is None and state.targets_page is not None
+        average = spec is None and proof is None and not targets and state.average_peek
+        plain = spec is None and proof is None and not targets and not average
+        rows = (spec is not None, proof is not None, plain and bool(state.zones_overlay), average, targets)
         if proof is not None:
             self._sync_proof_row(proof)
         if average:
             self._sync_average_row()
+        if targets:
+            self._sync_targets_row()
         if rows != self._shown_rows:
             self._shown_rows = rows
             if rows[2]:
@@ -1319,6 +1409,7 @@ class ActionToolbar(QWidget):
             self._proof_row.setVisible(rows[1])
             self._zone_row.setVisible(rows[2])
             self._average_row.setVisible(rows[3])
+            self._targets_row.setVisible(rows[4])
             self._sync_rows()
         if self._tool_slider is not None:
             self._tool_slider.setEnabled(self._tool_slider_source.isEnabled())
@@ -1529,7 +1620,7 @@ class ActionToolbar(QWidget):
                 control.set_inks(inks)
         if "average" in self._item_ids:
             self._sync_average_button()
-        for label in (self.proof_name, self._zone_label, self._average_label):
+        for label in (self.proof_name, self._zone_label, self._average_label, self._targets_label):
             label.setStyleSheet(field_label_qss(ink_on(THEME.text_secondary, ground)))
         self.zone_legend.set_ground(ground)
 
@@ -1626,7 +1717,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_v.clicked.connect(lambda: self.flip("vertical"))
 
         self.btn_undo.clicked.connect(self.controller.undo)
-        self.btn_redo.clicked.connect(self.session.redo)
+        self.btn_redo.clicked.connect(self.controller.redo)
 
         controller = self.controller
         self._peek_toggles = {
@@ -1672,14 +1763,15 @@ class ActionToolbar(QWidget):
         controller.zones_overlay_changed.connect(lambda _on: self._sync_tool_row())
         controller.average_peek_changed.connect(lambda _on: self._sync_tool_row())
         controller.proof_changed.connect(self._sync_tool_row)
+        controller.targets_page_changed.connect(self._on_targets_page)
         controller.zones_style_changed.connect(lambda _style: self._sync_zone_row())
         self.session.color_vision_changed.connect(self._sync_zone_row)
 
         self._ov_hq_action.triggered.connect(controller.toggle_hq_preview)
-        self._ov_rot_l_action.triggered.connect(lambda: self.rotate(1))
-        self._ov_rot_r_action.triggered.connect(lambda: self.rotate(-1))
-        self._ov_flip_h_action.triggered.connect(lambda: self.flip("horizontal"))
-        self._ov_flip_v_action.triggered.connect(lambda: self.flip("vertical"))
+        self._ov_rot_l_action.triggered.connect(lambda: self.controller.selection_is_hidden() or self.rotate(1))
+        self._ov_rot_r_action.triggered.connect(lambda: self.controller.selection_is_hidden() or self.rotate(-1))
+        self._ov_flip_h_action.triggered.connect(lambda: self.controller.selection_is_hidden() or self.flip("horizontal"))
+        self._ov_flip_v_action.triggered.connect(lambda: self.controller.selection_is_hidden() or self.flip("vertical"))
         self._ov_fit_action.triggered.connect(self._on_fit_clicked)
         self._ov_original_action.triggered.connect(self._on_original_clicked)
         for flag, toggle in (
@@ -1691,7 +1783,7 @@ class ActionToolbar(QWidget):
         ):
             self._ov_view_actions[flag].triggered.connect(lambda checked, toggle=toggle: toggle(force=checked))
         self._ov_undo_action.triggered.connect(self.controller.undo)
-        self._ov_redo_action.triggered.connect(self.session.redo)
+        self._ov_redo_action.triggered.connect(self.controller.redo)
 
     def _on_overflow_unload(self) -> None:
         from negpy.desktop.view.confirm import confirm_unload
@@ -1881,9 +1973,7 @@ class ActionToolbar(QWidget):
             self._update_ui_state()
 
     def _sync_history_buttons(self) -> None:
-        state = self.session.state
-        can_undo = state.undo_index > 0
-        can_redo = state.undo_index < state.max_history_index
+        can_undo, can_redo = self.session.state.can_undo, self.session.state.can_redo
         self.btn_undo.setEnabled(can_undo)
         self.btn_redo.setEnabled(can_redo)
         self.btn_tool_undo.setEnabled(can_undo)
@@ -1948,6 +2038,7 @@ class ActionToolbar(QWidget):
             self._proof_row,
             self._zone_row,
             self._average_row,
+            self._targets_row,
             self._light_table_row,
             self._rows,
             self,
@@ -2188,6 +2279,16 @@ class ActionToolbar(QWidget):
                 if self._bar_width() <= w:
                     break
                 widget.setVisible(False)
+            self._activate_layout()
+            return
+        if not self._targets_row.isHidden():
+            for widget in (widget for fold in self._targets_folds for widget in fold):
+                widget.setVisible(True)
+            for fold in self._targets_folds:
+                if self._bar_width() <= w:
+                    break
+                for widget in fold:
+                    widget.setVisible(False)
             self._activate_layout()
             return
         if not self._average_row.isHidden():

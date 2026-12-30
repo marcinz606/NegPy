@@ -37,7 +37,9 @@ from negpy.features.exposure.normalization import (
     base_scan_density,
     density_above_base,
     luminance_density_range,
+    anchor_for_midtone,
     measure_anchor_from_log,
+    measure_midtone_from_log,
     downsample_for_meters,
     measure_clip_fractions,
     measure_neutral_axis_from_log,
@@ -411,7 +413,8 @@ def _assumed_anchor(settings: WorkspaceConfig, transfer: bool) -> float:
 def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, film_base: Optional[tuple] = None) -> tuple:
     """Identity of the auto-exposure analysis: only the fields the meter reads, including every geometry field that moves
     which pixels land in the metered region. White/black point offsets and trims apply downstream as uniforms and must not
-    invalidate it. The roll's film base is in it because the cached densities are read above it.
+    invalidate it. Nor do the Auto targets: the cache holds the measured midtone, not the anchor they give.
+    The roll's film base is in it because the cached densities are read above it.
     The warps come last, with the crop that follows them, so a held meter compares the rest."""
     e = settings.exposure
     p = settings.process
@@ -451,19 +454,18 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         e.auto_exposure,
         e.auto_normalize_contrast,
         e.tone_version,
-        exposure_models.TARGETS_REVISION,
         _warps(g),
     )
 
 
-def _fill_analysis_overrides(cache, key, bounds, anchor, textural, neutral, shadow, highlight, density=None):
+def _fill_analysis_overrides(cache, key, bounds, midtone, textural, neutral, shadow, highlight, density=None):
     """Fill the None overrides from the cache when its key matches; caller overrides win."""
     if cache is None or cache[0] != key:
-        return bounds, anchor, textural, neutral, shadow, highlight, density
-    _, cb, ca, ct, cn, cs, ch, cd = cache
+        return bounds, midtone, textural, neutral, shadow, highlight, density
+    _, cb, cm, ct, cn, cs, ch, cd = cache
     return (
         bounds if bounds is not None else cb,
-        anchor if anchor is not None else ca,
+        midtone if midtone is not None else cm,
         textural if textural is not None else ct,
         neutral if neutral is not None else cn,
         shadow if shadow is not None else cs,
@@ -472,16 +474,16 @@ def _fill_analysis_overrides(cache, key, bounds, anchor, textural, neutral, shad
     )
 
 
-def _update_analysis_cache(cache, key, bounds, anchor, textural, neutral, shadow, highlight, density=None):
+def _update_analysis_cache(cache, key, bounds, midtone, textural, neutral, shadow, highlight, density=None):
     """Store the resolved analysis under key, merging (a frame may compute only a subset)."""
     if cache is None or cache[0] != key:
-        cb = ca = ct = cn = cs = ch = cd = None
+        cb = cm = ct = cn = cs = ch = cd = None
     else:
-        _, cb, ca, ct, cn, cs, ch, cd = cache
+        _, cb, cm, ct, cn, cs, ch, cd = cache
     return (
         key,
         bounds if bounds is not None else cb,
-        anchor if anchor is not None else ca,
+        midtone if midtone is not None else cm,
         textural if textural is not None else ct,
         neutral if neutral is not None else cn,
         shadow if shadow is not None else cs,
@@ -584,7 +586,7 @@ class GPUEngine:
         self._current_source_hash: Optional[str] = None
         # Once-per-source guard so the analysis timing log fires on load, not every slider.
         self._analysis_timing_hash: Optional[str] = None
-        # (key, bounds, metered_anchor, textural_range, neutral_axis, shadow_point,
+        # (key, bounds, midtone, textural_range, neutral_axis, shadow_point,
         # highlight_point): the per-source meter cache, so creative-slider previews skip the analysis.
         self._analysis_cache: Optional[tuple] = None
         # The analysis key the stage textures were rendered with.
@@ -963,6 +965,7 @@ class GPUEngine:
         device = self.gpu.device
         assert device is not None
 
+        targets_rev = exposure_models.TARGETS_REVISION  # before the first read: they can change while this prints
         h, w = img.shape[:2]
         k1_eff = settings.geometry.distortion_k1
         drawn_geometry = settings.geometry
@@ -1067,6 +1070,7 @@ class GPUEngine:
         # Reuse the per-source meter across creative-slider previews: fill any missing
         # override from the cache so the needs_* gates below skip the analysis entirely.
         analysis_key = None
+        midtone: Optional[float] = None  # the metered anchor before the Auto targets enter it
         density_above_base_value = None  # (Dmin, Dmed, Dmax) above the clear base; the cache keeps it across skipped analyses
         if analysis_source_hash is not None and not tiling_mode:
             analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base)
@@ -1082,7 +1086,7 @@ class GPUEngine:
                 start_stage = min(start_stage, 1)
             (
                 bounds_override,
-                metered_anchor_override,
+                midtone,
                 textural_range_override,
                 neutral_axis_override,
                 shadow_point_override,
@@ -1092,7 +1096,7 @@ class GPUEngine:
                 self._analysis_cache,
                 analysis_key,
                 bounds_override,
-                metered_anchor_override,
+                None,
                 textural_range_override,
                 neutral_axis_override,
                 shadow_point_override,
@@ -1112,7 +1116,7 @@ class GPUEngine:
         # Auto Density reads the anchor, and so does Auto Grade's Shadow Reach on the transfer
         # path whatever Auto Density says. Previews also measure it for the Analysis-panel stats.
         anchor_used = settings.exposure.auto_exposure or (transfer and settings.exposure.auto_normalize_contrast)
-        needs_anchor = metered_anchor_override is None and not tiling_mode and (anchor_used or readback_metrics)
+        needs_anchor = metered_anchor_override is None and midtone is None and not tiling_mode and (anchor_used or readback_metrics)
         needs_textural = textural_range_override is None and not tiling_mode and settings.exposure.auto_normalize_contrast
         needs_shadow = shadow_point_override is None and not tiling_mode and settings.exposure.auto_normalize_contrast
         needs_highlight = highlight_point_override is None and not tiling_mode and settings.exposure.auto_normalize_contrast
@@ -1275,7 +1279,9 @@ class GPUEngine:
 
         metered_anchor = metered_anchor_override
         if needs_anchor and meter_grid is not None:
-            metered_anchor = measure_anchor_from_log(meter_grid, meter_bounds, None, 0.0, assumed=meter_assumed)
+            midtone = measure_midtone_from_log(meter_grid, meter_bounds, None, 0.0)
+        if metered_anchor is None and midtone is not None:
+            metered_anchor = anchor_for_midtone(midtone, meter_assumed)
 
         textural_range = textural_range_override
         if needs_textural and meter_grid is not None:
@@ -1294,7 +1300,7 @@ class GPUEngine:
                 self._analysis_cache,
                 analysis_key,
                 bounds,
-                metered_anchor,
+                midtone,
                 textural_range,
                 neutral_axis_refs,
                 shadow_point,
@@ -2235,7 +2241,7 @@ class GPUEngine:
 
         self._last_settings = settings
         self._last_analysis_key = analysis_key
-        self._last_targets_rev = exposure_models.TARGETS_REVISION
+        self._last_targets_rev = targets_rev
         self._last_scale_factor = scale_factor
         self._last_render_size_ref = render_size_ref
         self._last_full_frame = full_frame

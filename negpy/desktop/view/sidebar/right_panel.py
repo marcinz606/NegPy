@@ -162,6 +162,7 @@ class RightPanel(QWidget):
         self.library_tree = library_tree or LibraryTree(controller)
         # Canvas tool suspended by leaving its tab; restored on return.
         self._suspended_tool = None
+        self._tab_before_targets: Optional[tuple[int, int]] = None
         self._defer_tool_sync = False
         self._group_keys: list[str] = []
         self._default_width = _PANEL_DEFAULT_WIDTH
@@ -946,6 +947,7 @@ class RightPanel(QWidget):
         self.zone_strip.zone_hovered.connect(self.controller.set_zone_highlight)
         self.curve_widget.zone_traced.connect(self.zone_strip.set_traced)
         self.controller.flat_peek_changed.connect(self._sync_flat_overlay_btns)
+        self.controller.targets_page_changed.connect(self._on_targets_page)
         self.controller.clipping_overlay_changed.connect(self._sync_clipping_btn)
         self.controller.zone_hover_highlight_changed.connect(self._sync_zone_highlight_btn)
         self.zone_placement.target_changed.connect(self.controller.set_zone_pin_target)
@@ -999,6 +1001,7 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.switcher.set_pinned(index)
         self._sync_local_masks()
+        self._leave_targets_page()
         self._sync_suspended_tool()
 
     def _switch_group(self, index: int) -> None:
@@ -1015,6 +1018,7 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
+        self._leave_targets_page()
         self._sync_suspended_tool()
         self.analysis_overlay_changed.emit()
 
@@ -1044,6 +1048,8 @@ class RightPanel(QWidget):
         if not self._group_keys or self._defer_tool_sync:
             return
         state = self.controller.session.state
+        if state.targets_page is not None:  # a tool would close it
+            return
         suspended = self._suspended_tool
         if state.active_tool in _TOOL_SECTIONS and not self._tool_tab_shows(state.active_tool):
             self._suspended_tool = state.active_tool
@@ -1081,6 +1087,26 @@ class RightPanel(QWidget):
             finally:
                 self._defer_tool_sync = False
             self._switch_tab(idx)
+
+    def _on_targets_page(self) -> None:
+        """Show the card of the targets page, and the tab the user came from once it closes."""
+        if self.controller.state.targets_page is not None:
+            before = (self._active_group, self._active_index)
+            self.show_tab_by_key("tone")
+            self._tab_before_targets = before
+            return
+        before, self._tab_before_targets = self._tab_before_targets, None
+        if before is not None and self._on_targets_tab():
+            self._switch_group(before[0])
+            self._switch_tab(before[1])
+
+    def _on_targets_tab(self) -> bool:
+        return (self._active_group, self._active_index) == (self._group_keys.index("frame"), self._tab_keys.index("tone"))
+
+    def _leave_targets_page(self) -> None:
+        """The page has its sliders on the Exposure tab, so another tab closes it. The targets stay."""
+        if self._tab_before_targets is not None and not self._on_targets_tab():
+            self.controller.keep_proof()
 
     def show_tab_by_key(self, key: str) -> None:
         if key in self._group_keys:
@@ -1121,6 +1147,9 @@ class RightPanel(QWidget):
         return [name for _switch, _i, name in self._pages_holding(widget)]
 
     def reveal_widget(self, widget: QWidget) -> None:
+        targets = self.controls_panel.targets_card
+        if targets is not None and not targets.isAncestorOf(widget):
+            self.controller.keep_proof()  # it covers the cards of its tab
         pages = self._pages_holding(widget)
         for step, (switch, i, _name) in enumerate(pages):
             self._defer_tool_sync = step + 1 < len(pages) and pages[step + 1][0] == self._switch_tab

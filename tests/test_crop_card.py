@@ -106,6 +106,7 @@ def test_the_auto_orient_shortcuts_press_their_own_buttons():
 
     manager = ShortcutManager.__new__(ShortcutManager)
     manager.window = MagicMock()
+    manager.window.controller.selection_is_hidden.return_value = False
     controls = manager.window.controls_panel
 
     manager._build_actions()["batch_orient"]()
