@@ -1,6 +1,14 @@
 import numpy as np
+import pytest
 
-from negpy.features.process.logic import detect_process_and_source, detect_process_mode, detect_source_color, detection_window
+from negpy.features.process.logic import (
+    _picture_range,
+    FilmReading,
+    detect_process_and_source,
+    detect_process_mode,
+    detect_source_color,
+    detection_window,
+)
 from negpy.features.process.models import ProcessMode
 
 
@@ -65,6 +73,57 @@ def test_detects_e6():
     assert detect_process_mode(_e6_scan()) == ProcessMode.E6
 
 
+def test_only_a_wide_range_makes_a_slide_sure():
+    """A scanner that removes the orange mask leaves a negative with a slide's color balance, but not its range."""
+    for darkest, sure in ((0.01, True), (0.02, False), (0.035, False), (0.1, False)):
+        light = np.geomspace(darkest, 0.9, 128, dtype=np.float32)[:, None, None]
+        scan = (0.5 + 0.5 * _e6_scan()) * light
+        assert detect_process_and_source(scan) == FilmReading(ProcessMode.E6, True, sure)
+        scan[60:72, 60:72] = 0.0  # dust, 1.5 % of the window
+        assert detect_process_and_source(scan) == FilmReading(ProcessMode.E6, True, sure)
+    for scan in (_bw_scan(), _phoenix_scan(), None):  # Phoenix: a reddened print has the same colors as its purple mask
+        assert detect_process_and_source(scan).sure is False
+
+
+def test_only_a_narrow_range_makes_a_negative_sure():
+    """A slide of a warm scene has the color balance of an orange mask, but not a negative's range."""
+    for darkest, sure in ((0.3, True), (0.03, True), (0.02, False), (0.01, False)):
+        film = _c41_scan() * np.array([1, 1, 0.85], np.float32) * np.geomspace(darkest, 1.0, 128, dtype=np.float32)[:, None, None]
+        assert detect_process_and_source(film) == FilmReading(ProcessMode.C41, True, sure), darkest
+        for holder in (0.0001, 0.008):  # a film holder is no part of the range; the light around it brightens some
+            film[:, :24] = film[:, -24:] = holder
+            assert detect_process_and_source(film) == FilmReading(ProcessMode.C41, True, sure), (darkest, holder)
+
+
+@pytest.mark.parametrize("paper", [(0.85, 0.80, 0.68), (0.85, 0.75, 0.44), (0.85, 0.50, 0.50), (0.48, 0.80, 0.45)])
+def test_a_faded_positive_is_no_sure_negative(paper):
+    """It lost its cyan dye, so it is as red as a mask and as flat as a negative, but not orange in its lightest parts."""
+    darkness = np.linspace(1.6, 0.0, 128, dtype=np.float32)[:, None, None] * np.array([0.25, 0.9, 0.85], dtype=np.float32)
+    faded = _e6_scan() * 0.1 + 0.9 * np.array(paper, dtype=np.float32) * 10**-darkness
+    assert detect_process_and_source(faded) == FilmReading(ProcessMode.C41, True, False)
+
+
+@pytest.mark.parametrize("top_and_bottom", [False, True])
+def test_a_film_holder_in_the_picture_does_not_make_a_negative_a_slide(top_and_bottom):
+    """An opaque holder is as dark as a slide's black. A slide keeps its range next to one."""
+    for darkest, sure in ((0.01, True), (0.1, False)):
+        light = np.geomspace(darkest, 0.9, 128, dtype=np.float32)[:, None, None]
+        scan = (0.5 + 0.5 * _e6_scan()) * light
+        scan[:, :24] = scan[:, -24:] = 0.0005
+        if top_and_bottom:
+            scan = scan.transpose(1, 0, 2)
+        assert detect_process_and_source(scan) == FilmReading(ProcessMode.E6, True, sure)
+
+
+def test_only_dark_edges_are_left_out_of_the_range():
+    picture = np.geomspace(0.1, 0.9, 100, dtype=np.float32)[:, None].repeat(100, axis=1)
+    picture[40:80] = 0.0005  # a dark band inside the picture is part of it
+    dark, light = np.percentile(picture, (2, 98))
+    assert _picture_range(picture) == pytest.approx(np.log10(light / dark), abs=0.01)
+    assert _picture_range(np.pad(picture, 20, constant_values=0.0001)) == pytest.approx(_picture_range(picture), abs=0.01)
+    assert _picture_range(np.zeros((8, 8), np.float32)) == 0.0
+
+
 def test_invalid_input_falls_back_to_c41():
     assert detect_process_mode(None) == ProcessMode.C41
     assert detect_process_mode(np.zeros((4, 4), dtype=np.float32)) == ProcessMode.C41
@@ -101,7 +160,7 @@ def _camera_bw_scan(clip: bool) -> np.ndarray:
 
 def test_a_camera_capture_of_bw_film_is_not_a_color_source():
     for clip in (False, True):
-        mode, color = detect_process_and_source(_camera_bw_scan(clip))
+        mode, color, _ = detect_process_and_source(_camera_bw_scan(clip))
         assert (mode, color) == (ProcessMode.BW, False)
 
 
@@ -122,4 +181,4 @@ def test_the_window_is_the_strided_centre_crop():
 def test_the_border_is_not_read():
     scan = np.zeros((600, 900, 3), dtype=np.float32) + (0.9, 0.4, 0.2)
     scan[60:-60, 90:-90] = np.linspace(0.1, 0.9, 480 * 720).reshape(480, 720, 1)
-    assert detect_process_and_source(scan) == (ProcessMode.BW, False)
+    assert detect_process_and_source(scan) == FilmReading(ProcessMode.BW, False)

@@ -50,8 +50,14 @@ from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_token
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
-from negpy.features.process.logic import classify_film, detection_window, highlight_reconstruction_bright_gain, triplet_demosaic
-from negpy.features.process.models import DemosaicMode, ProcessMode
+from negpy.features.process.logic import (
+    FilmReading,
+    classify_film,
+    detection_window,
+    highlight_reconstruction_bright_gain,
+    triplet_demosaic,
+)
+from negpy.features.process.models import DemosaicMode
 from negpy.services.rendering.preview_cache import PreviewBufferCache, PreviewCacheKey, PreviewCacheUsage
 from negpy.services.rendering.prefetch_policy import PrefetchDecision, decide_prefetch
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
@@ -59,7 +65,7 @@ from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 logger = get_logger(__name__)
 
 
-def _film_of_open_raw(raw: Any, file_path: str, user_sat: Optional[int]) -> Optional[tuple[ProcessMode, bool]]:
+def _film_of_open_raw(raw: Any, file_path: str, user_sat: Optional[int]) -> Optional[FilmReading]:
     """`detect_process_and_source(decode_for_detection(file_path))` without a second read of the file, or None where
     that needs a decode of its own."""
     try:

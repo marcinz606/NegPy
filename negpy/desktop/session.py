@@ -44,7 +44,7 @@ from negpy.domain.models import PROOF_INTENT_LABELS, ExportPreset, ProofIntent, 
 from negpy.features.exposure.models import apply_targets
 from negpy.desktop.proof_session import ProofSession
 from negpy.features.process.capture_color import is_source_profile
-from negpy.features.process.path import is_mono
+from negpy.features.process.path import is_mono, render_path
 from negpy.services.rendering.ice import ice_film
 from negpy.features.geometry.logic import (
     autocrop_detection_key,
@@ -181,6 +181,9 @@ class AppState:
     # are absent from uploaded_files by design, so a caller that decides what is new by
     # path (the Hot Folder poll) would otherwise offer the same file every round forever.
     duplicate_paths: Set[str] = field(default_factory=set)
+    # Frames in no roll, by hash: the Film Mode that the reading of one of them gave those with no edit, or None
+    # once somebody picked one or undid that, so no later reading sets it.
+    loose_film: Dict[str, Optional[ProcessMode]] = field(default_factory=dict)
     source_exif: Dict[str, Any] = field(default_factory=dict)  # file_hash -> piexif dict
     selected_file_idx: int = -1
     selected_indices: List[int] = field(default_factory=list)
@@ -1088,7 +1091,9 @@ def resolve_asset_stitch(params: WorkspaceConfig, asset: dict) -> WorkspaceConfi
 class FrameBatch:
     """What a change to several frames overwrote: each frame's config before it, the open frame's,
     each frame's card locks per roll, and the roll's values a push replaced (`roll_undo` puts them back).
-    `after` holds what the batch wrote to each frame."""
+    `after` holds what the batch wrote to each frame, and `followers` the config before and after of each frame
+    that shows a push through the roll: opening one saves the pushed values into its own edit, whose state
+    at the push is in `rows`."""
 
     label: str
     active_hash: Optional[str]
@@ -1096,7 +1101,11 @@ class FrameBatch:
     frames: Dict[str, WorkspaceConfig] = field(default_factory=dict)
     locks: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     after: Dict[str, WorkspaceConfig] = field(default_factory=dict)
+    followers: Dict[str, tuple[WorkspaceConfig, WorkspaceConfig]] = field(default_factory=dict)
+    rows: Dict[str, WorkspaceConfig] = field(default_factory=dict)
     roll_undo: Optional[Callable[[], None]] = None
+    automatic: bool = False  # NegPy made the change itself: `earlier` is the user's own last one, still to be undone
+    earlier: Optional["FrameBatch"] = None
 
 
 _AVERAGE_CHOICES = ("use_luma_average", "use_color_average", "use_cast_average")
@@ -1118,13 +1127,30 @@ def _undo_batch_fields(
                 continue
             if f.name == "rotated_by_hand" and stored.rotation != wrote.rotation:
                 continue  # a turn by hand since the batch keeps its mark
-            if rolls.same_value(getattr(stored, f.name), getattr(wrote, f.name)):
-                changes[f.name] = getattr(old, f.name)
+            if any(rolls.same_value(getattr(stored, f.name), getattr(c, f.name)) for c in (wrote, old)):
+                changes[f.name] = getattr(old, f.name)  # *old* while the batch's own value is not saved yet
             else:
                 kept.add((section.name, f.name))
         if changes:
             sections[section.name] = replace(getattr(now, section.name), **changes)
     return (replace(now, **sections) if sections else now), kept
+
+
+def _undo_measured_bounds(before: WorkspaceConfig, now: WorkspaceConfig, undone: WorkspaceConfig) -> WorkspaceConfig:
+    """*undone* without the bounds that a render since the batch measured under the batch's own settings.
+    A Lock Bounds that comes back brings the bounds it held."""
+
+    def measured_alike(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
+        return same_meter_inputs(a, b) and render_path(a.process) is render_path(b.process)
+
+    locked = undone.process.lock_bounds
+    if undone is now or (now.process.lock_bounds if locked else measured_alike(now, undone)):
+        return undone
+    if locked or measured_alike(before, undone):
+        bounds = {name: getattr(before.process, name) for name in ("local_floors", "local_ceils")}
+    else:
+        bounds = invalidate_local_bounds(undone.process)
+    return replace(undone, process=replace(undone.process, **bounds))
 
 
 def _records_batch(label: str):
@@ -1854,9 +1880,16 @@ class DesktopSessionManager(QObject):
         # Not a bare WorkspaceConfig(): only this config holds the shipped autocrop fields, and the
         # print/transfer curves are an identity at it (transfer_grade_ref, test_transparency_transfer.py).
         config = self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"], asset=asset)
+        config = self._with_read_film(config, asset)
         config = self._overlay_roll_defaults(self._with_capture_facts(config, asset["path"]), asset, fresh=True)
         config = with_ice_default(self._asset_defaults(config, asset), asset["path"])
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
+
+    def _with_read_film(self, config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
+        """*config* in the Film Mode that a reading found for *asset*'s roll, or for the frames in no roll beside it."""
+        roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)
+        read = self.state.loose_film.get(asset["hash"]) if roll_id is None else rolls.film_read(self.repo, roll_id)
+        return with_scanner_positive_default(with_process_mode(config, read), asset["path"]) if read else config
 
     def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
         """A fresh frame's scanned roll name, frame number, Film Mode and crop ratio. A saved edit
@@ -2106,12 +2139,13 @@ class DesktopSessionManager(QObject):
         for key in {file_hash, unforked_hash(file_hash)}:
             self.repo.rewrite_edits(key, turned)
         batch = self.last_batch
-        if batch is not None:
+        while batch is not None:
             for configs in (batch.frames, batch.after):
                 if file_hash in configs:
                     configs[file_hash] = turned(configs[file_hash])
             if batch.active_hash == file_hash:
                 batch.active_before = turned(batch.active_before)
+            batch = batch.earlier
         if file_hash == self.state.current_file_hash:
             if self._preview_history is not None and self._preview_history[0] == file_hash:
                 self._preview_history = (file_hash, turned(self._preview_history[1]))
@@ -2572,9 +2606,12 @@ class DesktopSessionManager(QObject):
         finally:
             self._committing_brush = False
 
-    def update_config(self, config: WorkspaceConfig, persist: bool = False, render: bool = True, record_history: bool = True) -> None:
+    def update_config(
+        self, config: WorkspaceConfig, persist: bool = False, render: bool = True, record_history: bool = True, carry: bool = True
+    ) -> None:
         """
-        Updates global config and optionally saves to disk.
+        Updates global config and optionally saves to disk. *carry* False for what a render measured: only looking
+        at a frame does not change the settings that a new one starts from.
         """
         persisted_config = config
         if not self._committing_brush and self._pending_brush_before is not None:
@@ -2628,7 +2665,8 @@ class DesktopSessionManager(QObject):
 
         if persist:
             self._config_dirty = True
-            self._persist_sticky_settings(persisted_config)
+            if carry:
+                self._persist_sticky_settings(persisted_config)
             if self.state.current_file_hash:
                 self.repo.save_file_settings(self.state.current_file_hash, persisted_config, file_path=self.state.current_file_path or "")
                 self.settings_saved.emit()
@@ -2711,7 +2749,17 @@ class DesktopSessionManager(QObject):
             before = batch.frames.get(file_hash, batch.active_before)
             saved = self.repo.load_file_settings(file_hash)
             now = self.state.config if file_hash == current else (saved or before)
-            plans[file_hash] = (now, *_undo_batch_fields(before, after, now, saved or now))
+            undone, kept_fields = _undo_batch_fields(before, after, now, saved or now)
+            plans[file_hash] = (now, _undo_measured_bounds(before, now, undone), kept_fields)
+        for file_hash, (before, after) in batch.followers.items():
+            saved = self.repo.load_file_settings(file_hash)
+            if file_hash != current and (saved is None or saved == batch.rows.get(file_hash)):
+                continue  # not opened since
+            live = self.state.config if file_hash == current else saved
+            now, undone, kept_fields = plans.get(file_hash, (live, live, set()))
+            back, _ = _undo_batch_fields(before, after, undone, saved or live)
+            if back is not undone:
+                plans[file_hash] = (now, _undo_measured_bounds(before, now, back), kept_fields)
 
         kept_cards: Dict[str, set] = {}
         for file_hash, (_now, _undone, kept_fields) in plans.items():
@@ -2740,7 +2788,8 @@ class DesktopSessionManager(QObject):
                 self.update_config(undone, persist=True)
                 continue
             self.push_external_history(file_hash, now, undone)
-            self.repo.save_file_settings(file_hash, undone, file_path=paths.get(file_hash, ""))
+            path = paths.get(file_hash) or self.repo.path_for_file_hash(file_hash) or ""  # its roll may be closed by now
+            self.repo.save_file_settings(file_hash, undone, file_path=path)
             changed.append(file_hash)
         # A card that keeps a later change keeps the lock that change left, settled against the values Undo wrote.
         for roll_id, locks in batch.locks.items():
@@ -2753,6 +2802,7 @@ class DesktopSessionManager(QObject):
                     rolls.settle_card_lock(self.repo, roll_id, base, card_key, values, old, process=undone.process)
         if changed:
             self.frames_edited_offscreen.emit(changed)
+        self.last_batch = batch.earlier
         moved_bases = {unforked_hash(h) for h, (now, undone, _kept) in plans.items() if undone is not now}
         return moved + len(relocked - moved_bases), kept
 
@@ -2974,9 +3024,11 @@ class DesktopSessionManager(QObject):
     def _reset_frame(self, asset: dict) -> WorkspaceConfig:
         """Unlock *asset*'s roll cards and return what a reset writes: what a fresh frame
         in its roll gets, less the sticky look. DEFAULT_WORKSPACE_CONFIG, the demosaic
-        preferences and the frame's Setup, the roll's defaults, then what the asset itself is."""
+        preferences and the frame's Setup, the film read, the roll's defaults, then what the asset itself is."""
         self.commit_brush_size()
         config = self._with_brush_size(self._with_scan_setup(DEFAULT_WORKSPACE_CONFIG, asset if asset.get("hash") else None))
+        if asset.get("hash"):
+            config = self._with_read_film(config, asset)
         config = self._with_capture_facts(config, asset.get("path") or "")
         if asset.get("hash"):
             roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)

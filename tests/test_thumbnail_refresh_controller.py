@@ -194,6 +194,31 @@ class TestThumbnailRefreshController:
         assert [f.file_info["hash"] for f in self.tasks[1].frames] == ["third"]
         self.controller._on_thumbnail_render_cancelled()
 
+    def test_a_quiet_refresh_leaves_the_message_of_the_change(self) -> None:
+        said = []
+        self.controller.status_message_requested.connect(lambda text, *_: said.append(text))
+        with (
+            patch("negpy.desktop.controller.available_system_memory_bytes", return_value=1),
+            patch("negpy.desktop.controller.QTimer.singleShot") as singleshot,
+        ):
+            self.controller.refresh_thumbnails_for(["other"], announce=False)
+        singleshot.call_args[0][1]()
+        self.controller.refresh_thumbnails_for(["third"])  # runs after this one, and as quietly
+        self.controller._on_thumbnail_render_finished(1)
+        self.controller._on_thumbnail_render_finished(1)
+        assert len(self.tasks) == 2 and said == []
+
+        self.controller.refresh_thumbnails_for(["other"])
+        self.controller._on_thumbnail_render_finished(1)
+        assert said == ["Updating 1 thumbnail…", "Updated 1 thumbnail"]
+
+        self.controller.refresh_thumbnails_for(["other"])
+        said.clear()
+        self.controller.refresh_thumbnails_for(["third"], announce=False)  # the message of its change shows by now
+        self.controller._on_thumbnail_render_finished(1)
+        self.controller._on_thumbnail_render_finished(1)
+        assert said == []
+
     def test_begin_batch_preempts_a_running_refresh(self) -> None:
         """A real batch claiming the lane must give the refresh's own cancel machinery
         a nudge, so it yields norm_thread within one frame instead of finishing the roll."""

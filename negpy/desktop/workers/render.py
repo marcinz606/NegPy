@@ -35,7 +35,12 @@ from negpy.features.geometry.batch_autocrop import CropEvidence, ResolvedCrop, d
 from negpy.features.geometry.logic import fit_crop_to_photo
 from negpy.features.process.capture_color import wb_only_cam_xyz
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix
-from negpy.features.process.logic import effective_highlight_reconstruction, effective_linear_raw, highlight_reconstruction_bakes_wb
+from negpy.features.process.logic import (
+    FilmReading,
+    effective_highlight_reconstruction,
+    effective_linear_raw,
+    highlight_reconstruction_bakes_wb,
+)
 from negpy.features.process.path import positive_decode
 from negpy.features.process.models import DemosaicMode, ProcessMode, with_process_mode
 from negpy.infrastructure.loaders.factory import loader_factory
@@ -413,6 +418,7 @@ class PreviewLoadTask:
     protected_file_hashes: tuple[str, ...] = ()
     detect_mode: bool = False  # run process-mode detection (a white-light capture of unknown film)
     detect_source: bool = False  # measure whether the scan is of color film (ProcessConfig.source_color)
+    detect_film: bool = False  # read the film again, where that takes no second decode
     # The assembly configs travel whole rather than flattened into loose fields. They are
     # frozen and hashable, the worker rebuilt them from the pieces anyway, and a new field on
     # one of them then needs no change here or at the call site.
@@ -1556,7 +1562,7 @@ class PreviewLoadWorker(QObject):
     """
 
     # (file_path, raw, dims, source_cs, ir_preview, detected_mode, (cam_xyz, camera_wb), detect_preview, generation,
-    # source_color or None)
+    # FilmReading or None)
     finished = pyqtSignal(str, object, object, str, object, str, object, object, int, object)
     splash = pyqtSignal(str, object, object, int)  # (file_path, buffer, dims, generation) — first paint
     error = pyqtSignal(str)
@@ -1709,7 +1715,7 @@ class PreviewLoadWorker(QObject):
                     return
                 source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
                 ir_preview = metadata.get("ir_preview")
-                detected_mode, source_color = self._detect(task, raw)
+                detected_mode, film = self._detect(task, raw)
                 self._orient(task, raw, metadata, detected_mode)
                 logger.info(
                     "load-timing preview_worker_total %.0fms (stitch load->buffer) %s",
@@ -1735,7 +1741,7 @@ class PreviewLoadWorker(QObject):
                     ),
                     metadata.get("detect_preview"),
                     task.generation,
-                    source_color,
+                    film,
                 )
                 return
             if hdr_active(task.hdr):
@@ -1757,7 +1763,7 @@ class PreviewLoadWorker(QObject):
                     return
                 source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
                 ir_preview = metadata.get("ir_preview")
-                detected_mode, source_color = self._detect(task, raw)
+                detected_mode, film = self._detect(task, raw)
                 self._orient(task, raw, metadata, detected_mode)
                 logger.info(
                     "load-timing preview_worker_total %.0fms (hdr load->buffer) %s",
@@ -1783,7 +1789,7 @@ class PreviewLoadWorker(QObject):
                     ),
                     metadata.get("detect_preview"),
                     task.generation,
-                    source_color,
+                    film,
                 )
                 return
             if is_rgb_triplet(task.rgbscan):
@@ -1803,7 +1809,7 @@ class PreviewLoadWorker(QObject):
                     return
                 source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
                 ir_preview = metadata.get("ir_preview")
-                detected_mode, source_color = self._detect(task, raw)
+                detected_mode, film = self._detect(task, raw)
                 self._orient(task, raw, metadata, detected_mode)
                 logger.info(
                     "load-timing preview_worker_total %.0fms (rgb load->buffer) %s",
@@ -1829,7 +1835,7 @@ class PreviewLoadWorker(QObject):
                     ),
                     metadata.get("detect_preview"),
                     task.generation,
-                    source_color,
+                    film,
                 )
                 return
             if task.use_splash and not task.full_resolution:
@@ -1878,7 +1884,7 @@ class PreviewLoadWorker(QObject):
                     return
             source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
             ir_preview = metadata.get("ir_preview")
-            detected_mode, source_color = self._detect(task, raw, metadata.get("film"))
+            detected_mode, film = self._detect(task, raw, metadata.get("film"))
             self._orient(task, raw, metadata, detected_mode)
             logger.info(
                 "load-timing preview_worker_total %.0fms (load->buffer) %s",
@@ -1910,7 +1916,7 @@ class PreviewLoadWorker(QObject):
                 ),
                 metadata.get("detect_preview"),
                 task.generation,
-                source_color,
+                film,
             )
         except InterruptedError:
             return
@@ -1926,29 +1932,30 @@ class PreviewLoadWorker(QObject):
             self.error.emit(message)
             self.load_failed.emit(task.file_path, message)
 
-    def _detect(self, task: PreviewLoadTask, raw, film: Optional[tuple[ProcessMode, bool]] = None) -> tuple[str, Optional[bool]]:
-        """(detected mode or "", source is color film or None), each only when the task asks for it. `film` is both, as
-        the load measured them before its white balance."""
-        if not (task.detect_mode or task.detect_source):
+    def _detect(self, task: PreviewLoadTask, raw, film: Optional[FilmReading] = None) -> tuple[str, Optional[FilmReading]]:
+        """(detected mode or "", the reading or None), each only when the task asks for it. `film` is the reading the
+        load took before its white balance."""
+        re_decode = task.use_camera_wb and film is None
+        if not (task.detect_mode or task.detect_source or (task.detect_film and not re_decode)):
             return "", None
         from negpy.features.process.logic import detect_process_and_source
 
         t0 = time.perf_counter()
         try:
-            re_decode = task.use_camera_wb and film is None
             if film is None:
                 # Camera WB hides the C41 mask, so re-decode without WB. Lean: detect downsamples.
                 film = detect_process_and_source(self._preview_service.decode_for_detection(task.file_path) if re_decode else raw)
-            mode, source_color = film
+            if is_rgb_triplet(task.rgbscan):  # its three exposures set its color balance, so a missing mask says nothing
+                film = film._replace(sure=False)
             logger.info(
                 "load-timing detect %.0fms mode=%s source_color=%s (re_decode=%s) %s",
                 (time.perf_counter() - t0) * 1000,
-                mode,
-                source_color,
+                film.mode,
+                film.source_color,
                 re_decode,
                 task.file_path,
             )
-            return (str(mode) if task.detect_mode else ""), (source_color if task.detect_source else None)
+            return (str(film.mode) if task.detect_mode else ""), (film if task.detect_source or task.detect_film else None)
         except Exception:
             logger.exception(f"Process-mode detection failed: {task.file_path}")
             return "", None
