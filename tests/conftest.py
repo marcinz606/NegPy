@@ -8,6 +8,9 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["XDG_RUNTIME_DIR"] = "/tmp/runtime-runner"
 
+# Before any test module: PyQt adds Qt.mightBeRichText with QtGui, but not once a member of Qt has been read.
+import PyQt6.QtGui  # noqa: E402, F401
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     g = parser.getgroup("metrics", "negpy performance metrics export")
