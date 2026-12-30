@@ -41,6 +41,7 @@ from negpy.features.process.models import DemosaicMode, ProcessMode, with_proces
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
+from negpy.features.retouch.logic import downsample_ir
 from negpy.features.retouch.models import IceSettings
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.models import StitchConfig, stitch_active
@@ -1549,6 +1550,36 @@ class PreviewLoadState:
             return generation == self._latest_generation and generation not in self._cancelled_prefetch_generations
 
 
+def _interactive_proxy(raw: Optional[Any]) -> Optional[Any]:
+    """Preview-resolution stand-in for an HQ buffer; None when one is not needed.
+
+    Every downstream cost scales with this buffer, so interactive frames render
+    against it rather than the full-resolution original.
+    """
+    if not isinstance(raw, np.ndarray) or raw.ndim < 2:
+        return None
+    long_edge = max(raw.shape[:2])
+    if long_edge <= APP_CONFIG.preview_render_size:
+        return None
+    scale = APP_CONFIG.preview_render_size / float(long_edge)
+    w, h = max(1, round(raw.shape[1] * scale)), max(1, round(raw.shape[0] * scale))
+    return negpy_core.resize_area(np.ascontiguousarray(raw, dtype=np.float32), (w, h))
+
+
+def _interactive_ir_proxy(ir: Optional[Any], proxy: Optional[Any]) -> Optional[Any]:
+    """IR plane matched to ``proxy``'s shape, or None when no proxy is in use.
+
+    Not a plain resize: a defect is a *minimum* in IR transmittance, which area
+    averaging removes.
+    """
+    if proxy is None or not isinstance(ir, np.ndarray):
+        return None
+    h, w = proxy.shape[:2]
+    if ir.shape[:2] == (h, w):
+        return ir
+    return downsample_ir(ir, max(h, w), dims=(w, h))
+
+
 class PreviewLoadWorker(QObject):
     """
     Background worker for decoding RAW files into a linear preview buffer.
@@ -1556,8 +1587,8 @@ class PreviewLoadWorker(QObject):
     """
 
     # (file_path, raw, dims, source_cs, ir_preview, detected_mode, (cam_xyz, camera_wb), detect_preview, generation,
-    # source_color or None)
-    finished = pyqtSignal(str, object, object, str, object, str, object, object, int, object)
+    # source_color or None, (preview, infrared and detection proxies))
+    finished = pyqtSignal(str, object, object, str, object, str, object, object, int, object, object)
     splash = pyqtSignal(str, object, object, int)  # (file_path, buffer, dims, generation) — first paint
     error = pyqtSignal(str)
     # (file_path, applied long-edge cap px): an HQ load exceeded the GPU's VRAM budget
@@ -1579,6 +1610,14 @@ class PreviewLoadWorker(QObject):
 
     def _is_current(self, task: PreviewLoadTask) -> bool:
         return self._state.is_current(task.generation)
+
+    def _proxies(self, task: PreviewLoadTask, raw: Any, metadata: dict) -> tuple:
+        """The preview, infrared and detection stand-ins for interactive frames. All None for a photo
+        the user left during `_detect`: the next one waits for this thread."""
+        if not self._is_current(task):
+            return None, None, None
+        proxy = _interactive_proxy(raw)
+        return proxy, _interactive_ir_proxy(metadata.get("ir_preview"), proxy), _interactive_ir_proxy(metadata.get("detect_preview"), proxy)
 
     def _prefetch_may_start(self, task: PreviewLoadTask) -> bool:
         return self._state.prefetch_may_start(task.generation)
@@ -1736,6 +1775,7 @@ class PreviewLoadWorker(QObject):
                     metadata.get("detect_preview"),
                     task.generation,
                     source_color,
+                    self._proxies(task, raw, metadata),
                 )
                 return
             if hdr_active(task.hdr):
@@ -1784,6 +1824,7 @@ class PreviewLoadWorker(QObject):
                     metadata.get("detect_preview"),
                     task.generation,
                     source_color,
+                    self._proxies(task, raw, metadata),
                 )
                 return
             if is_rgb_triplet(task.rgbscan):
@@ -1830,6 +1871,7 @@ class PreviewLoadWorker(QObject):
                     metadata.get("detect_preview"),
                     task.generation,
                     source_color,
+                    self._proxies(task, raw, metadata),
                 )
                 return
             if task.use_splash and not task.full_resolution:
@@ -1911,6 +1953,7 @@ class PreviewLoadWorker(QObject):
                 metadata.get("detect_preview"),
                 task.generation,
                 source_color,
+                self._proxies(task, raw, metadata),
             )
         except InterruptedError:
             return

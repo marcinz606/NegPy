@@ -12,8 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
-from negpy.desktop.controller import _interactive_ir_proxy, _interactive_proxy
+from negpy.desktop.workers import render
+from negpy.desktop.workers.render import _interactive_ir_proxy, _interactive_proxy
 from negpy.kernel.system.config import APP_CONFIG
 
 
@@ -45,7 +47,7 @@ class TestIrFollowsTheProxy(unittest.TestCase):
         rng = np.random.default_rng(0)
         self.raw = rng.random((2000, 3000, 3), dtype=np.float32).astype(np.float32)
         self.ir = np.full((2000, 3000), 0.9, dtype=np.float32)
-        self.ir[500:520, 700:720] = 0.2  # a defect: a minimum in transmittance
+        self.ir[500, 700:720] = 0.2  # a hair one pixel high: a minimum in transmittance that averaging loses
 
     def test_ir_proxy_matches_the_image_proxy(self):
         proxy = _interactive_proxy(self.raw)
@@ -69,6 +71,51 @@ class TestIrFollowsTheProxy(unittest.TestCase):
         proxy = _interactive_proxy(self.raw)
         matched = np.full(proxy.shape[:2], 0.9, dtype=np.float32)
         self.assertIs(_interactive_ir_proxy(matched, proxy), matched)
+
+
+def _load(monkeypatch, kind, left=False):
+    """The preview, infrared and detection planes of a *kind* load, and the proxies the worker sent with them.
+    *left*: the user opens another photo during the detection."""
+    raw = np.random.default_rng(0).random((800, 2400, 3), dtype=np.float32)
+    ir, detect = raw[..., 0].copy(), raw.copy()
+    service = MagicMock()
+    loaders = {
+        "plain": "load_linear_preview",
+        "stitch": "load_linear_preview_stitch",
+        "hdr": "load_linear_preview_hdr",
+        "rgb": "load_linear_preview_rgb",
+    }
+    getattr(service, loaders[kind]).return_value = (raw, (800, 2400), {"ir_preview": ir, "detect_preview": detect})
+    for name, chosen in (("stitch_active", "stitch"), ("hdr_active", "hdr"), ("is_rgb_triplet", "rgb")):
+        monkeypatch.setattr(render, name, lambda _config, on=(kind == chosen): on)
+    state = render.PreviewLoadState()
+    worker, sent = render.PreviewLoadWorker(service, state), []
+    if left:
+        monkeypatch.setattr(worker, "_detect", lambda *_args: state.expect_generation(1) or ("", None))
+    worker.finished.connect(lambda *args: sent.append(args))
+
+    worker.process(
+        render.PreviewLoadTask(file_path="/a.dng", workspace_color_space="Adobe RGB", use_camera_wb=False, full_resolution=kind != "stitch")
+    )
+    return raw, ir, detect, sent[0][-1]
+
+
+@pytest.mark.parametrize("kind", ["plain", "stitch", "hdr", "rgb"])
+def test_the_load_worker_hands_over_the_proxies(qapp, monkeypatch, kind):
+    """Shrinking a large scan on the UI thread held up every key press while it ran. A composite can be
+    larger than the preview without HQ."""
+    raw, ir, detect, (proxy, ir_proxy, detect_proxy) = _load(monkeypatch, kind)
+
+    want = _interactive_proxy(raw)
+    np.testing.assert_array_equal(proxy, want)
+    np.testing.assert_array_equal(ir_proxy, _interactive_ir_proxy(ir, want))
+    np.testing.assert_array_equal(detect_proxy, _interactive_ir_proxy(detect, want))
+
+
+@pytest.mark.parametrize("kind", ["plain", "stitch", "hdr", "rgb"])
+def test_a_photo_the_user_left_is_not_shrunk(qapp, monkeypatch, kind):
+    """The next photo waits for the worker's thread."""
+    assert _load(monkeypatch, kind, left=True)[-1] == (None, None, None)
 
 
 class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
