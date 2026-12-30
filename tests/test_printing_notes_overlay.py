@@ -10,7 +10,7 @@ from PyQt6.QtGui import QImage, QPainter, QPixmap
 
 from negpy.desktop.session import AppState, ToolMode
 from negpy.desktop.view.canvas.overlay import CanvasOverlay
-from negpy.desktop.view.canvas.printing_notes import card_size, notes_sheet
+from negpy.desktop.view.canvas.printing_notes import card_size, mapped_polys, notes_sheet
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskShape
 
@@ -105,6 +105,17 @@ def test_the_sheet_hatches_the_burn_and_leaves_the_dodge_open() -> None:
     grey = np.array([128, 128, 128, 255], dtype=np.uint8)
     assert (burn_interior != grey).any(axis=-1).mean() > 0.05  # hatch lines
     assert (dodge_interior != grey).any(axis=-1).mean() == 0.0  # open
+
+
+def test_a_disabled_mask_leaves_the_others_their_own_place_and_badge() -> None:
+    masks = (BURN, DODGE, LocalMask(vertices=((0.6, 0.1), (0.9, 0.1), (0.9, 0.4)), stops=0.5))
+    content = QRectF(0, 0, W, H)
+    every = mapped_polys(LocalAdjustmentsConfig(masks=masks), _uv_grid(), content)
+
+    for off in range(len(masks)):
+        some = tuple(replace(m, enabled=i != off) for i, m in enumerate(masks))
+        polys = mapped_polys(LocalAdjustmentsConfig(masks=some), _uv_grid(), content)
+        assert polys == every[:off] + every[off + 1 :]
 
 
 def test_the_sheet_hatches_a_card_edges_full_exposure_side() -> None:
