@@ -214,6 +214,14 @@ _CASES = {
     "remap_nearest": lambda: negpy_core.remap(
         _IMG1, *np.meshgrid(np.arange(70, dtype=np.float32) * 0.9 - 2, np.arange(90, dtype=np.float32) * 0.95 - 1), "nearest", "constant"
     ),
+    "straighten": lambda: negpy_core.straighten(
+        _IMG3,
+        np.array([[1.002, 0.003, -65.1], [-0.001, 0.998, -48.2], [2e-5, -3e-5, 1.0]]),
+        (0.98, -1e-6),
+        (0.9986295347545738, 0.052335956242943835),
+        (3, 2, 131, 97),
+    ),
+    "warp_area": lambda: negpy_core.warp_area(_IMG3, np.array([[0.998, 0.061, -3.1], [-0.061, 0.998, 4.2]]), (50, 37)),
     "remap_radial": lambda: negpy_core.remap_radial(_IMG3, (65.0, 48.0), 0.93, -0.05, 1.0 / 6600.0),
     "heal_strokes": lambda: _healed(),
     "vectorscope": _vectorscope,
@@ -284,6 +292,8 @@ _HASHES = {
     "warp_affine_cubic_constant": "a3d3d1a3d6c5e0e77686cfd37850199aa880943936e83edf8ada48307501cd69",
     "remap_nearest": "16ebb2a1c29640f25e4a490f6edd8817d8dc1f652b6aa001f72aa2ca34d33ac0",
     "uv_grid_fine_rotation": "9a648b4385ec386b2d190169b4ee3619d9b9ac54f8bb7cf4903f7f94b99fa762",
+    "straighten": "e0ef03889d2de7a9d64dc6a53d2d48a328881dc98b3000492f72b13c9aa23595",
+    "warp_area": "c112f3b0770eb6a68e313ac287cbbfb04d7fa680e9aa124ff29538ad827ecbef",
     "remap_radial": "a23f3b21f15cb5d9db26cc532ec920dc8b194d73515a786d9febc93ae17370e0",
     "heal_strokes": "a97f9c172004aa3ee046eb5470c6d9e5490d0141f5ad3d54b340ba9ec68fa6c4",
     "vectorscope": "cd72bcef132711ec12b96c8c790022434c96ce92812a83e3b6f54ef3ce4ed0e8",

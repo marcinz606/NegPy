@@ -7,8 +7,9 @@ These steps run in order, and each stage passes its buffer to the next. A helper
 ## 1. Geometry (Straighten & Crop)
 **Code**: `negpy.features.geometry`
 
-*   **Rotation**: 90° steps, then affine fine rotation with bilinear interpolation.
-*   **Lens distortion**: a radial $k_1$ (`geometry.distortion_k1`, ±0.10), corrected in the same resample.
+*   **Rotation**: 90° steps, then fine rotation.
+*   **Resampling**: fine rotation, lens distortion and keystone are one resample of the oriented photo, a bicubic ($A = -0.75$) held to the range of the four pixels around each point: beside a small bright or dark spot, a plain bicubic reaches past the film's own values, and below zero. `warp_window` runs it on the CPU, also for each tile of a large frame, and `transform.wgsl` on the GPU. A photo that none of them warps is not resampled. The meters, the detectors and the analysis grid keep the bilinear warps one after another (`warp_for_meters`), because their readings depend on the resample. Auto Masking judges the grain of the print, so it reads the print.
+*   **Lens distortion**: a radial $k_1$ (`geometry.distortion_k1`, ±0.10).
 *   **Tilt and Swing** (`geometry.converge_v` / `converge_h`, ±15%): the projectivity of a tilted easel (Hartley & Zisserman §2.3). It runs last in the forward chain, after $k_1$, because a projectivity cannot fit a barrel-distorted frame. The unit is percent of the frame, convergence $(H/2)\sin\tau / D$. Output keeps the canvas size and replicates the wedge. A quarter-turn swaps the two axes and a flip negates the flipped one (`rotate_geometry_and_analysis`, `toggle_flip`).
 
     `keystone_matrix_normalized` is the one definition of the quad. The pixel matrix, the GPU inverse, the uv grid, `map_coords_to_geometry`, autocrop's replay and detection key, and the GPU analysis replay all derive from it. Off-frame card-edge handles need `CoordinateMapping` to fit the grid projectively.

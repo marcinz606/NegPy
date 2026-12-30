@@ -1494,7 +1494,8 @@ def test_a_control_that_reads_the_crop_is_the_same_in_the_box(qapp, processor, s
     for angle in (6.0, 12.0):
         plain, plain_box = shown(angle)
         print_, box = shown(angle, **value)
-        assert np.abs(box - print_).mean() < np.abs(plain - print_).mean() / 8
+        # The canvas turns the film by a softer filter than the print's, so what the control changes is compared.
+        assert np.abs((box - plain_box) - (print_ - plain)).mean() < np.abs(plain - print_).mean() / 8
         if section == "finish":
             assert np.abs(box - print_).max() < np.abs(plain_box - plain).max() * 1.6 + 1e-3, "no further off than without it"
 

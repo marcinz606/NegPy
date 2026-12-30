@@ -6,6 +6,8 @@
 use multiversion::multiversion;
 use rayon::prelude::*;
 
+use crate::resize::{resize_area, resize_area_rows};
+
 /// An HxWxC float32 image, or the rows of one that a warp reads.
 #[derive(Clone, Copy)]
 pub struct Image<'a> {
@@ -201,34 +203,68 @@ fn sample_row<const CN: usize>(
 
 static EMPTY: CubicTable = [[0.0; 16]; 1 << (2 * BITS)];
 
-/// Fills a `dw`-wide output, row by row in parallel, from `coords(y, xs, ys)`, which writes the
-/// fixed-point source coordinates of output row y.
-fn warp(
+/// One output row at the coordinates `c`.
+fn warp_row(
     src: &Image,
     mode: (Interp, Border),
-    dw: usize,
-    out: &mut [f32],
-    coords: impl Fn(usize, &mut [i32], &mut [i32]) + Sync,
+    tab: &CubicTable,
+    c: (&[i32], &[i32]),
+    row: &mut [f32],
 ) {
-    let cn = src.cn;
+    match src.cn {
+        1 => sample_row::<1>(src, mode, tab, c, row),
+        3 => sample_row::<3>(src, mode, tab, c, row),
+        4 => sample_row::<4>(src, mode, tab, c, row),
+        _ => sample_row::<0>(src, mode, tab, c, row),
+    }
+}
+
+/// `coords(y, xs, ys)` writes the fixed-point source coordinates of output row y.
+pub trait Coords: Fn(usize, &mut [i32], &mut [i32]) + Sync {}
+impl<F: Fn(usize, &mut [i32], &mut [i32]) + Sync> Coords for F {}
+
+/// Fills a `dw`-wide output, row by row in parallel.
+fn warp(src: &Image, mode: (Interp, Border), dw: usize, out: &mut [f32], coords: impl Coords) {
     let tab = if mode.0 == Interp::Cubic {
         cubic_table()
     } else {
         &EMPTY
     };
-    out.par_chunks_mut(dw * cn).enumerate().for_each_init(
+    out.par_chunks_mut(dw * src.cn).enumerate().for_each_init(
         || (vec![0i32; dw], vec![0i32; dw]),
         |(xs, ys), (y, row)| {
             coords(y, xs, ys);
-            let c = (&xs[..], &ys[..]);
-            match cn {
-                1 => sample_row::<1>(src, mode, tab, c, row),
-                3 => sample_row::<3>(src, mode, tab, c, row),
-                4 => sample_row::<4>(src, mode, tab, c, row),
-                _ => sample_row::<0>(src, mode, tab, c, row),
-            }
+            warp_row(src, mode, tab, (xs, ys), row);
         },
     );
+}
+
+/// The bilinear warp with replicated edges.
+pub fn warp_linear(src: &Image, dw: usize, out: &mut [f32], coords: impl Coords) {
+    warp(src, (Interp::Linear, Border::Replicate), dw, out, coords);
+}
+
+/// `resize_area` to `dsize` of the `size` (w, h) bilinear warp with replicated edges, which is never
+/// held whole.
+pub fn warp_area(
+    src: &Image,
+    (w, h): (usize, usize),
+    (dw, dh): (usize, usize),
+    coords: impl Coords,
+) -> Option<Vec<f32>> {
+    let mode = (Interp::Linear, Border::Replicate);
+    let rows = |y: usize, (xs, ys): &mut (Vec<i32>, Vec<i32>), row: &mut [f32]| {
+        xs.resize(w, 0);
+        ys.resize(w, 0);
+        coords(y, xs, ys);
+        warp_row(src, mode, &EMPTY, (xs, ys), row);
+    };
+    if let Some(out) = resize_area_rows((h, w, src.cn), (dh, dw), rows) {
+        return Some(out);
+    }
+    let mut whole = vec![0f32; h * w * src.cn];
+    warp(src, mode, w, &mut whole, coords);
+    resize_area(&whole, h, w, src.cn, dh, dw)
 }
 
 /// OpenCV's `cvRound` of a float64 into an int, ties to even, for |v| < 2^30: added to 1.5 * 2^52,
@@ -364,22 +400,10 @@ pub fn remap_lens(src: &Image, maps: &Maps, dw: usize, out: &mut [f32]) {
 /// The radial lens correction of a same-size image (`apply_radial_distortion`): the remap
 /// source of output pixel p is c + (p - c) s f with f = 1 + k1 |(p - c) s|^2 inv_hd2, in float32
 /// as NumPy builds the maps.
-pub fn remap_radial(
-    src: &Image,
-    (cx, cy): (f32, f32),
-    s: f32,
-    k1: f32,
-    inv_hd2: f32,
-    out: &mut [f32],
-) {
-    let dw = src.w;
-    warp(
-        src,
-        (Interp::Linear, Border::Replicate),
-        dw,
-        out,
-        move |y, xs, ys| radial_coords(y as f32, (cx, cy), s, k1, inv_hd2, xs, ys),
-    );
+pub fn radial_rows(center: (f32, f32), s: f32, k1: f32, inv_hd2: f32) -> impl Coords {
+    move |y: usize, xs: &mut [i32], ys: &mut [i32]| {
+        radial_coords(y as f32, center, s, k1, inv_hd2, xs, ys)
+    }
 }
 
 #[multiversion(targets(
@@ -416,7 +440,11 @@ pub fn warp_affine(
     dw: usize,
     out: &mut [f32],
 ) {
-    let mut m = m;
+    warp(src, mode, dw, out, affine_rows(m, inverse_map, dw));
+}
+
+/// The coordinates of `warp_affine`.
+pub fn affine_rows(mut m: [f64; 6], inverse_map: bool, dw: usize) -> impl Coords {
     if !inverse_map {
         let d = m[0] * m[4] - m[1] * m[3];
         let d = if d != 0.0 { 1.0 / d } else { 0.0 };
@@ -438,14 +466,14 @@ pub fn warp_affine(
     let bdelta: Vec<i32> = (0..dw)
         .map(|x| round_i32((m[3] * x as f64 * AB_SCALE).clamp(-FAR, FAR)))
         .collect();
-    warp(src, mode, dw, out, move |y, xs, ys| {
+    move |y: usize, xs: &mut [i32], ys: &mut [i32]| {
         let x0 = round_i32(((m[1] * y as f64 + m[2]) * AB_SCALE).clamp(-FAR, FAR)) + ROUND;
         let y0 = round_i32(((m[4] * y as f64 + m[5]) * AB_SCALE).clamp(-FAR, FAR)) + ROUND;
         for (i, (x, yv)) in xs.iter_mut().zip(ys.iter_mut()).enumerate() {
             *x = x0.wrapping_add(adelta[i]) >> (10 - BITS);
             *yv = y0.wrapping_add(bdelta[i]) >> (10 - BITS);
         }
-    });
+    }
 }
 
 /// OpenCV's closed-form 3x3 inverse (`cv::invert`, DECOMP_LU, n <= 3); None when singular.
@@ -544,9 +572,20 @@ pub fn warp_perspective(
     mode: (Interp, Border),
     m: [f64; 9],
     inverse_map: bool,
-    (dw, dh): (usize, usize),
+    dsize: (usize, usize),
     out: &mut [f32],
 ) {
+    warp(
+        src,
+        mode,
+        dsize.0,
+        out,
+        perspective_rows(m, inverse_map, dsize),
+    );
+}
+
+/// The coordinates of `warp_perspective`.
+pub fn perspective_rows(m: [f64; 9], inverse_map: bool, (dw, dh): (usize, usize)) -> impl Coords {
     let m = if inverse_map {
         m
     } else {
@@ -555,7 +594,7 @@ pub fn warp_perspective(
     // OpenCV starts the projective sums again at each block of bw0 columns.
     let bh0 = dh.min(16);
     let bw0 = (1024 / bh0).min(dw);
-    warp(src, mode, dw, out, move |y, xs, ys| {
+    move |y: usize, xs: &mut [i32], ys: &mut [i32]| {
         let yf = y as f64;
         for (b, (xs, ys)) in xs.chunks_mut(bw0).zip(ys.chunks_mut(bw0)).enumerate() {
             let xb = (b * bw0) as f64;
@@ -564,7 +603,7 @@ pub fn warp_perspective(
             let w0 = m[6] * xb + m[7] * yf + m[8];
             persp_coords([x0, y0, w0], [m[0], m[3], m[6]], xs, ys);
         }
-    });
+    }
 }
 
 /// One block's coordinates from the projective sums `start` at its first column and their
@@ -586,6 +625,199 @@ fn persp_coords(start: [f64; 3], step: [f64; 3], xs: &mut [i32], ys: &mut [i32])
         *x = round_i32(((start[0] + step[0] * x1) * w).clamp(-FAR, FAR));
         *y = round_i32(((start[1] + step[1] * x1) * w).clamp(-FAR, FAR));
     }
+}
+
+/// Fine Rotation, lens distortion and keystone undone in one step: from an output pixel to the source.
+#[derive(Clone, Copy)]
+pub struct Straighten {
+    /// Output pixel index to homogeneous pixels from the source's center, before the lens and the turn.
+    pub plane: [f64; 9],
+    /// The lens moves a point d from the center to d (gain + bow |d|^2).
+    pub gain: f64,
+    pub bow: f64,
+    pub cos: f64,
+    pub sin: f64,
+}
+
+/// Fraction bits of the coordinates that `straighten` samples at.
+const FINE_BITS: i32 = 10;
+const FINE_MASK: i32 = (1 << FINE_BITS) - 1;
+
+/// One output row's source coordinates: whole pixels, and fractions in steps of 1 / 2^FINE_BITS.
+struct FineRow {
+    x: Vec<i32>,
+    y: Vec<i32>,
+    fx: Vec<i32>,
+    fy: Vec<i32>,
+}
+
+/// The whole pixel at or left of `v`, and the step past it.
+#[inline(always)]
+fn split_fine(v: f64) -> (i32, i32) {
+    const MAGIC: f64 = 6755399441055744.0;
+    // `round_i32` with all the bits: the steps of a wide frame do not fit an i32.
+    let steps = v.clamp(-FAR, FAR) * (1 << FINE_BITS) as f64;
+    let n = ((steps + MAGIC).to_bits() as i64).wrapping_sub(MAGIC.to_bits() as i64);
+    ((n >> FINE_BITS) as i32, n as i32 & FINE_MASK)
+}
+
+#[multiversion(targets(
+    "x86_64+avx512f+avx512bw+avx512vl+avx512dq",
+    "x86_64+avx2+fma",
+    "aarch64+neon"
+))]
+fn straighten_coords(
+    map: &Straighten,
+    (cx, cy): (f64, f64),
+    (x0, y): (f64, f64),
+    row: &mut FineRow,
+) {
+    let m = &map.plane;
+    let (bx, by, bw) = (m[1] * y + m[2], m[4] * y + m[5], m[7] * y + m[8]);
+    let whole = row.x.iter_mut().zip(&mut row.y);
+    let steps = row.fx.iter_mut().zip(&mut row.fy);
+    for (i, ((ix, iy), (fx, fy))) in whole.zip(steps).enumerate() {
+        let x = x0 + i as i32 as f64;
+        let den = 1.0 / (m[6] * x + bw);
+        let (px, py) = ((m[0] * x + bx) * den, (m[3] * x + by) * den);
+        let f = map.gain + map.bow * (px * px + py * py);
+        let (px, py) = (px * f, py * f);
+        (*ix, *fx) = split_fine(px * map.cos - py * map.sin + cx);
+        (*iy, *fy) = split_fine(px * map.sin + py * map.cos + cy);
+    }
+}
+
+/// A pixel of up to four channels, one per lane.
+type Lanes = [f32; 4];
+
+type FineTable = [Lanes; 1 << FINE_BITS];
+
+/// OpenCV's bicubic weights (A = -0.75) of the four samples about each step.
+static FINE_WEIGHTS: FineTable = {
+    let mut tab = [[0.0; 4]; 1 << FINE_BITS];
+    let mut i = 0;
+    while i < tab.len() {
+        let t = i as f32 / (1 << FINE_BITS) as f32;
+        tab[i] = [
+            ((-0.75 * t + 1.5) * t - 0.75) * t,
+            (1.25 * t - 2.25) * t * t + 1.0,
+            ((-1.25 * t + 1.5) * t + 0.75) * t,
+            (0.75 * t - 0.75) * t * t,
+        ];
+        i += 1;
+    }
+    tab
+};
+
+#[inline(always)]
+fn weigh(p: [Lanes; 4], w: &Lanes) -> Lanes {
+    let mut v: Lanes = std::array::from_fn(|k| p[0][k] * w[0]);
+    for i in 1..4 {
+        v = std::array::from_fn(|k| p[i][k].mul_add(w[i], v[k]));
+    }
+    v
+}
+
+#[inline(always)]
+fn pick(a: Lanes, b: Lanes, first: impl Fn(f32, f32) -> bool) -> Lanes {
+    std::array::from_fn(|k| if first(a[k], b[k]) { a[k] } else { b[k] })
+}
+
+/// Bicubic of the 4x4 pixels `p`, held to the range of the middle four: next to a small bright or dark spot
+/// the kernel's lobes reach past the film's own values, and below zero.
+#[inline(always)]
+fn sharp(p: [[Lanes; 4]; 4], fx: i32, fy: i32) -> Lanes {
+    let wx = &FINE_WEIGHTS[(fx & FINE_MASK) as usize];
+    let wy = &FINE_WEIGHTS[(fy & FINE_MASK) as usize];
+    let v = weigh(
+        [
+            weigh(p[0], wx),
+            weigh(p[1], wx),
+            weigh(p[2], wx),
+            weigh(p[3], wx),
+        ],
+        wy,
+    );
+    let (less, more) = (|a, b| a < b, |a, b| a > b);
+    let lo = pick(
+        pick(p[1][1], p[1][2], less),
+        pick(p[2][1], p[2][2], less),
+        less,
+    );
+    let hi = pick(
+        pick(p[1][1], p[1][2], more),
+        pick(p[2][1], p[2][2], more),
+        more,
+    );
+    pick(pick(v, hi, less), lo, more)
+}
+
+/// `CN` is the channel count, or 0 for one known only at run time.
+#[multiversion(targets(
+    "x86_64+avx512f+avx512bw+avx512vl+avx512dq",
+    "x86_64+avx2+fma",
+    "aarch64+neon"
+))]
+fn straighten_row<const CN: usize>(src: &Image, row: &FineRow, out: &mut [f32]) {
+    let cn = if CN == 0 { src.cn } else { CN };
+    let (stride, s) = (src.w * cn, src.data);
+    // An RGB pixel loads the sample after it too, so the last column stays out.
+    let (in_w, in_h) = (
+        (src.w as u32).saturating_sub(4),
+        (src.h as u32).saturating_sub(3),
+    );
+    let whole = row.x.iter().zip(&row.y);
+    let steps = row.fx.iter().zip(&row.fy);
+    for (o, ((&ix, &iy), (&fx, &fy))) in out.chunks_exact_mut(cn).zip(whole.zip(steps)) {
+        let (x, y) = (ix - 1, iy - 1);
+        let v = if CN == 3 && (x as u32) < in_w && (y as u32) < in_h {
+            let window = &s[y as usize * stride + x as usize * 3..][..3 * stride + 13];
+            let line = |i: usize| -> [Lanes; 4] {
+                let l: &[f32; 13] = window[i * stride..].first_chunk().unwrap();
+                std::array::from_fn(|j| std::array::from_fn(|k| l[j * 3 + k]))
+            };
+            sharp([line(0), line(1), line(2), line(3)], fx, fy)
+        } else {
+            let at = |v: i32, n: usize| v.clamp(0, n as i32 - 1) as usize;
+            let pixel = |i: usize, j: usize| -> Lanes {
+                let (yy, xx) = (at(y + i as i32, src.h), at(x + j as i32, src.w));
+                let p = &s[yy * stride + xx * cn..][..cn];
+                std::array::from_fn(|k| if k < cn { p[k] } else { 0.0 })
+            };
+            let p = std::array::from_fn(|i| std::array::from_fn(|j| pixel(i, j)));
+            sharp(p, fx, fy)
+        };
+        o.copy_from_slice(&v[..cn]);
+    }
+}
+
+/// The part of the straightened frame from (x0, y0), `dw` wide, by the bicubic of `sharp` with replicated
+/// edges. A pixel has the same bits in every part. For up to four channels.
+pub fn straighten(
+    src: &Image,
+    map: &Straighten,
+    (x0, y0): (usize, usize),
+    dw: usize,
+    out: &mut [f32],
+) {
+    assert!(src.cn <= 4 && src.first == 0);
+    let center = ((src.w as f64 - 1.0) * 0.5, (src.h as f64 - 1.0) * 0.5);
+    let row = || FineRow {
+        x: vec![0; dw],
+        y: vec![0; dw],
+        fx: vec![0; dw],
+        fy: vec![0; dw],
+    };
+    out.par_chunks_mut(dw * src.cn)
+        .enumerate()
+        .for_each_init(row, |row, (y, line)| {
+            straighten_coords(map, center, (x0 as f64, (y0 + y) as f64), row);
+            if src.cn == 3 {
+                straighten_row::<3>(src, row, line);
+            } else {
+                straighten_row::<0>(src, row, line);
+            }
+        });
 }
 
 /// `cv2.getRotationMatrix2D(center, angle, scale)`: the 2x3 matrix that turns about `center`
@@ -821,6 +1053,74 @@ mod tests {
             &mut out,
         );
         assert_eq!(out, [1.0, 2.0, 3.0]);
+    }
+
+    const UPRIGHT: Straighten = Straighten {
+        plane: [1.0, 0.0, -6.0, 0.0, 1.0, -4.0, 0.0, 0.0, 1.0],
+        gain: 1.0,
+        bow: 0.0,
+        cos: 1.0,
+        sin: 0.0,
+    };
+
+    #[test]
+    fn straighten_without_a_turn_copies() {
+        let data = ramp(9, 13, 3);
+        let src = Image {
+            data: &data,
+            first: 0,
+            h: 9,
+            w: 13,
+            cn: 3,
+        };
+        let mut out = vec![0.0; data.len()];
+        straighten(&src, &UPRIGHT, (0, 0), 13, &mut out);
+        assert_eq!(out, data);
+    }
+
+    #[test]
+    fn a_part_of_the_straightened_frame_has_its_bits() {
+        let data = ramp(9, 13, 3);
+        let src = Image {
+            data: &data,
+            first: 0,
+            h: 9,
+            w: 13,
+            cn: 3,
+        };
+        let (sin, cos) = 0.3f64.sin_cos();
+        let map = Straighten {
+            bow: 1e-3,
+            cos,
+            sin,
+            ..UPRIGHT
+        };
+        let mut whole = vec![0.0; data.len()];
+        straighten(&src, &map, (0, 0), 13, &mut whole);
+        let mut part = vec![0.0; 5 * 4 * 3];
+        straighten(&src, &map, (6, 3), 5, &mut part);
+        for y in 0..4 {
+            let at = ((3 + y) * 13 + 6) * 3;
+            assert_eq!(part[y * 15..][..15], whole[at..at + 15]);
+        }
+    }
+
+    #[test]
+    fn split_fine_floors() {
+        assert_eq!(split_fine(2.0), (2, 0));
+        assert_eq!(split_fine(-0.25), (-1, 768));
+        assert_eq!(split_fine(3_000_000.5), (3_000_000, 512));
+        assert_eq!(split_fine(-1e300).0, -FAR as i32);
+    }
+
+    #[test]
+    fn fine_weights_are_the_tables() {
+        for (i, w) in cubic_table().iter().take(1 << BITS).enumerate() {
+            let fine = FINE_WEIGHTS[i << (FINE_BITS - BITS)];
+            for (a, b) in fine.iter().zip(&w[4..8]) {
+                assert!((a - b).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]

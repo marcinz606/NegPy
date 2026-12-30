@@ -100,31 +100,81 @@ pub fn resize_area(
             scale_y.round() as usize,
         );
     }
-    let xtab = area_tab(w, dw, scale_x);
-    let ytab = area_tab(h, dh, scale_y);
-    let dwidth = dw * cn;
-    let mut dst = vec![0f32; dh * dwidth];
-
-    // Each destination pixel's taps are consecutive in its table, so rows (and pixels) are
-    // independent and one accumulator per pixel keeps OpenCV's order: ((0 + s0*a0) + s1*a1) ...
-    let xspans = spans(&xtab, dw);
-    let yspans = spans(&ytab, dh);
-
-    dst.par_chunks_mut(dwidth)
+    let taps = AreaTaps::new((h, w), (dh, dw));
+    let mut dst = vec![0f32; dh * dw * cn];
+    dst.par_chunks_mut(dw * cn)
         .enumerate()
         .for_each(|(dy, out)| {
-            let mut first = true;
-            for t in &ytab[yspans[dy]..yspans[dy + 1]] {
+            for (i, t) in taps.rows(dy).iter().enumerate() {
                 let row = &src[t.si * w * cn..(t.si + 1) * w * cn];
-                match cn {
-                    1 => accumulate::<1>(row, &xtab, &xspans, t.alpha, first, out),
-                    3 => accumulate::<3>(row, &xtab, &xspans, t.alpha, first, out),
-                    _ => accumulate_any(row, cn, &xtab, &xspans, t.alpha, first, out),
-                }
-                first = false;
+                taps.add(row, cn, t.alpha, i == 0, out);
             }
         });
     Some(dst)
+}
+
+/// `resize_area` of an image whose rows `row(y, scratch, out)` writes when they are read, a few of them
+/// twice. None where `resize_area` takes another path than the area table.
+pub fn resize_area_rows<T: Default>(
+    (h, w, cn): (usize, usize, usize),
+    (dh, dw): (usize, usize),
+    row: impl Fn(usize, &mut T, &mut [f32]) + Sync,
+) -> Option<Vec<f32>> {
+    if dh == 0 || dw == 0 || cn == 0 || dh > h || dw > w || (dh, dw) == (h, w) {
+        return None;
+    }
+    if whole_ratio(h, dh).is_some() && whole_ratio(w, dw).is_some() {
+        return None;
+    }
+    let taps = AreaTaps::new((h, w), (dh, dw));
+    let mut dst = vec![0f32; dh * dw * cn];
+    dst.par_chunks_mut(dw * cn).enumerate().for_each_init(
+        || (T::default(), vec![0f32; w * cn]),
+        |(scratch, buf), (dy, out)| {
+            for (i, t) in taps.rows(dy).iter().enumerate() {
+                row(t.si, scratch, buf);
+                taps.add(buf, cn, t.alpha, i == 0, out);
+            }
+        },
+    );
+    Some(dst)
+}
+
+/// The area tables of both axes. Each destination pixel's taps are consecutive in its table, so rows (and
+/// pixels) are independent and one accumulator per pixel keeps OpenCV's order: ((0 + s0*a0) + s1*a1) ...
+struct AreaTaps {
+    xtab: Vec<Tap>,
+    ytab: Vec<Tap>,
+    xspans: Vec<usize>,
+    yspans: Vec<usize>,
+}
+
+impl AreaTaps {
+    fn new((h, w): (usize, usize), (dh, dw): (usize, usize)) -> Self {
+        let xtab = area_tab(w, dw, 1.0 / (dw as f64 / w as f64));
+        let ytab = area_tab(h, dh, 1.0 / (dh as f64 / h as f64));
+        let (xspans, yspans) = (spans(&xtab, dw), spans(&ytab, dh));
+        AreaTaps {
+            xtab,
+            ytab,
+            xspans,
+            yspans,
+        }
+    }
+
+    /// The source rows of destination row `dy`.
+    fn rows(&self, dy: usize) -> &[Tap] {
+        &self.ytab[self.yspans[dy]..self.yspans[dy + 1]]
+    }
+
+    fn add(&self, row: &[f32], cn: usize, beta: f32, first: bool, out: &mut [f32]) {
+        let (xtab, xspans) = (&self.xtab, &self.xspans);
+        match cn {
+            1 => accumulate::<1>(row, xtab, xspans, beta, first, out),
+            3 => accumulate::<3>(row, xtab, xspans, beta, first, out),
+            _ => accumulate_any(row, cn, xtab, xspans, beta, first, out),
+        }
+    }
 }
 
 /// `cv2.resize(src, (dw, dh), interpolation=cv2.INTER_NEAREST)`: each output pixel copies the

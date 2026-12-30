@@ -5,12 +5,13 @@ import numpy as np
 
 from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R, ImageBuffer
 from negpy.features.exposure.bw_filter import collapse_matrix
-from negpy.features.geometry.logic import AUTOCROP_DETECT_RES, _normalize_detection_input
+from negpy.features.geometry.logic import AUTOCROP_DETECT_RES, _normalize_detection_input, is_warped, warp_for_meters
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.image.logic import apply_geometry_orientation, percentile_from_sorted
 from negpy.kernel.image.validation import ensure_image
 
 if TYPE_CHECKING:
+    from negpy.features.geometry.models import GeometryConfig
     from negpy.features.process.models import ProcessConfig
 
 # Bump in any change that alters the bounds a frame measures for unchanged settings. Saved
@@ -67,13 +68,17 @@ def resolve_analysis_region(
     return active_roi, analysis_buffer
 
 
-def downsample_for_meters(img: ImageBuffer, max_size: Optional[int]) -> ImageBuffer:
-    """*img* at most *max_size* on its long edge (None keeps it), so a full-size render meters what the preview does."""
+def downsample_for_meters(img: ImageBuffer, max_size: Optional[int], geometry: Optional["GeometryConfig"] = None) -> ImageBuffer:
+    """*img* at most *max_size* on its long edge (None keeps it), so a full-size render meters what the preview does.
+    With *geometry*, *img* is the oriented photo, and is straightened first (`warp_for_meters`)."""
     h, w = img.shape[:2]
-    if max_size is None or max(h, w) <= max_size:
-        return img
-    scale = max_size / max(h, w)
-    return negpy_core.resize_area(np.ascontiguousarray(img, dtype=np.float32), (int(w * scale), int(h * scale)))
+    size = (w, h)
+    if max_size is not None and max(h, w) > max_size:
+        scale = max_size / max(h, w)
+        size = (int(w * scale), int(h * scale))
+    if geometry is not None and is_warped(geometry):
+        return warp_for_meters(img, geometry, size)
+    return img if size == (w, h) else negpy_core.resize_area(np.ascontiguousarray(img, dtype=np.float32), size)
 
 
 def roi_on(roi: Optional[tuple[int, int, int, int]], shape: tuple[int, ...], small: tuple[int, ...]) -> Optional[tuple[int, int, int, int]]:

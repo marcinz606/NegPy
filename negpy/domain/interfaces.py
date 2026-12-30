@@ -44,6 +44,8 @@ class PipelineContext:
     # Whether the render stores the slide meter grid in the density channels (`transfer_grid`).
     # Only Fade Estimate reads it, and it can cost a second pass over the frame.
     wants_fade_grid: bool = False
+    # The frame the meters read, where the print's own is straightened by a sharper resample. None: they read the print's.
+    metered: Optional[ImageBuffer] = None
 
 
 class IImageSource(Protocol):

@@ -2561,7 +2561,8 @@ class TestLinearLensCorrection:
         rgb, ir, _, meta = _decode_linear(path, geometry, apply_lens=True)
 
         def engine(img: np.ndarray) -> np.ndarray:
-            return GeometryProcessor(geometry).process(img, PipelineContext(original_size=img.shape[:2], scale_factor=1.0))
+            context = PipelineContext(original_size=img.shape[:2], scale_factor=1.0)
+            return GeometryProcessor(geometry, sharp=True).process(img, context)
 
         np.testing.assert_array_equal(rgb, engine(plain))
         np.testing.assert_array_equal(ir, engine(plain_ir))

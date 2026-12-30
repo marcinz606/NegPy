@@ -3,7 +3,7 @@ struct GeometryUniforms {
     fine_rotation: f32, // degrees
     flip_h: i32,        // 0 or 1
     flip_v: i32,        // 0 or 1
-    distortion: vec4<f32>, // (k1, scale_to_fill, _, _) — radial lens correction
+    distortion: vec4<f32>, // (k1, scale_to_fill, warped, _) — radial lens correction, and 1 where a warp resamples the frame
     // Keystone inverse in [0,1] coords, rows packed as (h00,h01,h02,h10) and
     // (h11,h12,h20,h21); h22 is 1. Built by keystone_inverse_normalized on the CPU, so
     // the quad is never derived twice. All zeros = no keystone.
@@ -52,6 +52,40 @@ fn textureSampleBilinear(tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
     let v11 = safeLoad(tex, i11, dims);
     
     return v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11;
+}
+
+fn cubicWeights(t: f32) -> vec4<f32> {
+    return vec4<f32>(
+        ((-0.75 * t + 1.5) * t - 0.75) * t,
+        (1.25 * t - 2.25) * t * t + 1.0,
+        ((-1.25 * t + 1.5) * t + 0.75) * t,
+        (0.75 * t - 0.75) * t * t,
+    );
+}
+
+// Mirrors `straighten` in the core: bicubic, held to the range of the four pixels around the point.
+fn textureSampleSharp(tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(tex));
+    let pixel = uv * vec2<f32>(dims) - 0.5;
+    let base = floor(pixel);
+    let at = vec2<i32>(base);
+    let wx = cubicWeights(pixel.x - base.x);
+    let wy = cubicWeights(pixel.y - base.y);
+
+    let v00 = safeLoad(tex, at, dims);
+    let v10 = safeLoad(tex, at + vec2<i32>(1, 0), dims);
+    let v01 = safeLoad(tex, at + vec2<i32>(0, 1), dims);
+    let v11 = safeLoad(tex, at + vec2<i32>(1, 1), dims);
+    var sum = (v00 * wx.y + v10 * wx.z) * wy.y + (v01 * wx.y + v11 * wx.z) * wy.z;
+    for (var i = 0; i < 4; i++) {
+        let x = at.x + i - 1;
+        let y = at.y + i - 1;
+        sum += (safeLoad(tex, vec2<i32>(x, at.y - 1), dims) * wy.x + safeLoad(tex, vec2<i32>(x, at.y + 2), dims) * wy.w) * wx[i];
+        if (i == 1 || i == 2) {
+            sum += (safeLoad(tex, vec2<i32>(at.x - 1, y), dims) * wx.x + safeLoad(tex, vec2<i32>(at.x + 2, y), dims) * wx.w) * wy[i];
+        }
+    }
+    return clamp(sum, min(min(v00, v10), min(v01, v11)), max(max(v00, v10), max(v01, v11)));
 }
 
 @compute @workgroup_size(8, 8)
@@ -134,6 +168,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 5. Un-center and sample
     uv = uv + 0.5;
 
-    let color = textureSampleBilinear(input_tex, uv);
+    var color: vec4<f32>;
+    if (params.distortion.z != 0.0) {
+        color = textureSampleSharp(input_tex, uv);
+    } else {
+        color = textureSampleBilinear(input_tex, uv);
+    }
     textureStore(output_tex, coords, color);
 }

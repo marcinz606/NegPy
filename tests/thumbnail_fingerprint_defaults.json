@@ -122,6 +122,7 @@
    "chroma_denoise": "2.5",
    "clahe_strength": "0.0",
    "glow_amount": "0.0",
+   "grain_reduction": "0.0",
    "halation_strength": "0.0",
    "saturation": "1.0",
    "sharpen": "0.25",
@@ -227,5 +228,5 @@
    "vanadium_strength": "0.0"
   }
  },
- "render_version": 51
+ "render_version": 52
 }
