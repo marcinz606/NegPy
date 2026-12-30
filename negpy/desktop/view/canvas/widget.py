@@ -8,6 +8,7 @@ from PyQt6.QtGui import QCursor, QImage, QMouseEvent, QNativeGestureEvent, QPain
 from PyQt6.QtCore import QEvent, QRectF, QSize, pyqtSignal, Qt, QPointF
 from negpy.desktop.session import ToolMode, AppState
 from negpy.desktop.view.canvas.film_view import FilmView
+from negpy.desktop.view.canvas.picture_place import PicturePlace
 from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
 from negpy.desktop.view.canvas.hud import CanvasHud
 from negpy.desktop.view.canvas.analysis_plate import AnalysisPlate
@@ -821,12 +822,14 @@ class ImageCanvas(QWidget):
         monitor_icc_bytes: Optional[bytes] = None,
         proof: Optional[tuple] = None,
         film: Optional[FilmView] = None,
+        place: Optional[PicturePlace] = None,
     ) -> None:
         """
         Switches between CPU and GPU rendering paths.
 
         ``monitor_icc_bytes`` and ``proof`` describe the working→display transform for
         this buffer; both paths apply the identical LUT, the GPU one in its shader.
+        ``place`` is where a soft picture goes until the sharp one lands.
         """
         self._last_buffer = buffer
         self._last_content_rect = content_rect
@@ -836,6 +839,7 @@ class ImageCanvas(QWidget):
         film = film if on_gpu else None
         swapped = self._swaps_layout(film)
         self._set_film(film)
+        self.gpu_widget.place = self.overlay.place = place if on_gpu else None
         if on_gpu:
             # A shown canvas paints its last bitmap first, which must not be another photo's.
             photo = self.state.current_file_hash

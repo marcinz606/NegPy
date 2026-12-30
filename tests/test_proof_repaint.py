@@ -249,6 +249,7 @@ class TestMainWindowRepaint(unittest.TestCase):
             _export_size_shape=None,
             _refresh_image_info=MagicMock(),
             _shown_rotation=lambda *_a: (None, (0.5, 0.5)),
+            _sharp_place=lambda *_a: None,
         )
         window._on_image_updated = types.MethodType(MainWindow._on_image_updated, window)
         return window

@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import negpy_core
 import numpy as np
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QCursor,
@@ -34,6 +34,7 @@ from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import RETOUCH_TOOLS, UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
 from negpy.desktop.settings_catalog import setting_moves
 from negpy.desktop.view.canvas.film_view import FilmView, NormRect
+from negpy.desktop.view.canvas.picture_place import PicturePlace
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
 from negpy.desktop.view.canvas.navigator import visible_part
 from negpy.desktop.view.canvas.proof_view import ProofView
@@ -547,6 +548,7 @@ class CanvasOverlay(QWidget):
         self.state = state
         self._qimage: Optional[QImage] = None
         self._current_size: Optional[Tuple[int, int]] = None
+        self.place: Optional[PicturePlace] = None  # of a soft picture
         self._content_rect: Optional[Tuple[int, int, int, int]] = None
         # Set while the canvas shows the whole film, turned.
         self.film: Optional[FilmView] = None
@@ -1082,6 +1084,7 @@ class CanvasOverlay(QWidget):
                 self.update()
             return
         self._display_rotation = (self._display_rotation + turns) % 4
+        self.place = None
         if self._content_rect is not None:
             self._content_rect = turn_pixel_rect(self._content_rect, cur_w, cur_h, turns)
         if self._qimage is not None:
@@ -1117,6 +1120,7 @@ class CanvasOverlay(QWidget):
                 self._clear_display_caches_after_transform()
                 self.update()
             return
+        self.place = None
         if self._content_rect is not None:
             self._content_rect = flip_pixel_rect(self._content_rect, cur_w, cur_h, horizontal)
         if self._qimage is not None:
@@ -1234,7 +1238,7 @@ class CanvasOverlay(QWidget):
         if self._qimage:
             size = self._qimage.size()
         elif self._current_size:
-            size = QSize(self._current_size[0], self._current_size[1])
+            size = QSizeF(*(self._current_size if self.place is None else self.place.size))
 
         if size is None or size.isNull():
             self._view_rect = self._pin_rect = QRectF()
@@ -3161,10 +3165,14 @@ class CanvasOverlay(QWidget):
 
     def _content_view_rect(self) -> QRectF:
         """Screen rect of the image content inside the (possibly padded) view."""
-        if self._content_rect is None or self._view_rect.isEmpty() or not self._current_size:
+        if self._view_rect.isEmpty() or not self._current_size:
             return self._view_rect
-        dw, dh = self._current_size
-        off_x, off_y, cw, ch = self._content_rect
+        if self.place is not None and self.film is None:
+            (dw, dh), (off_x, off_y, cw, ch) = self.place.size, self.place.crop
+        elif self._content_rect is not None:
+            (dw, dh), (off_x, off_y, cw, ch) = self._current_size, self._content_rect
+        else:
+            return self._view_rect
         if cw <= 0 or ch <= 0 or (off_x, off_y, cw, ch) == (0, 0, dw, dh):
             return self._view_rect
         sx, sy = self._view_rect.width() / dw, self._view_rect.height() / dh
