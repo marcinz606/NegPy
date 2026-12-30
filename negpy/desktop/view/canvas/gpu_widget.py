@@ -10,6 +10,7 @@ from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QPalette
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 from negpy.desktop.view.canvas.film_view import FilmView
+from negpy.desktop.view.canvas.picture_place import PicturePlace
 from negpy.desktop.view.styles.theme import THEME
 from rendercanvas.pyqt6 import RenderCanvas
 from rendercanvas.qt import BITMAP_FORMAT_MAP
@@ -26,7 +27,7 @@ logger = get_logger(__name__)
 # The canvas draws opaque pixels only. With an alpha channel, Qt blends each one instead of copying it.
 BITMAP_FORMAT_MAP["rgba-u8"] = QImage.Format.Format_RGBX8888
 
-_UNIFORM_FLOATS = 56
+_UNIFORM_FLOATS = 64
 
 
 class GPUCanvasWidget(QWidget):
@@ -52,6 +53,7 @@ class GPUCanvasWidget(QWidget):
         self.uniform_buffer: Optional[Any] = None
         self.image_size: Tuple[int, int] = (1, 1)
         self.after_content_rect: Optional[Tuple[int, int, int, int]] = None
+        self.place: Optional[PicturePlace] = None  # of a soft picture
         self.before_texture_view: Optional[Any] = None
         self.before_image_size: Tuple[int, int] = (1, 1)
         self.before_content_rect: Optional[Tuple[int, int, int, int]] = None
@@ -340,6 +342,7 @@ class GPUCanvasWidget(QWidget):
         turns = direction % 4
         if not turns:
             return
+        self.place = None
         if self.display_flip_h:
             self.display_rotation = (self.display_rotation - turns) % 4
         else:
@@ -348,6 +351,7 @@ class GPUCanvasWidget(QWidget):
             self.canvas.request_draw(self._draw_frame)
 
     def flip_display(self, horizontal: bool) -> None:
+        self.place = None
         if not horizontal:
             self.display_rotation = (self.display_rotation + 2) % 4
         self.display_flip_h = not self.display_flip_h
@@ -468,7 +472,9 @@ class GPUCanvasWidget(QWidget):
             bg: vec4<f32>,             // around the film the display color, around the crop the paper before the LUT
             vignette: vec4<f32>,       // of a film, x: stops of the encoded color (0: off), y: size, z: roundness
             vignette_at: vec4<f32>,    // (x, y, w, h) of the crop on the quad
-            vignette_px: vec4<f32>     // xy: the crop's size in pixels
+            vignette_px: vec4<f32>,    // xy: the crop's size in pixels
+            own_content: vec4<f32>,    // after_content as tex has it, for a soft picture in the place of the sharp one
+            place: vec4<f32>           // after_content in the 0..1 coordinates of own_content, 0 for none
         };
         @group(0) @binding(1) var<uniform> params: RenderUniforms;
 
@@ -622,6 +628,22 @@ class GPUCanvasWidget(QWidget):
             return exp2(-params.vignette.x * 0.5 * (1.0 - cos(t * 3.14159265)));
         }
 
+        // The point of tex to show at uv. The border stays a border, whichever of the two photo rects is the larger.
+        fn placed(uv: vec2<f32>) -> vec2<f32> {
+            if (params.place.z == 0.0) {
+                return uv;
+            }
+            let start = params.after_content.xy;
+            let end = start + params.after_content.zw;
+            let own = params.own_content;
+            let half_texel = 0.5 / (own.zw * vec2<f32>(image_dims(false)));
+            let at = params.place.xy + (uv - start) / params.after_content.zw * params.place.zw;
+            let photo = own.xy + clamp(at, half_texel, 1.0 - half_texel) * own.zw;
+            let before = uv * own.xy / max(start, vec2<f32>(1e-6));
+            let past = 1.0 - (1.0 - uv) * (1.0 - own.xy - own.zw) / max(1.0 - end, vec2<f32>(1e-6));
+            return select(select(photo, before, uv < start), past, uv > end);
+        }
+
         @fragment
         fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let on_film = params.film_x.w > 0.5;
@@ -668,7 +690,7 @@ class GPUCanvasWidget(QWidget):
                 let s = sin(params.turn.x);
                 let d = (in.uv - params.turn.yz) * size;
                 let turned = params.turn.yz + vec2<f32>(c * d.x - s * d.y, s * d.x + c * d.y) / size;
-                var uv = select(in.uv, turned, params.turn.x != 0.0);
+                var uv = placed(select(in.uv, turned, params.turn.x != 0.0));
                 if (on_film) {
                     uv = film_uv;
                 }
@@ -809,8 +831,13 @@ class GPUCanvasWidget(QWidget):
             rot = self.display_rotation % 4
             flip_h = self.display_flip_h
             orient = float(rot + (4 if flip_h else 0))
-            geom_size = self.before_image_size if use_before_geom else self.image_size
+            geom_size = texture_size = self.before_image_size if use_before_geom else self.image_size
             geom_rect = self.before_content_rect if use_before_geom else self.after_content_rect
+            place = self.place if self.film is None and not use_before_geom else None
+            own, part = (0.0,) * 4, (0.0,) * 4
+            if place is not None:
+                own, part = self._norm_rect(geom_rect, geom_size), place.part
+                geom_size, geom_rect = place.size, place.rect
             raw_iw, raw_ih = float(max(1, geom_size[0])), float(max(1, geom_size[1]))
             iw, ih = (raw_ih, raw_iw) if rot % 2 == 1 else (raw_iw, raw_ih)
             fw, fh, fx, fy, pw, ph = (iw, ih, 0.0, 0.0, iw, ih)
@@ -883,7 +910,7 @@ class GPUCanvasWidget(QWidget):
                     bw,
                     bh,
                     orient,
-                    float(geom_size[0]) if frame else 0.0,
+                    float(texture_size[0]) if frame else 0.0,
                     float(self.before_image_size[0]) if before_frame else 0.0,
                     0.0,
                     self._turn(),
@@ -893,6 +920,8 @@ class GPUCanvasWidget(QWidget):
                     *around,
                     1.0,
                     *vignette,
+                    *own,
+                    *part,
                 ),
             )
 

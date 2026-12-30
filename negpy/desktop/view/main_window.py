@@ -27,6 +27,7 @@ from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
+from negpy.desktop.view.canvas.picture_place import PicturePlace, sharp_place
 from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, INFO_OFF, frame_info, frame_position
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
@@ -1113,6 +1114,7 @@ class MainWindow(QMainWindow):
             monitor_icc_bytes=monitor_bytes,
             proof=proof,
             film=film,
+            place=self._sharp_place(buffer, content_rect) if film is None else None,
         )
         # An export frame of a new size opens at 100%: Export Size is for judging pixels. An edit
         # that keeps the size keeps the zoom and pan.
@@ -1232,6 +1234,16 @@ class MainWindow(QMainWindow):
         film = self._film_now() if shown("rotation_view") else self._print_now()
         if film is not None and not (ahead and film.same_as(self.canvas.film)):
             self.canvas.show_film(film)
+
+    def _sharp_place(self, buffer, content_rect) -> Optional[PicturePlace]:
+        """Where a soft picture goes so that nothing moves when the sharp one lands, or None for any other picture."""
+        shown, raw, proxy = self.state.canvas_value, self.state.preview_raw, self.state.preview_proxy
+        identity = shown("render_identity")
+        if not shown("interactive") or not identity or raw is None or proxy is None or not hasattr(buffer, "width"):
+            return None
+        soft, sharp = ((source.shape, self.controller.preview_long_edge(source)) for source in (proxy, raw))
+        size = (buffer.width, buffer.height)
+        return sharp_place(identity[1], soft, sharp, (size, tuple(content_rect or (0, 0, *size))))
 
     def _shown_rotation(self, buffer, content_rect):
         """Fine Rotation of these pixels and the point the print turns about until the whole film arrives, or None
