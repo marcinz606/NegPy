@@ -886,7 +886,7 @@ NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic
 
 **Plustek**: the OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 and 7600i v2 work; for other models, try SANE. The 135i scans the frames of its holder. After an eject, pull the holder out and insert it again before the next scan. On Windows, set up the USB driver first ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: needs no SANE. On Linux, USB needs a udev rule for vendor `04b0`.
 
-**CanoScan 9000F** and 9000F Mark II (SANE): put the film in its holder and press **Scan**. NegPy finds every frame and scans it. The strips count from the left, each from the top.
+**CanoScan 9000F** and 9000F Mark II (SANE): put the film in its holder and press **Scan**. NegPy finds every frame and scans it. The strips count from the left, each from the top. Color negatives and slides can share the holder.
 
 <!-- panel:scan_quality -->
 ### Film & Quality

@@ -617,7 +617,7 @@ NegPy 还会在你首次载入每张新照片时把它转正一次。NegPy 会�
 - **扫描仪**：专用胶片扫描仪选**胶片扫描仪**（设备、胶片与质量、取景卡片），翻拍架上的相机选**相机**（相机和预设卡片）。
 - **扫描**：开始扫描，运行时变为**停止**。旁边或下方的文字显示本次扫描的内容，随后显示进度。使用相机时，还会说明还缺什么。
 
-<!-- panel:scan_device src:d8fb4e90 -->
+<!-- panel:scan_device src:2b806612 -->
 ## 设备
 
 - **后端**：**SANE**（Linux 和 macOS）、**Nikon Coolscan (nkscan)** 或 **pyOpticfilm (Plustek)**。控件随扫描仪报告的功能变化。
@@ -630,7 +630,7 @@ NegPy 还会在你首次载入每张新照片时把它转正一次。NegPy 会�
 
 **Plustek**：支持 OpticFilm 8200i SE、8200i、8100 V2、8300i SE、135i、7600i v1 和 7600i v2；其他型号可试用 SANE。135i 扫描片夹中的各画幅。弹出片夹后，请先将其拔出并重新插入，再进行下一次扫描。在 Windows 上请先设置 USB 驱动（[PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)）。**Coolscan**：不需要 SANE。在 Linux 上 USB 需要为厂商 `04b0` 添加 udev 规则。
 
-**CanoScan 9000F** 和 9000F Mark II（SANE）：将胶片放入片夹，然后按**扫描**。NegPy 会找到每个画幅并进行扫描。片条从左侧开始计数，每条从上到下。
+**CanoScan 9000F** 和 9000F Mark II（SANE）：将胶片放入片夹，然后按**扫描**。NegPy 会找到每个画幅并进行扫描。片条从左侧开始计数，每条从上到下。彩色负片和幻灯片可以放在同一个片夹中。
 
 <!-- panel:scan_quality src:19166f73 -->
 ## 胶片与质量

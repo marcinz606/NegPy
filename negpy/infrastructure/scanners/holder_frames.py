@@ -3,7 +3,8 @@
 
 The holder is opaque, an empty window shows the bare light, and film lies between the two.
 A rebate is the unexposed film between two frames: the brightest film on a negative, the
-darkest on a slide.
+darkest on a slide. One slot can hold both, so each part of a strip follows its own film: the
+orange mask marks a color negative, and dark rebates mark a slide.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import numpy as np
 _SKIP_TOP_MM = 8.0  # the calibration slot of the holder
 _MIN_WINDOW_MM = 20.0  # smaller openings are marks and guide slots
 _WINDOW_LIT = 0.08  # of the light, for the bright rows or columns of a window
-_ROW_LIT = 0.03
+_ROW_LIT = 0.012  # above the bare holder and below the darkest slide
 _BRIDGE_MM = 6.0  # dark rows inside one strip; the bars between mounted slides are wider
 _EMPTY = 0.8  # of the light in every channel: no film
 _EMPTY_MIN_MM = 1.0
@@ -27,6 +28,11 @@ _FRAME_35_MM = 35.6  # the shortest common 35mm gate; the edges are found after 
 _SEARCH_MM = 1.6  # how far a frame edge can be from the fit
 _FRAME_BONUS_MM = 4.0  # keeps a frame whose own content looks like rebate for half its length
 _MIN_FRAME_120_MM = 35.0
+_ORANGE = 0.45  # blue over red, both as a part of the light, below which film has the orange mask
+_ORANGE_MIN_MM = 37.0  # a shorter orange part between slides is one warm picture
+_SMOOTH_MM = 3.0
+_SLIDE_REBATE = (0.016, 0.033)  # the light through a slide rebate, from dense to faded film
+_REBATE_PROOF_MM = 1.0  # dark rebate that makes a strip a slide strip, whatever film the user set
 _MARGIN_MM = 0.5  # rebate kept at each end, so that Auto Crop sees the frame edge
 
 
@@ -64,20 +70,62 @@ def _bridged(runs: list[tuple[int, int]], gap: float) -> list[tuple[int, int]]:
     return out
 
 
-def _rebate(film: np.ndarray, *, positive: bool) -> np.ndarray:
-    """How much each row looks like rebate, 0..1. A rebate is uniform across the film, so one
-    dense or clear part of the picture is enough to rule a row out."""
-    if positive:
-        return np.clip((0.05 - np.percentile(film, 90, axis=1)) / 0.03, 0.0, 1.0)
-    low = np.percentile(film, 10, axis=1)
+def _bright_rebate(red: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """How much each of `rows` looks like the rebate of a negative, 0..1. A rebate is uniform across
+    the film, so one dense part of the picture is enough to rule a row out."""
+    out = np.zeros(len(red))
+    if not rows.any():
+        return out
+    low = np.percentile(red[rows], 10, axis=1)
     base = float(np.percentile(low, 98))
-    if base <= 0:
-        return np.zeros(len(low))
-    return np.clip((low / base - 0.6) / 0.3, 0.0, 1.0)
+    if base > 0:
+        out[rows] = np.clip((low / base - 0.6) / 0.3, 0.0, 1.0)
+    return out
 
 
-def _fit_35mm(rebate: np.ndarray, mm: float) -> list[tuple[int, int]]:
-    """The best set of fixed-length frames on one strip.
+def _dark_rebate(red: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """How much each of `rows` looks like the rebate of a slide, 0..1. A dark picture is close to it,
+    so the level comes from the darkest rows of the strip."""
+    out = np.zeros(len(red))
+    if not rows.any():
+        return out
+    high = np.percentile(red[rows], 90, axis=1)
+    base = float(np.clip(np.percentile(high, 2), *_SLIDE_REBATE))
+    out[rows] = np.clip((1.5 - high / base) / 0.35, 0.0, 1.0)
+    return out
+
+
+def _orange_rows(strip: np.ndarray, mm: float) -> np.ndarray:
+    """The rows of `strip` that are color negative film, by its orange mask."""
+    red, blue = (np.percentile(strip[:, :, channel], 90, axis=1) for channel in (0, 2))
+    orange = blue < _ORANGE * red
+    half = int(round(_SMOOTH_MM * mm / 2))
+    share = np.convolve(np.pad(orange.astype(np.float32), half, mode="edge"), np.ones(2 * half + 1), "valid")
+    orange = share > half
+    if not orange.all():
+        for start, stop in _runs(orange):
+            if stop - start < _ORANGE_MIN_MM * mm:
+                orange[start:stop] = False
+    return orange
+
+
+def _rebates(strip: np.ndarray, mm: float, *, positive: bool) -> list[np.ndarray]:
+    """The rebate of each row, for every film the strip can be. The likely one comes first.
+
+    Without the orange mask, a black-and-white negative and a slide differ in their rebates only.
+    """
+    red = strip[:, :, 0]
+    orange = _orange_rows(strip, mm)
+    masked = _bright_rebate(red, orange)
+    slide = _dark_rebate(red, ~orange)
+    if positive or orange.all():
+        return [masked + slide]
+    negative = masked + _bright_rebate(red, ~orange)
+    return [negative, masked + slide] if float(slide.sum()) >= _REBATE_PROOF_MM * mm else [negative]
+
+
+def _fit_35mm(rebate: np.ndarray, mm: float) -> tuple[float, list[tuple[int, int]]]:
+    """The best set of fixed-length frames on one strip, with how well it fits.
 
     Rows between frames should be rebate and rows inside should not, and the fit weighs the
     whole strip at once. A blank frame is all rebate, so the fit leaves it out.
@@ -87,7 +135,7 @@ def _fit_35mm(rebate: np.ndarray, mm: float) -> list[tuple[int, int]]:
     length = int(round(_FRAME_35_MM * mm))
     count = len(gain)
     if count < length:
-        return []
+        return 0.0, []
     total = np.concatenate(([0.0], np.cumsum(gain)))
     frame_gain = -(total[length:] - total[:-length]) + _FRAME_BONUS_MM * mm
     best = np.zeros(count + 1)
@@ -106,7 +154,13 @@ def _fit_35mm(rebate: np.ndarray, mm: float) -> list[tuple[int, int]]:
             row -= length
         else:
             row -= 1
-    return frames[::-1]
+    return float(best[count]), frames[::-1]
+
+
+def _frames_35mm(strip: np.ndarray, mm: float, *, positive: bool) -> list[tuple[int, int]]:
+    fits = [(*_fit_35mm(rebate, mm), rebate) for rebate in _rebates(strip, mm, positive=positive)]
+    _score, frames, rebate = max(fits, key=lambda fit: fit[0])
+    return [_to_edges(frame, rebate, mm) for frame in frames]
 
 
 def _to_edges(frame: tuple[int, int], rebate: np.ndarray, mm: float) -> tuple[int, int]:
@@ -120,9 +174,13 @@ def _to_edges(frame: tuple[int, int], rebate: np.ndarray, mm: float) -> tuple[in
     return top, bottom
 
 
-def _split_at_rebates(rebate: np.ndarray, mm: float) -> list[tuple[int, int]]:
-    """Frames of any length, for 120 film, where the camera sets the length."""
-    return [(a, b) for a, b in _bridged(_runs(rebate <= 0.5), 1.0 * mm) if b - a >= _MIN_FRAME_120_MM * mm]
+def _frames_120(strip: np.ndarray, mm: float, *, positive: bool) -> list[tuple[int, int]]:
+    """Frames of any length, because the camera sets the length on 120 film."""
+    cuts = [
+        [(a, b) for a, b in _bridged(_runs(rebate <= 0.5), 1.0 * mm) if b - a >= _MIN_FRAME_120_MM * mm]
+        for rebate in _rebates(strip, mm, positive=positive)
+    ]
+    return max(cuts, key=lambda frames: len(frames))
 
 
 def _film_segments(window: np.ndarray, mm: float) -> list[tuple[int, int]]:
@@ -138,7 +196,8 @@ def find_frames(scan: np.ndarray, dpi: int, *, positive: bool = False) -> list[F
     """Every frame in a scan of the whole holder: strip by strip from the left, each from the top.
 
     35mm strips and 120 strips are cut into frames. Any other window, such as a mounted slide,
-    is one frame.
+    is one frame. `positive` is the film the user set. It decides only where the strip does not show
+    what it is.
     """
     if scan.ndim != 3 or scan.shape[2] < 3:
         return []
@@ -167,12 +226,11 @@ def find_frames(scan: np.ndarray, dpi: int, *, positive: bool = False) -> list[F
                 first, last = y0 + a + trim, y0 + b - trim
                 if last - first < _MIN_WINDOW_MM * mm:
                     continue
-                strip = inner[first:last, :, 0]
+                strip = inner[first:last]
                 if _STRIP_35_MM[0] <= width <= _STRIP_35_MM[1]:
-                    rebate = _rebate(strip, positive=positive)
-                    found = [_to_edges(f, rebate, mm) for f in _fit_35mm(rebate, mm)]
+                    found = _frames_35mm(strip, mm, positive=positive)
                 elif _STRIP_120_MM[0] <= width <= _STRIP_120_MM[1]:
-                    found = _split_at_rebates(_rebate(strip, positive=positive), mm)
+                    found = _frames_120(strip, mm, positive=positive)
                 else:
                     found = [(0, last - first)]
                 margin = _MARGIN_MM * mm

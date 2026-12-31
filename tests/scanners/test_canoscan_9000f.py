@@ -114,6 +114,37 @@ def test_finds_slides_between_dark_rebates() -> None:
     _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI, positive=True), starts)
 
 
+@pytest.mark.parametrize("positive", [False, True])
+def test_one_slot_can_hold_a_negative_strip_and_a_slide_strip(positive: bool) -> None:
+    bed = _bed()
+    negatives, slides = [22.0, 60.0, 98.0], [138.0, 176.0]
+    x0, x1 = _STRIPS[0]
+    _strip(bed, _STRIPS[0], negatives, 135.5)
+    _fill(bed, x0, 135.5, x1, 214.0, 0.012)
+    for seed, y in enumerate(slides):
+        _picture(bed, x0, y, x1, y + 36.0, 0.6, seed)
+    _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI, positive=positive), negatives + slides)
+
+
+@pytest.mark.parametrize("positive", [False, True])
+def test_a_slide_strip_shows_its_film_even_with_a_dark_and_a_warm_picture(positive: bool) -> None:
+    bed = _bed()
+    starts = [23.0, 61.0, 99.0, 137.0]
+    x0, x1 = _STRIPS[1]
+    _fill(bed, x0, _STRIP_TOP, x1, _STRIP_BOTTOM, 1.0)
+    _fill(bed, x0, _STRIP_TOP, x1, 174.5, 0.016)
+    for seed, (y, level) in enumerate(zip(starts, (0.5, 0.034, (0.6, 0.25, 0.08), 0.5))):
+        _picture(bed, x0, y, x1, y + 36.0, level, seed)
+    _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI, positive=positive), starts)
+
+
+def test_a_black_and_white_strip_is_cut_as_a_negative() -> None:
+    bed = _bed()
+    starts = [22.0, 60.0, 98.0, 136.0]
+    _strip(bed, _STRIPS[0], starts, 173.5, base=0.6)
+    _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI), starts)
+
+
 def test_cuts_a_120_strip_at_its_rebates() -> None:
     bed = _bed()
     _fill(bed, 80, _STRIP_TOP, 137, _STRIP_BOTTOM, _BASE)
@@ -331,6 +362,44 @@ def test_window_and_offset_move_the_scan(rig) -> None:
     part = dev.passes[-1]
     assert part["br_x"] - part["tl_x"] == pytest.approx((whole["br_x"] - whole["tl_x"]) / 2, abs=0.05)
     assert part["br_y"] == pytest.approx(whole["br_y"] + 38.0 + 1.5, abs=0.6)
+
+
+def _lose_the_address(monkeypatch: pytest.MonkeyPatch, backend: SaneBackend) -> list[str]:
+    """The scanner opens again only after a new start of SANE."""
+    calls: list[str] = []
+    opened = backend._sane.open
+
+    def open_device(device_id: str):
+        if "init" not in calls:
+            raise RuntimeError("Invalid argument")
+        return opened(device_id)
+
+    monkeypatch.setattr(backend._sane, "open", open_device)
+    monkeypatch.setattr(backend._sane, "init", lambda: calls.append("init"))
+    monkeypatch.setattr(backend._sane, "exit", lambda: calls.append("exit"), raising=False)
+    return calls
+
+
+def test_a_scanner_that_lost_its_usb_address_opens_again(rig, monkeypatch) -> None:
+    backend, _dev, _ = rig
+    calls = _lose_the_address(monkeypatch, backend)
+    assert backend.detect_frames(_ID) == 3
+    assert calls == ["exit", "init"]
+
+
+def test_a_refresh_finds_a_scanner_that_lost_its_usb_address(rig, monkeypatch) -> None:
+    backend, _dev, device = rig
+    _lose_the_address(monkeypatch, backend)
+    assert [found.id for found in backend.refresh_devices()] == [device.id]
+
+
+def test_sane_does_not_start_again_under_another_open_scanner(rig, monkeypatch) -> None:
+    backend, _dev, _ = rig
+    calls = _lose_the_address(monkeypatch, backend)
+    backend._active_sessions["other"] = SimpleNamespace(device_id="other", opened_id="other")
+    with pytest.raises(RuntimeError, match="Failed to open scanner"):
+        backend.detect_frames(_ID)
+    assert calls == []
 
 
 def test_a_nudge_stays_on_the_bed() -> None:

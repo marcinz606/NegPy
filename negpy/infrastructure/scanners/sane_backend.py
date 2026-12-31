@@ -1040,7 +1040,7 @@ class SaneBackend:
                     logger.warning(f"Device {raw[0]} is held by an active session — skipping probe")
                 continue
             try:
-                dev = self._sane.open(raw[0])
+                dev = self._open_canoscan(raw[0]) if is_canoscan_9000f(_strip_net_prefix(raw[0])) else self._sane.open(raw[0])
                 caps = self._detect_caps(dev, raw[0], raw[3] if len(raw) > 3 else "")
                 dev.close()
                 if caps.sources:
@@ -1086,6 +1086,8 @@ class SaneBackend:
         (dev, opened_id) — callers that keep addressing the device (eject) must
         use opened_id, not the stale one they passed in.
         """
+        if is_canoscan_9000f(_strip_net_prefix(device_id)):
+            return self._open_canoscan(device_id), device_id
         target = self._id_remap.get(device_id, device_id)
         try:
             return self._sane.open(target), target
@@ -1546,6 +1548,24 @@ class SaneBackend:
         self._ensure_initialized()
         return self._canoscan.measure(device_id, film_type=film_type, progress=progress, cancel=cancel)
 
+    def _open_canoscan(self, device_id: str, held: SaneSession | None = None):
+        """Open a CanoScan 9000F, also after it slept or its cable moved.
+
+        `pixma` names the device by its model, so the name stays the same while the USB address
+        behind it goes stale. Only a new start of SANE reads the address again. That frees every
+        open handle, so it waits while a session other than `held`, whose handle is closed, is open.
+        """
+        try:
+            return self._sane.open(device_id)
+        except Exception as e:
+            if any(session is not held for session in list(self._active_sessions.values())):
+                raise
+            logger.info(f"Scanner {device_id} did not open ({e}); starting SANE again")
+            self._sane.exit()
+            self._sane.init()
+            self._sane.get_devices()
+            return self._sane.open(device_id)
+
     @contextmanager
     def _fresh_device(self, device_id: str) -> Iterator[Any]:
         """The device, opened again for one pass. A session that holds it takes the new handle."""
@@ -1553,7 +1573,7 @@ class SaneBackend:
         if held is not None:
             held._dev.close()
         try:
-            dev, _ = self._open_device(device_id)
+            dev = self._open_canoscan(device_id, held)
         except Exception as e:
             raise _as_scan_error(e, tr("Failed to open scanner {value}: {value1}", value=device_id, value1=e)) from e
         if held is not None:
