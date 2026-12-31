@@ -4097,6 +4097,7 @@
   "{mode} Mode": "{mode}-modus",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\nVil du overskrive, lagre med et nytt navn eller avbryte?",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name} (redigert)",
   "{name} (flat)": "{name} (flat)",
   "{name} Copy": "{name} kopi",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name} er allerede en rull og beholder sine egne innstillinger. Planen venter på en ny rull: {value}",

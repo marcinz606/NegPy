@@ -4097,6 +4097,7 @@
   "{mode} Mode": "{mode} 모드",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\n덮어쓰거나, 새 이름으로 저장하거나, 취소하시겠습니까?",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name} (편집됨)",
   "{name} (flat)": "{name}(플랫)",
   "{name} Copy": "{name} 사본",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name}은(는) 이미 롤이며 자체 설정을 유지합니다. 계획은 새 롤을 기다립니다: {value}",

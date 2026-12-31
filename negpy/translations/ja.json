@@ -4097,6 +4097,7 @@
   "{mode} Mode": "{mode} モード",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\n上書きするか、新しい名前で保存するか、それともキャンセルしますか?",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name}（変更あり）",
   "{name} (flat)": "{name} (フラット)",
   "{name} Copy": "{name} のコピー",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name} はすでにロールで、独自の設定を保ちます。予定は新しいロールを待っています：{value}",

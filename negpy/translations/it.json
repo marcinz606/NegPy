@@ -4097,6 +4097,7 @@
   "{mode} Mode": "Modalità {mode}",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\nSovrascrivere, salvare con un nuovo nome o annullare?",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name} (modificata)",
   "{name} (flat)": "{name} (piatto)",
   "{name} Copy": "{name} copia",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name} è già un rullino e mantiene le sue impostazioni. Il piano attende un nuovo rullino: {value}",

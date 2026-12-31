@@ -97,6 +97,8 @@ class NewRollDialog(MetadataFields, QDialog):
         self._library = gear_library
         self._started = started
         self._meta = MetadataConfig(**{**plan.settings.metadata, **plan.once})
+        self._roll_preset = ""  # the preset the choices came from, edited since or not
+        self._filling = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(THEME.space_2xl, THEME.space_2xl, THEME.space_2xl, THEME.space_2xl)
@@ -127,10 +129,10 @@ class NewRollDialog(MetadataFields, QDialog):
             caption.setFixedWidth(width)
 
         self._show_settings(plan.settings)
-        self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(plan.settings.roll_preset)))
         for widget in (self.name_edit, self.next_name_btn, self.folder_edit, self.browse_btn, self.source_btn, self.half_frame_btn):
             widget.setEnabled(not started)
         self._connect_signals()
+        self._list_roll_presets(plan.settings.roll_preset)
         self._validate()
         self._sync_next_steps()
         pin_dialog_default(self.start_btn, scope=self)
@@ -163,7 +165,6 @@ class NewRollDialog(MetadataFields, QDialog):
     def _build_preset_row(self) -> QHBoxLayout:
         self.preset_combo = StepCombo()
         self.preset_combo.setToolTip(wrap_tooltip(tr("Roll preset: fills in this window from a saved set of choices.")))
-        self._list_roll_presets()
         self.save_preset_btn = labeled_action(
             "ph.floppy-disk", tr("Save Preset…"), tr("Save these choices as a roll preset, without the name, folder, date and place.")
         )
@@ -338,6 +339,22 @@ class NewRollDialog(MetadataFields, QDialog):
         self.auto_crop_btn.toggled.connect(self.square_btn.setEnabled)
         self.look_combo.currentIndexChanged.connect(lambda _i: self.look_hint.setVisible(False))
         self.metadata_preset_combo.selection_changed.connect(self._on_metadata_preset)
+        for choice in (self.film_btn, self.source_btn, self.light_btn, self.rotate_btn):
+            choice.currentChanged.connect(lambda _i: self._sync_roll_preset())
+        for combo in (self.ratio_combo, self.look_combo):
+            combo.currentIndexChanged.connect(lambda _i: self._sync_roll_preset())
+        for toggle in (
+            self.half_frame_btn,
+            self.flip_h_btn,
+            self.flip_v_btn,
+            self.auto_orient_btn,
+            self.auto_crop_btn,
+            self.square_btn,
+        ):
+            toggle.toggled.connect(lambda _on: self._sync_roll_preset())
+
+    def _touch(self, group: str) -> None:
+        self._sync_roll_preset()
 
     # ── roll name and folder ────────────────────────────────────────────
 
@@ -460,7 +477,7 @@ class NewRollDialog(MetadataFields, QDialog):
             crop_ratio=str(self.ratio_combo.currentData()),
             look=look,
             edit_preset=edit_preset,
-            roll_preset=self.preset_combo.currentData() or "",
+            roll_preset=self._roll_preset,
             metadata=filled(new_roll.METADATA_FIELDS),
         )
         return NewRollPlan(settings, filled(new_roll.ONCE_FIELDS))
@@ -469,6 +486,7 @@ class NewRollDialog(MetadataFields, QDialog):
         if self._load_metadata_preset(name) and any(getattr(self._meta, f) for f in new_roll.ONCE_FIELDS):
             # The preset filled a date or a place, which belong to one roll: show them.
             self.more_fold.set_open(True)
+        self._sync_roll_preset()
 
     # ── roll presets ────────────────────────────────────────────────────
 
@@ -476,29 +494,65 @@ class NewRollDialog(MetadataFields, QDialog):
         names = sorted(RollPresets.list_presets(), key=str.casefold)
         blocked = self.preset_combo.blockSignals(True)
         self.preset_combo.set_choices([tr("None"), *names], ["", *names])
-        self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(current)))
         self.preset_combo.blockSignals(blocked)
-        if hasattr(self, "delete_preset_btn"):
-            self._sync_delete_preset()
+        self._set_roll_preset(current if current in names else "")
 
-    def _sync_delete_preset(self) -> None:
-        self.delete_preset_btn.setEnabled(bool(self.preset_combo.currentData()))
+    def _set_roll_preset(self, name: str) -> None:
+        self._roll_preset = name
+        data = RollPresets.load_preset(name) if name else None
+        self._preset_settings = None if data is None else NewRollSettings.from_dict(data)
+        self.delete_preset_btn.setEnabled(bool(name))
+        self._sync_roll_preset()
+
+    def _is_edited(self) -> bool:
+        """Whether a choice that shows differs from the roll preset; on a started roll the fixed ones do not count."""
+        if self._preset_settings is None:
+            return False
+        now = replace(self.plan().settings, roll_preset="")
+        preset = replace(self._preset_settings, roll_preset="", crop_ratio=canonical_crop_ratio(self._preset_settings.crop_ratio))
+        if self.light_row.isHidden():
+            preset = replace(preset, light=now.light)
+        if self._started:
+            preset = replace(preset, source=now.source, half_frame=now.half_frame)
+        return now != preset
+
+    def _sync_roll_preset(self) -> None:
+        """Show the preset as edited once a choice differs from it. The saved one stays in the list, to go back to."""
+        if self._filling:
+            return
+        name, mark = self._roll_preset, f"{self._roll_preset}:"  # no preset name holds a colon
+        edited = self._is_edited()
+        combo = self.preset_combo
+        blocked = combo.blockSignals(True)
+        for i in reversed(range(combo.count())):
+            if str(combo.itemData(i)).endswith(":"):
+                combo.removeItem(i)
+        at = max(0, combo.findData(name))
+        if edited:
+            at += 1
+            combo.insertItem(at, tr("{name} (edited)", name=name), mark)
+        combo.setCurrentIndex(at)
+        combo.blockSignals(blocked)
 
     def _on_roll_preset_picked(self) -> None:
-        self._sync_delete_preset()
-        data = RollPresets.load_preset(self.preset_combo.currentData() or "")
-        if data is None:
-            return
-        settings = NewRollSettings.from_dict(data)
-        if self._started:
-            settings = replace(settings, source=self.source_btn.currentData(), half_frame=self.half_frame_btn.isChecked())
-        once = {f: getattr(self._metadata_from_fields(), f) for f in new_roll.ONCE_FIELDS}
-        self._meta = MetadataConfig(**{**settings.metadata, **once})
-        self._show_metadata()
-        self._show_settings(settings)
+        name = str(self.preset_combo.currentData() or "")
+        data = RollPresets.load_preset(name) if name else None
+        if data is not None:
+            settings = NewRollSettings.from_dict(data)
+            if self._started:
+                settings = replace(settings, source=self.source_btn.currentData(), half_frame=self.half_frame_btn.isChecked())
+            once = {f: getattr(self._metadata_from_fields(), f) for f in new_roll.ONCE_FIELDS}
+            self._meta = MetadataConfig(**{**settings.metadata, **once})
+            self._filling = True
+            try:
+                self._show_metadata()
+                self._show_settings(settings)
+            finally:
+                self._filling = False
+        self._set_roll_preset(name)
 
     def _on_save_preset(self) -> None:
-        name, ok = QInputDialog.getText(self, tr("Save Preset"), tr("Name:"), text=self.preset_combo.currentData() or "")
+        name, ok = QInputDialog.getText(self, tr("Save Preset"), tr("Name:"), text=self._roll_preset)
         name = name.strip()
         if not ok or not name:
             return
@@ -520,7 +574,7 @@ class NewRollDialog(MetadataFields, QDialog):
         self._list_roll_presets(name)
 
     def _on_delete_preset(self) -> None:
-        name = self.preset_combo.currentData()
+        name = self._roll_preset
         if name and confirm_delete_named(self, tr("Preset"), name):
             RollPresets.delete_preset(name)
             self._list_roll_presets()

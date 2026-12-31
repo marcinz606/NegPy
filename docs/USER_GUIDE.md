@@ -872,7 +872,7 @@ Scan film straight into NegPy. The card at the top picks the scanner and holds t
 
 **Scan New Roll…** (Library tab, or **Load Scans…** on the empty canvas; **New Roll…** on the Output card) sets up a roll before you scan it. The window opens with the choices of your last roll. **Start Roll** empties the Film Strip, saves the choices and opens the Scan tab with the folder, the roll name and the film filled in. The open roll stays in the Library. The first scan creates the new roll.
 
-*   **Roll preset**: fills in the window from a saved set of choices. **Save Preset…** saves the choices you see, without the name, folder, date and place.
+*   **Roll preset**: fills in the window from a saved set of choices. **Save Preset…** saves the choices you see, without the name, folder, date and place. When you change a choice, the preset shows as **(edited)**: pick its name again to go back to it, or save it again to update it.
 *   **Name** and **Folder**: the scans go into a subfolder with the roll's name. **+** steps to the next free name.
 *   **Film**: Color, B&W or Slide. Every frame of the roll opens as this film, whichever Scanlight preset takes the picture.
 *   **Scanned with**, **Light** and **Half Frame**: the same choices as on the Setup card (§10.1). Light is for a light that NegPy does not control: a Scanlight sets its own, also when you connect it later.

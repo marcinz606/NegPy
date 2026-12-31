@@ -4097,6 +4097,7 @@
   "{mode} Mode": "{mode}模式",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\n覆盖、用新名称保存，还是取消？",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name}（已修改）",
   "{name} (flat)": "{name}（平坦）",
   "{name} Copy": "{name} 副本",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name} 已是胶卷，并保留自己的设置。该计划等待新胶卷：{value}",

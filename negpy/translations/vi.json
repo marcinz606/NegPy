@@ -4097,6 +4097,7 @@
   "{mode} Mode": "Chế độ {mode}",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\nGhi đè, lưu với tên mới, hay hủy?",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name} (đã sửa)",
   "{name} (flat)": "{name} (phẳng)",
   "{name} Copy": "Bản sao {name}",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name} đã là một cuộn và giữ thiết lập riêng. Kế hoạch chờ một cuộn mới: {value}",

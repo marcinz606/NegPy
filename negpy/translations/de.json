@@ -4097,6 +4097,7 @@
   "{mode} Mode": "{mode}-Modus",
   "{names}\n\nOverwrite, save with a new name, or cancel?": "{names}\n\nÜberschreiben, unter neuem Namen speichern oder abbrechen?",
   "{names} +{count}": "{names} +{count}",
+  "{name} (edited)": "{name} (bearbeitet)",
   "{name} (flat)": "{name} (Flat)",
   "{name} Copy": "{name} Kopie",
   "{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}": "{name} ist bereits eine Rolle und behält ihre eigenen Einstellungen. Der Plan wartet auf eine neue Rolle: {value}",

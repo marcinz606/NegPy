@@ -1,7 +1,7 @@
 """New Roll: the plan, what the roll takes from it, and the frames that start from it."""
 
 import os
-from dataclasses import replace
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +17,7 @@ from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.services.assets import rolls
 from negpy.services.assets import scan_setup as scan_setups
-from negpy.services.assets.presets import Presets
+from negpy.services.assets.presets import Presets, RollPresets
 
 
 @pytest.fixture
@@ -329,6 +329,44 @@ def test_a_roll_preset_holds_the_choices_without_the_date(qapp, repo, tmp_path, 
     plan = other.plan()
     assert (plan.settings.film, plan.settings.rotation, plan.settings.roll_preset) == ("bw", 1, "Mine")
     assert plan.once == {"location_city": "Bergen"}
+
+
+def _preset_text(dlg) -> str:
+    return dlg.preset_combo.currentText()
+
+
+def test_a_roll_preset_shows_as_edited_until_the_choices_match_it(qapp, repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    saved = NewRollSettings(film="bw", rotation=1, light="narrowband", crop_ratio="3:2", metadata={"developer": "Rodinal"})
+    RollPresets.save_preset("Mine", asdict(saved))
+    dlg = _dialog(repo, str(tmp_path))
+    dlg.preset_combo.setCurrentIndex(dlg.preset_combo.findData("Mine"))
+    assert _preset_text(dlg) == "Mine"
+
+    dlg.flip_h_btn.click()
+    assert _preset_text(dlg) == "Mine (edited)"
+    assert dlg.plan().settings.roll_preset == "Mine"
+    again = _dialog(repo, str(tmp_path), dlg.plan())
+    assert _preset_text(again) == "Mine (edited)"
+
+    dlg.flip_h_btn.click()
+    assert _preset_text(dlg) == "Mine"
+    dlg.developer_edit.setText("D-76")
+    dlg.developer_edit.textEdited.emit("D-76")
+    assert _preset_text(dlg) == "Mine (edited)"
+
+    dlg.preset_combo.setCurrentIndex(dlg.preset_combo.findData("Mine"))
+    assert (_preset_text(dlg), dlg.developer_edit.text()) == ("Mine", "Rodinal")
+    assert [dlg.preset_combo.itemText(i) for i in range(dlg.preset_combo.count())] == ["None", "Mine"]
+
+
+def test_a_choice_that_is_fixed_or_hidden_does_not_edit_a_roll_preset(qapp, repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    saved = NewRollSettings(film="bw", light="narrowband", source="scanner", half_frame=True)
+    RollPresets.save_preset("Mine", asdict(saved))
+    now = replace(saved, light="white", source="camera", half_frame=False, roll_preset="Mine")
+    assert _preset_text(_dialog(repo, str(tmp_path), NewRollPlan(now), started=True)) == "Mine"
+    assert _preset_text(_dialog(repo, str(tmp_path), NewRollPlan(now))) == "Mine (edited)"
 
 
 def test_a_started_roll_keeps_its_name_folder_and_scanner(qapp, repo, tmp_path):
