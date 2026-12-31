@@ -140,7 +140,11 @@ The tzdata package (Apache License 2.0) provides the IANA time zone database, wh
 the public domain, for platforms without a system copy.
 
 Auto Orient runs in the photo-upright package (Apache License 2.0,
-https://github.com/woodychow/photo-upright). NegPy downloads its models on first use.
+https://github.com/woodychow/photo-upright) on ONNX Runtime (onnxruntime, and
+onnxruntime-ep-webgpu on Apple Silicon macOS), Copyright (c) Microsoft Corporation, MIT License
+(https://github.com/microsoft/onnxruntime). onnxruntime-ep-webgpu includes Google Dawn, Copyright
+2017-2026 The Dawn & Tint Authors, BSD-3-Clause License (https://dawn.googlesource.com/dawn).
+NegPy downloads Auto Orient's models on first use.
 The full model, from
 https://github.com/woodychow/photo-upright/releases/tag/model-full-v0.1.0-alpha,
 fine-tunes DINOv2-small (Copyright (c) Meta Platforms, Inc., Apache License 2.0,

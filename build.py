@@ -1,5 +1,6 @@
 import functools
 import glob
+import importlib.util
 import os
 import platform
 import shutil
@@ -100,6 +101,11 @@ params = [
     "--collect-all=imageio",
     "--collect-all=imagecodecs",
     "--collect-all=onnxruntime",
+    *(
+        ["--collect-all=onnxruntime_ep_webgpu"]
+        if importlib.util.find_spec("onnxruntime_ep_webgpu") and not (is_macos and get_macos_target_arch() == "x86_64")
+        else []
+    ),
     # Data files
     "--add-data=negpy/features/exposure/shaders:negpy/features/exposure/shaders",
     "--add-data=negpy/features/exposure/print_luts:negpy/features/exposure/print_luts",

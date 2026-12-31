@@ -25,6 +25,7 @@ from negpy.features.process.logic import detect_process_mode
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
+from negpy.services.assets.orient_model import orient_model_path, run_orient_logits
 
 logger = get_logger(__name__)
 
@@ -53,12 +54,6 @@ def use_saved_orient_model(get_setting: Callable[[str, Any], Any]) -> None:
     saved = get_setting("orient_model", None)
     if saved in MODELS:
         APP_CONFIG.orient_model = saved
-
-
-def orient_model_path(model: Optional[str] = None) -> str:
-    """Where *model* is once downloaded, by default the one in use."""
-    found = MODELS[model or APP_CONFIG.orient_model]
-    return os.path.join(APP_CONFIG.cache_dir, "orient_model", found.version, found.file)
 
 
 def orient_model_available(model: Optional[str] = None) -> bool:
@@ -152,7 +147,9 @@ def predict_in_film_mode(
     """The prediction for `to_positive(process_mode)`. The Film Mode may be set wrong, so when that one is
     not sure, the film type detected in `linear` gets a try."""
     model = APP_CONFIG.orient_model
-    look = partial(auto_orient, model=model, path=orient_model_path(model), run_logits=run_logits)
+    path = orient_model_path(model)
+    runner = partial(run_orient_logits, model=model, path=path) if run_logits is None else run_logits
+    look = partial(auto_orient, model=model, path=path, run_logits=runner)
     pred = look(to_positive(process_mode))
     if not pred.unsure or not process_mode:
         return pred

@@ -374,6 +374,7 @@ dependencies = [
     { name = "numpy" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'arm64' or sys_platform != 'darwin'" },
     { name = "onnxruntime", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "onnxruntime-ep-webgpu", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "photo-upright" },
     { name = "piexif" },
     { name = "pillow" },
@@ -446,6 +447,7 @@ requires-dist = [
     { name = "numpy", specifier = "==2.4.4" },
     { name = "onnxruntime", marker = "platform_machine != 'arm64' or sys_platform != 'darwin'", specifier = "==1.23.2" },
     { name = "onnxruntime", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==1.32.0" },
+    { name = "onnxruntime-ep-webgpu", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.6.0" },
     { name = "photo-upright", specifier = "==0.2.0" },
     { name = "piexif", specifier = "==1.1.3" },
     { name = "pillow", specifier = "==12.2.0" },
@@ -594,6 +596,14 @@ dependencies = [
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/0c/97eb4ac42266545d7630e8231f8cc969f5c3f144d2ee6cb568ef45f81360/onnxruntime-1.32.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:27bf5dad46355a8a435c9c4e1556464d99ca834ea44e0f452909712068b8821b", size = 22518865, upload-time = "2026-11-13T11:06:28.89Z" },
     { url = "https://files.pythonhosted.org/packages/39/d7/2aaaf8e62912c222cbda5779ffacbea026e4953682680ca3eddd41075774/onnxruntime-1.32.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:ab327b736552324af8d2a38bef5a65ed773f67184a36ff642beec7f5b4e9b03f", size = 22520362, upload-time = "2026-11-13T11:06:52.067Z" },
+]
+
+[[package]]
+name = "onnxruntime-ep-webgpu"
+version = "0.6.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/36/87398c782af00f7f49efbff0b2e17f650b22788939e9b440a3e576ff73db/onnxruntime_ep_webgpu-0.6.0-py3-none-macosx_14_0_universal2.whl", hash = "sha256:a4cb7f57f74dcebf6b420413dbc6c7624fa8153ff546dbff2a21109935274cc5", size = 5069045, upload-time = "2026-11-16T22:42:16.967Z" },
 ]
 
 [[package]]
