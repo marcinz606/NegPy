@@ -7005,10 +7005,10 @@ class AppController(QObject):
         """Queue every loaded frame that Auto Orient never looked at and that has no saved edit, and a trichrome
         that it only knows as an unclear red exposure. The open frame reads its own (_first_look_input), and the
         background takes the rest. A frame closed before its look still waits when it comes back, edited or not."""
-        if not self.state.auto_orient_new:
-            return
         repo = self.session.repo
-        loaded = {f["hash"]: f for f in self.state.uploaded_files if f.get("hash") and self.diptych_pair(f) is None}
+        loaded = {f["hash"]: f for f in self._frames_to_orient() if f.get("hash") and self.diptych_pair(f) is None}
+        if not loaded:
+            return
         known = repo.saved_hashes(list(loaded))
         looked = repo.load_upright_turns([key for h in loaded for key in (rolls.unforked_hash(h), trichrome_doubt(rolls.unforked_hash(h)))])
         for file_hash, asset in loaded.items():
@@ -7019,8 +7019,22 @@ class AppController(QObject):
                 new = looked[key] is None and is_plain_triplet(asset) and trichrome_doubt(key) not in looked
             if new:
                 self._orient_unseen.add(file_hash)
-        if self._orient_unseen & loaded.keys() and not orient_model_available():
+        # New Roll asks for the model itself, and a No here turns the preference off, not the roll's choice.
+        if self.state.auto_orient_new and self._orient_unseen & loaded.keys() and not orient_model_available():
             self.orient_model_needed.emit(None)
+
+    def _frames_to_orient(self) -> List[dict]:
+        """The loaded frames whose roll takes Auto Orient: the choice New Roll started it with, else the preference."""
+        repo, wanted = self.session.repo, {}
+
+        def wants(asset: dict) -> bool:
+            roll_id = rolls.frame_roll(repo, self.state.active_roll_id, asset)
+            if roll_id not in wanted:
+                plan = new_roll.started_plan(repo, roll_id)
+                wanted[roll_id] = self.state.auto_orient_new if plan is None else plan.settings.auto_orient
+            return wanted[roll_id]
+
+        return [f for f in self.state.uploaded_files if wants(f)]
 
     def _waiting_frames(self) -> set[str]:
         """The loaded frames that get their first look now. One turned by hand gets none, unless Undo takes that turn back."""
@@ -7035,13 +7049,15 @@ class AppController(QObject):
         if old_hash in self._orient_unseen:
             self._orient_unseen.add(new_hash)
 
-    def _on_auto_orient_new_changed(self, on: bool) -> None:
-        if on:
+    def _on_auto_orient_new_changed(self, *_args) -> None:
+        """The preference, or the open roll's own choice, changed."""
+        wanted = {f.get("hash") for f in self._frames_to_orient()}
+        if self._orient_unseen - wanted:
+            self._orient_unseen &= wanted
+            self._cancel_first_orient()
+        if wanted:
             self._note_unseen_frames()
             self._background_baseline_timer.start()
-        else:
-            self._orient_unseen.clear()
-            self._cancel_first_orient()
 
     def _first_look_input(self) -> Optional[BatchOrientInput]:
         """What the open photo's load reads for Auto Orient, or None when it is not new."""
@@ -8404,16 +8420,20 @@ class AppController(QObject):
         """Give a roll that New Roll started changed choices. Film and metadata reach every frame that
         follows the roll; the frame seed reaches the frames with no saved edit. Opening a frame saves one."""
         repo = self.session.repo
+        before = new_roll.current_plan(repo, roll_id)
         new_roll.save_settings(repo, plan.settings)
-        repo.save_global_setting("scan_setup", {"light": plan.settings.light})
+        if before is not None and plan.settings.light != before.settings.light:
+            repo.save_global_setting("scan_setup", {"light": plan.settings.light})
         self.session.save_open_frame()
-        cards = new_roll.write_to_roll(repo, roll_id, plan, plan.settings.light)
+        cards = new_roll.write_to_roll(repo, roll_id, plan, before)
         if roll_id == self.state.active_roll_id:
-            self._roll_defaults_changed(roll_id, cards)
+            # The frame seed changes the look of the unopened frames, which lock no card.
+            self._roll_defaults_changed(roll_id, cards | {"film"})
             idx = self.state.selected_file_idx
             if self.state.current_file_hash and 0 <= idx < len(self.state.uploaded_files):
                 # Opened again, not written: an unedited frame must stay without an edit of its own.
                 self.session.select_file(idx, selection_override=list(self.state.selected_indices))
+            self._on_auto_orient_new_changed()
         self.new_roll_changed.emit()
         self.config_updated.emit()
 

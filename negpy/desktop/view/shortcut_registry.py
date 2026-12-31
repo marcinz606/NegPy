@@ -207,7 +207,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "scan_calibrate": ShortcutEntry("", tr("Calibrate the scanner (Coolscan)"), tr("Process")),
     "scan_wb_lock": ShortcutEntry("", tr("Toggle Lock White Balance (Coolscan)"), tr("Process")),
     "scan_as_roll": ShortcutEntry("", tr("Switch scans between Separate Photos and One Roll"), tr("Process")),
-    "new_roll": ShortcutEntry("", tr("New Roll: set up the next roll to scan"), tr("Process")),
+    "new_roll": ShortcutEntry("", tr("Scan New Roll: set up the next roll to scan"), tr("Process")),
     "scan_new_roll": ShortcutEntry("", tr("Step the scan Roll name to the next one"), tr("Process")),
     "scanlight_light": ShortcutEntry("", tr("Turn the Scanlight on or off"), tr("Process")),
     "scanlight_keep_light_on": ShortcutEntry("", tr("Toggle Keep Light On (Scanlight)"), tr("Process")),

@@ -2,13 +2,13 @@
 
 NegPy gjør skanninger av filmnegativer og dias til ferdige bilder. Originalfilene dine endres aldri. NegPy lagrer redigeringene dine i en lokal database. Velg språk under Innstillinger → Grensesnitt → Språk, og start NegPy på nytt. Systemstandard følger systemspråket og bruker engelsk når NegPy ikke har det språket. Når et panel mangler oversettelse, viser NegPy den engelske teksten.
 
-<!-- panel:library src:66fcc3de -->
+<!-- panel:library src:8af7450c -->
 ### Bibliotek
 
 Fanen **Bibliotek** (`Ctrl+L`) viser **rullene** dine. En rull er en navngitt gruppe bilder, vanligvis én film: en **mapperull** eller en **virtuell rull**. Importen husker mappen. NegPy flytter, gir nytt navn til eller sletter aldri filene dine.
 
 *   **+**: **Importer mappe som rull…** gjør en mappe til én rull og åpner den. **Importer undermapper som ruller…** gjør hver undermappe med bilder til en rull. Mapper du slipper på Biblioteket, importeres også.
-*   **Ny rull…**: setter opp neste rull som skal skannes.
+*   **Skann ny rull…**: setter opp neste rull som skal skannes.
 *   **Klikk** en rull for å se noen av fotoene og opplysningene over listen. **Dobbeltklikk** den (eller trykk Enter) for å åpne den.
 *   **⋮** eller høyreklikk viser hva du kan gjøre med en rull nå: **Åpne**, **Last ut alle…**, **Rullanalyse**, **Gi nytt navn…**, **Finn mappe…**, **Fjern manglende bilder…**, **Lagre i mapperull**, **Gjenopprett fjernede bilder…**, **Tilbakestill rull…** og **Slett…**. Slett beholder filene og de delte redigeringene deres og glemmer resten. Oppdater legger ikke til en slettet mapperull igjen.
 *   **Filtrer ruller…** (`Ctrl+F`) finner ruller etter navn, mappe eller film. **Sorter** ordner dem etter navn eller etter datoen du la dem til. **⋮ → Oppdater** finner nye undermapper og teller bildene på nytt. **⋮ → Søkefiltre…** viser mappenavn som hoppes over (først `export`). Et filter skjuler en rull det hopper over, og innstillingene beholdes.

@@ -21,7 +21,7 @@ UNSAFE_ROLL_NAME = tr('Roll name must be a single safe name (not "." or "..", an
 
 _SCANS_ARE_TIP = tr("Keep the scans as separate photos, or open them as one roll in the Library whose frames share roll settings")
 _NEXT_NAME_TIP = tr("Step the Roll name to the next one with no subfolder yet. It changes only the name.")
-NEW_ROLL_TIP = tr("New Roll: choose the film, metadata, orientation, crop and look that the next roll starts with.")
+NEW_ROLL_TIP = tr("Scan New Roll: choose the film, metadata, orientation, crop and look that the next roll starts with.")
 _FILM_LABELS = {new_roll.COLOR: tr("Color"), new_roll.BW: tr("B&W"), new_roll.SLIDE: tr("Slide")}
 
 
@@ -69,7 +69,7 @@ class ScanOutputPanel(QWidget):
     def __init__(self, repo) -> None:
         super().__init__()
         self._repo = repo
-        self._scanning = False
+        self._scanning: set[str] = set()
         self._settings = load_scan_output_settings(repo)
 
         layout = QVBoxLayout(self)
@@ -129,15 +129,17 @@ class ScanOutputPanel(QWidget):
         self.plan_drop_btn.clicked.connect(lambda: self.plan_drop_requested.emit())
         self.sync_plan()
 
-    def set_scanning(self, active: bool) -> None:
-        """A running scan writes into this roll, so New Roll waits for its end."""
-        self._scanning = active
+    def set_scanning(self, scanner: str, active: bool) -> None:
+        """A running scan writes into this roll, so New Roll waits for its end. *scanner* names the panel
+        that reports, because one panel's end says nothing about the other's scan."""
+        (self._scanning.add if active else self._scanning.discard)(scanner)
+        busy = self.is_scanning()
         for btn in (self.new_roll_window_btn, self.plan_edit_btn, self.plan_drop_btn):
-            btn.setEnabled(not active)
-        self.scanning_changed.emit(active)
+            btn.setEnabled(not busy)
+        self.scanning_changed.emit(busy)
 
     def is_scanning(self) -> bool:
-        return self._scanning
+        return bool(self._scanning)
 
     def started_roll(self) -> Optional[str]:
         """The roll the next scan goes into, when New Roll started it and no newer plan waits."""
@@ -155,13 +157,20 @@ class ScanOutputPanel(QWidget):
         self.plan_row.setVisible(plan is not None)
         if plan is None:
             return
-        parts = [self.roll_name() or "", _FILM_LABELS[plan.settings.film]]
+        folder, name = self.target_folder(), self.roll_name() or ""
+        known = waiting is not None and bool(folder) and folder_roll_id_for_path(self._repo, folder) is not None
+        parts = ["" if known else name, _FILM_LABELS[plan.settings.film]]
         if plan.settings.look == new_roll.LOOK_PRESET:
             parts.append(tr("preset {name}", name=plan.settings.edit_preset))
         elif plan.settings.look == new_roll.LOOK_DEFAULTS:
             parts.append(tr("NegPy Defaults"))
         value = ", ".join(p for p in parts if p)
-        self.plan_line.setText(tr("Next roll: {value}", value=value) if waiting else tr("This roll: {value}", value=value))
+        if known:
+            text = tr("{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}", name=name, value=value)
+        else:
+            text = tr("Next roll: {value}", value=value) if waiting else tr("This roll: {value}", value=value)
+        self.plan_line.setText(text)
+        set_hint_kind(self.plan_line, "warning" if known else "muted")
         self.plan_drop_btn.setVisible(waiting is not None)
 
     def start_roll(self, folder: str, name: str) -> None:

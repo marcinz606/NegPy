@@ -374,7 +374,7 @@ class LibraryTree(QWidget):
 
         self.new_roll_btn = QToolButton()
         self.new_roll_btn.setIcon(qta.icon("np.film-strip", color=THEME.text_primary))
-        self.new_roll_btn.setText(tr("New Roll…"))
+        self.new_roll_btn.setText(tr("Scan New Roll…"))
         self.new_roll_btn.setToolTip(wrap_tooltip(NEW_ROLL_TIP))
         self.new_roll_btn.clicked.connect(lambda: self.new_roll_requested.emit())
 

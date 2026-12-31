@@ -4,7 +4,7 @@ frame seed, which every frame with no saved edit starts from."""
 
 import os
 from dataclasses import asdict, dataclass, field, fields, replace
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from negpy.desktop.settings_catalog import LOOK_ROWS, preset_config, selected_flat_dict
 from negpy.domain.models import WorkspaceConfig
@@ -28,14 +28,8 @@ LOOK_LAST, LOOK_DEFAULTS, LOOK_PRESET = "last", "defaults", "preset"
 
 # The place and date of one roll; a plan holds them, the remembered choices do not.
 ONCE_FIELDS = rolls.card_fields("metadata_capture")
+# The Scanning card's roll name is not among them: each scan records its own.
 METADATA_FIELDS = (*GEAR_FIELDS, *PROCESS_FIELDS, *SCANNING_FIELDS)
-_METADATA_CARDS = {
-    "metadata_gear": GEAR_FIELDS,
-    "metadata_process": PROCESS_FIELDS,
-    # The card's roll name stays unset: each scan records its own.
-    "metadata_scanning": SCANNING_FIELDS,
-    "metadata_capture": ONCE_FIELDS,
-}
 
 _SENSOR_ROW_ID = "process.sensor_profile"
 
@@ -51,6 +45,7 @@ class NewRollSettings:
     rotation: int = 0  # quarter turns counter-clockwise, as GeometryConfig.rotation
     flip_horizontal: bool = False
     flip_vertical: bool = False
+    auto_orient: bool = True  # this roll's own Auto Orient New Photos
     auto_crop: bool = False
     square_first: bool = False
     crop_ratio: str = AspectRatio.FREE.value
@@ -111,7 +106,10 @@ def load_settings(repo: Any, carried: Callable[[], WorkspaceConfig]) -> NewRollS
     """The remembered choices. The scanner and the light are the Scan tab's own; an edit preset that
     no longer exists stays named, for the window to report."""
     saved = repo.get_global_setting(SETTINGS_KEY, default=None)
-    settings = NewRollSettings.from_dict(saved) if isinstance(saved, dict) else first_settings(carried())
+    if isinstance(saved, dict):
+        settings = NewRollSettings.from_dict(saved)
+    else:
+        settings = replace(first_settings(carried()), auto_orient=bool(repo.get_global_setting("auto_orient_new", default=True)))
     if settings.roll_preset and not RollPresets.exists(settings.roll_preset):
         settings = replace(settings, roll_preset="")
     return replace(settings, source=scan_setups.next_capture(repo), light=scan_setups.default_light(repo))
@@ -137,6 +135,23 @@ def drop_plan(repo: Any) -> None:
 def started_plan(repo: Any, roll_id: Optional[str]) -> Optional[NewRollPlan]:
     """The plan *roll_id* started from, None for a roll made another way."""
     return None if roll_id is None else NewRollPlan.from_dict(rolls.roll_start(repo, roll_id))
+
+
+def current_plan(repo: Any, roll_id: str) -> Optional[NewRollPlan]:
+    """The plan *roll_id* started from, with the film and metadata the roll holds now."""
+    plan = started_plan(repo, roll_id)
+    if plan is None:
+        return None
+    held = rolls.roll_defaults(repo, roll_id)
+    blank = MetadataConfig()
+
+    def now(names: Iterable[str], start: Dict[str, Any]) -> Dict[str, Any]:
+        values = {n: rolls.config_value(held[n]) if n in held else start.get(n, getattr(blank, n)) for n in names}
+        return {n: v for n, v in values.items() if v != getattr(blank, n)}
+
+    film = next((film for film, mode in FILM_MODES.items() if mode == held.get("process_mode")), plan.settings.film)
+    settings = replace(plan.settings, film=film, metadata=now(METADATA_FIELDS, plan.settings.metadata))
+    return NewRollPlan(settings, now(ONCE_FIELDS, plan.once))
 
 
 def name_taken(repo: Any, folder: str, name: str) -> bool:
@@ -183,9 +198,9 @@ def frame_seed(settings: NewRollSettings, light: str) -> Dict[str, Any]:
     }
 
 
-def roll_defaults(plan: NewRollPlan, held: Dict[str, Any]) -> Dict[str, Any]:
-    """The Film card whole, so every frame reads one answer, and each metadata card that has a value
-    or that the roll already *held*. The film stock is metadata only: it decides nothing on the Film card."""
+def roll_defaults(plan: NewRollPlan) -> Dict[str, Any]:
+    """The Film card and the metadata cards whole, blanks included: a blank left out would let the last
+    roll's carried value through. The film stock is metadata only: it decides nothing on the Film card."""
     settings = plan.settings
     slide = settings.film == SLIDE
     out: Dict[str, Any] = {
@@ -196,28 +211,32 @@ def roll_defaults(plan: NewRollPlan, held: Dict[str, Any]) -> Dict[str, Any]:
     }
     blank = MetadataConfig()
     chosen = {**settings.metadata, **plan.once}
-    for names in _METADATA_CARDS.values():
-        values = {n: chosen.get(n, getattr(blank, n)) for n in names}
-        if any(n in held for n in names) or any(v != getattr(blank, n) for n, v in values.items()):
-            out.update(values)
+    out.update({n: chosen.get(n, getattr(blank, n)) for n in (*METADATA_FIELDS, *ONCE_FIELDS)})
     return out
 
 
-def write_to_roll(repo: Any, roll_id: str, plan: NewRollPlan, light: str) -> set:
-    """Make *plan* what *roll_id* starts its frames from; returns the roll cards it wrote."""
-    defaults = roll_defaults(plan, rolls.roll_defaults(repo, roll_id))
-    rolls.start_roll(repo, roll_id, asdict(plan), defaults, frame_seed(plan.settings, light))
+def write_to_roll(repo: Any, roll_id: str, plan: NewRollPlan, before: Optional[NewRollPlan] = None) -> set:
+    """Make *plan* what *roll_id* starts its frames from; returns the roll cards it wrote. With *before*,
+    only what *plan* changes in it is written, so a value set on the roll itself stays."""
+    defaults = roll_defaults(plan)
+    if before is not None:
+        old = roll_defaults(before)
+        film = rolls.card_fields("film")
+        same_film = plan.settings.film == before.settings.film
+        defaults = {n: v for n, v in defaults.items() if (not same_film if n in film else v != old[n])}
+    rolls.start_roll(repo, roll_id, asdict(plan), defaults, frame_seed(plan.settings, plan.settings.light))
     return {card for card, (_section, names) in rolls.ROLL_DEFAULT_FIELDS.items() if any(n in defaults for n in names)}
 
 
 def open_scan_roll(repo: Any, folder: str, light: str) -> str:
     """The roll of *folder*, which a scan was just written to. The scan that creates the roll gives it
-    the waiting plan, so this runs before discovery, which is when Half Frame splits."""
+    the waiting plan, so this runs before discovery, which is when Half Frame splits. The plan keeps
+    *light*, the one the scan used."""
     known = rolls.folder_roll_id_for_path(repo, folder) is not None
     roll_id = rolls.recognize_folder(repo, folder)
     plan = None if known else load_plan(repo)
     if plan is not None:
-        write_to_roll(repo, roll_id, plan, light)
+        write_to_roll(repo, roll_id, replace(plan, settings=replace(plan.settings, light=light)))
         by_roll = dict(repo.get_global_setting(HALF_FRAME_MODE_BY_ROLL_KEY, default=None) or {})
         by_roll[roll_id] = plan.settings.half_frame
         repo.save_global_setting(HALF_FRAME_MODE_BY_ROLL_KEY, by_roll)

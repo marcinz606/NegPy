@@ -1843,7 +1843,7 @@ class DesktopSessionManager(QObject):
         rows = [r for r in LOOK_ROWS if all(f in seed for f in r.fields)]
         if not rows:
             return config
-        look = preset_config({f: seed[f] for r in rows for f in r.fields})
+        look = preset_config({f: seed[f] for f in ("tone_version", *(f for r in rows for f in r.fields)) if f in seed})
         return apply_selected_fields(look, config, rows)
 
     def _started_by_new_roll(self, asset: dict) -> bool:

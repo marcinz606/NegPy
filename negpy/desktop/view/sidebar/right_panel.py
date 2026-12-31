@@ -637,7 +637,7 @@ class RightPanel(QWidget):
         """The New Roll window for the next roll, filled in from the last one, or from the plan that
         still waits for its first scan."""
         if self.scan_output.is_scanning():
-            self.controller.set_status(tr("New Roll waits until the scan ends."), 3000)
+            self.controller.set_status(tr("Scan New Roll waits until the scan ends."), 3000)
             return
         repo = self.controller.session.repo
         settings = new_roll.load_settings(repo, self.controller.session.carried_config)
@@ -657,7 +657,7 @@ class RightPanel(QWidget):
     def edit_roll_plan(self) -> None:
         """The pen on the Output card: the waiting plan, or the roll being scanned."""
         roll_id = self.scan_output.started_roll()
-        plan = new_roll.started_plan(self.controller.session.repo, roll_id)
+        plan = new_roll.current_plan(self.controller.session.repo, roll_id) if roll_id is not None else None
         if roll_id is None or plan is None:
             self.open_new_roll()
             return

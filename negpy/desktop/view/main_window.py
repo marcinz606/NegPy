@@ -142,7 +142,7 @@ class _EmptyStateOverlay(QWidget):
         menu = QMenu(self)
         menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.import_roll_requested)
         menu.addAction(tr("Add Files…")).triggered.connect(self.add_files_requested)
-        menu.addAction(tr("New Roll…")).triggered.connect(self.new_roll_requested)
+        menu.addAction(tr("Scan New Roll…")).triggered.connect(self.new_roll_requested)
         menu.addAction(tr("Scan…")).triggered.connect(self.scan_requested)
         menu.exec(self.load_btn.mapToGlobal(self.load_btn.rect().bottomLeft()))
 

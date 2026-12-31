@@ -321,7 +321,8 @@ def with_frame_seed(config: WorkspaceConfig, seed: dict) -> WorkspaceConfig:
     """*config* with the orientation, crop, Cast Removal, and White and Black Point of a roll's frame seed."""
     turned = {f: seed[f] for f in ("rotation", "flip_horizontal", "flip_vertical") if f in seed}
     if turned:
-        config = replace(config, geometry=replace(config.geometry, **turned))
+        # A carried turn by hand would keep Auto Orient off the roll's photos.
+        config = replace(config, geometry=replace(config.geometry, **turned, rotated_by_hand=False))
     if "crop_rect" in seed:
         # A carried rect was placed on another roll's frame.
         config = with_auto_crop(config, False)

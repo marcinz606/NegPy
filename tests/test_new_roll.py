@@ -9,6 +9,8 @@ import pytest
 from negpy.desktop import new_roll
 from negpy.desktop.new_roll import NewRollPlan, NewRollSettings
 from negpy.desktop.session import DesktopSessionManager
+from negpy.desktop.settings_catalog import all_rows
+from negpy.desktop.sticky import save_sticky_rows
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.process.models import ProcessMode
 from negpy.infrastructure.storage.repository import StorageRepository
@@ -166,8 +168,57 @@ def test_defaults_take_the_print_stock_of_the_light():
 def test_a_changed_plan_clears_metadata_the_roll_held(repo, tmp_path):
     new_roll.save_plan(repo, NewRollPlan(NewRollSettings(metadata={"camera_make": "Leica"})))
     roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"), "white")
-    new_roll.write_to_roll(repo, roll_id, NewRollPlan(NewRollSettings()), "white")
+    new_roll.write_to_roll(repo, roll_id, NewRollPlan(NewRollSettings()), new_roll.current_plan(repo, roll_id))
     assert rolls.roll_defaults(repo, roll_id)["camera_make"] == ""
+
+
+def test_a_defaults_roll_prints_with_the_current_tone(session, tmp_path):
+    folder = str(tmp_path / "Roll001")
+    _start(session, folder, NewRollSettings(look="defaults"))
+    assert session.config_for_asset(_asset(folder)).exposure.tone_version == WorkspaceConfig().exposure.tone_version
+
+
+def test_blank_metadata_lets_no_carried_value_through(session, tmp_path):
+    save_sticky_rows(session.repo, [r.id for r in all_rows() if r.section == "metadata"])
+    base = WorkspaceConfig()
+    meta = replace(base.metadata, camera_make="Leica", capture_date="2020-01-01", location_city="Oslo")
+    session._persist_sticky_settings(replace(base, metadata=meta))
+    assert session.carried_config().metadata.camera_make == "Leica"
+    folder = str(tmp_path / "Roll001")
+    _start(session, folder, NewRollSettings())
+    got = session.config_for_asset(_asset(folder)).metadata
+    assert (got.camera_make, got.capture_date, got.location_city) == ("", "", "")
+
+
+def test_a_changed_plan_keeps_what_the_roll_was_given_since(session, tmp_path):
+    repo = session.repo
+    roll_id = _start(session, str(tmp_path / "A"), NewRollSettings(metadata={"camera_make": "Leica"}))
+    rolls.set_roll_defaults(repo, roll_id, process_mode=ProcessMode.BW.value, source_encoding="linear", camera_make="Olympus")
+    now = new_roll.current_plan(repo, roll_id)
+    assert (now.settings.film, now.settings.metadata["camera_make"]) == ("bw", "Olympus")
+
+    new_roll.write_to_roll(repo, roll_id, replace(now, settings=replace(now.settings, rotation=1)), now)
+    held = rolls.roll_defaults(repo, roll_id)
+    assert (held["process_mode"], held["source_encoding"], held["camera_make"]) == (ProcessMode.BW.value, "linear", "Olympus")
+    assert rolls.frame_seed(repo, roll_id)["rotation"] == 1
+
+
+def test_a_changed_plan_keeps_the_print_stock_of_the_light_that_was_used(session, tmp_path):
+    repo = session.repo
+    roll_id = _start(session, str(tmp_path / "A"), NewRollSettings(look="defaults"), light="narrowband")
+    stock = rolls.frame_seed(repo, roll_id)["paper_profile"]
+    now = new_roll.current_plan(repo, roll_id)
+    new_roll.write_to_roll(repo, roll_id, replace(now, settings=replace(now.settings, flip_horizontal=True)), now)
+    assert rolls.frame_seed(repo, roll_id)["paper_profile"] == stock
+
+
+def test_a_turn_carried_by_hand_does_not_keep_auto_orient_off(session, tmp_path):
+    save_sticky_rows(session.repo, ["geometry.rotation"])
+    base = WorkspaceConfig()
+    session._persist_sticky_settings(replace(base, geometry=replace(base.geometry, rotation=1, rotated_by_hand=True)))
+    folder = str(tmp_path / "Roll001")
+    _start(session, folder, NewRollSettings())
+    assert not session.config_for_asset(_asset(folder)).geometry.rotated_by_hand
 
 
 # ── the window ──────────────────────────────────────────────────────────
@@ -184,7 +235,7 @@ def _dialog(repo, folder, plan=None, **kw):
 
 def test_the_window_gives_back_the_plan_it_shows(qapp, repo, tmp_path):
     settings = NewRollSettings(
-        film="slide", source="scanner", light="narrowband", half_frame=True, rotation=3, flip_horizontal=True,
+        film="slide", source="scanner", light="narrowband", half_frame=True, rotation=3, flip_horizontal=True, auto_orient=False,
         auto_crop=True, square_first=True, crop_ratio="3:2", look="defaults", metadata={"developer": "Rodinal"},
     )  # fmt: skip
     plan = NewRollPlan(settings, {"location_city": "Oslo"})
@@ -195,6 +246,41 @@ def test_a_film_stock_leaves_film_alone_in_the_window(qapp, repo, tmp_path):
     dlg = _dialog(repo, str(tmp_path))
     dlg.film_stock_combo.selection_changed.emit("hp5")
     assert dlg.film_btn.currentData() == "color"
+
+
+def test_a_cleared_film_stock_leaves_no_film_name(qapp, repo, tmp_path):
+    plan = NewRollPlan(NewRollSettings(metadata={"film_stock_id": "hp5", "film": "Ilford HP5 Plus"}))
+    dlg = _dialog(repo, str(tmp_path), plan)
+    dlg.film_stock_combo.set_selected_id("")
+    dlg._on_gear_changed("film_stock_id", dlg.film_stock_combo)
+    assert "film" not in dlg.plan().settings.metadata
+
+
+@pytest.mark.parametrize("text, once", [("", {}), ("59.9, 10.7", {"gps_latitude": 59.9, "gps_longitude": 10.7})])
+def test_an_edited_place_drops_the_old_one(qapp, repo, tmp_path, text, once):
+    old = {"location_city": "Bergen", "location_country": "Norway", "gps_latitude": 60.4, "gps_longitude": 5.3}
+    dlg = _dialog(repo, str(tmp_path), NewRollPlan(NewRollSettings(), old))
+    assert dlg.plan().once == old
+    dlg.place_edit.setText(text)
+    assert dlg.plan().once == once
+
+
+def test_a_scanlights_hidden_light_is_not_changed_by_a_preset(qapp, repo, tmp_path):
+    dlg = _dialog(repo, str(tmp_path), scanlight=True)
+    dlg._show_settings(NewRollSettings(light="narrowband"))
+    assert dlg.plan().settings.light == "white"
+
+
+@pytest.mark.parametrize("downloads", [True, False])
+def test_auto_orient_gets_its_model_or_goes_off(qapp, repo, tmp_path, monkeypatch, downloads):
+    from negpy.desktop.view.widgets import new_roll_dialog
+
+    monkeypatch.setattr(new_roll_dialog, "orient_model_available", lambda: False)
+    monkeypatch.setattr(new_roll_dialog, "OrientDownloadDialog", lambda *a, **k: SimpleNamespace(exec=lambda: int(downloads)))
+    dlg = _dialog(repo, str(tmp_path))
+    dlg.start_btn.click()
+    assert dlg.auto_orient_btn.isChecked() is downloads
+    assert bool(dlg.result()) is downloads
 
 
 def test_start_waits_for_a_real_folder_and_a_free_name(qapp, repo, tmp_path):
@@ -285,6 +371,17 @@ def test_the_plan_line_follows_the_plan_to_its_roll(qapp, repo, tmp_path):
     assert panel.plan_row.isHidden()
 
 
+def test_the_plan_line_warns_when_the_name_is_a_roll_already(qapp, repo, tmp_path):
+    panel = _output(repo, str(tmp_path))
+    rolls.recognize_folder(repo, str(tmp_path / "Roll001"))
+    new_roll.save_plan(repo, NewRollPlan(NewRollSettings(film="bw")))
+    panel.sync_plan()
+    assert "already a roll" in panel.plan_line.text()
+    panel.roll_edit.setText("Roll002")
+    panel.sync_plan()
+    assert panel.plan_line.text().startswith("Next roll: Roll002")
+
+
 def test_the_offered_name_is_free_and_a_roll_folder_gives_a_sibling(qapp, repo, tmp_path):
     panel = _output(repo, str(tmp_path))
     assert panel.next_roll() == (str(tmp_path), "Roll001")
@@ -297,7 +394,8 @@ def test_the_offered_name_is_free_and_a_roll_folder_gives_a_sibling(qapp, repo, 
 
 def test_new_roll_waits_for_a_running_scan(qapp, repo, tmp_path):
     panel = _output(repo, str(tmp_path))
-    panel.set_scanning(True)
+    panel.set_scanning("film", True)
+    panel.set_scanning("camera", False)
     assert not panel.new_roll_window_btn.isEnabled()
-    panel.set_scanning(False)
+    panel.set_scanning("film", False)
     assert panel.new_roll_window_btn.isEnabled()

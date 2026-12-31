@@ -2672,7 +2672,7 @@ class ScanlightSidebar(QWidget):
 
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
-        self.output.set_scanning(active)
+        self.output.set_scanning("camera", active)
         if active:
             self.status_strip.start_progress(_CAPTURE_BAR)
         else:

@@ -110,14 +110,21 @@ class MetadataFields:
         m = self._meta
         return place_summary(m.location_city, m.location_state, m.location_country, m.gps_latitude, m.gps_longitude)
 
-    def _on_place_edited(self) -> None:
+    def _typed_place(self) -> dict:
+        """What the Place text changes: blank clears the place, coordinates replace it, a place name is only shown."""
         text = self.place_edit.text().strip()
-        if not text:
-            return
-        coords = parse_coords(text)
-        if coords is None:
-            return
-        self._set_meta("Place", gps_latitude=coords[0], gps_longitude=coords[1])
+        coords = parse_coords(text) if text else (None, None)
+        if coords is None or text == self._place_text():
+            return {}
+        return {
+            "gps_latitude": coords[0],
+            "gps_longitude": coords[1],
+            **dict.fromkeys(("location_city", "location_state", "location_country"), ""),
+        }
+
+    def _on_place_edited(self) -> None:
+        if typed := self._typed_place():
+            self._set_meta("Place", **typed)
 
     def _open_location_picker(self) -> None:
         dlg = LocationPickerDialog(
@@ -244,6 +251,7 @@ class MetadataFields:
         return replace(
             self._meta,
             capture_date=capture_date,
+            **self._typed_place(),
             developer=self.developer_edit.text().strip(),
             process_dilution=self.dilution_edit.text().strip(),
             push_pull=PUSH_PULL_VALUES[self.push_pull_combo.currentIndex()],

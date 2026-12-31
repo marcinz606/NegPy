@@ -2105,7 +2105,7 @@ class ScanSidebar(QWidget):
 
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
-        self.output.set_scanning(active)
+        self.output.set_scanning("film", active)
         device = self._current_device()
         for body in (self.device_body, self.quality_body, self.framing_body, self.output_body):
             body.setEnabled(not active)

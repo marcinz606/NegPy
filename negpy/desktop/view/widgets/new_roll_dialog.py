@@ -39,10 +39,12 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.metadata_fields import MetadataFields
+from negpy.desktop.view.widgets.model_download_dialog import OrientDownloadDialog
 from negpy.desktop.view.widgets.searchable_gear_combo import SearchableGearCombo
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.geometry.models import CROP_RATIO_CHOICES, canonical_crop_ratio
+from negpy.features.geometry.orient import orient_model_available
 from negpy.features.metadata.gear_models import GearLibrary
 from negpy.features.metadata.models import MetadataConfig
 from negpy.kernel.system.i18n import tr
@@ -95,12 +97,13 @@ class NewRollDialog(MetadataFields, QDialog):
         repo=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(tr("Roll Start Settings") if started else tr("New Roll"))
+        self.setWindowTitle(tr("Roll Start Settings") if started else tr("Scan New Roll"))
         self.resize(900, 720)
         self._repo = repo
         self._library = gear_library
         self._started = started
         self._scanlight = scanlight
+        self._light = plan.settings.light
         self._meta = MetadataConfig(**{**plan.settings.metadata, **plan.once})
 
         root = QVBoxLayout(self)
@@ -267,12 +270,18 @@ class NewRollDialog(MetadataFields, QDialog):
             "np.flip-horizontal", tr("Flip Horizontal"), False, tr("Flip every frame left to right, for film scanned from the wrong side.")
         )
         self.flip_v_btn = labeled_toggle("np.flip-vertical", tr("Flip Vertical"), False, tr("Flip every frame top to bottom."))
+        self.auto_orient_btn = labeled_toggle(
+            "ph.compass",
+            tr("Auto Orient"),
+            False,
+            tr("Turn each photo of the roll upright once. Rotate turns the photos that Auto Orient is not sure about."),
+        )
         flips = QWidget()
         row = QHBoxLayout(flips)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.flip_h_btn, 1)
         row.addWidget(self.flip_v_btn, 1)
-        return self._column(field_row(tr("Rotate"), self.rotate_btn), field_row(tr("Flip"), flips))
+        return self._column(field_row(tr("Rotate"), self.rotate_btn), field_row(tr("Flip"), flips), field_row("", self.auto_orient_btn))
 
     def _build_look(self) -> QVBoxLayout:
         self.auto_crop_btn = labeled_toggle(
@@ -331,6 +340,7 @@ class NewRollDialog(MetadataFields, QDialog):
         self.film_btn.currentChanged.connect(lambda _i: self._sync_light())
         self.source_btn.currentChanged.connect(lambda _i: self._sync_light())
         self.source_btn.currentChanged.connect(lambda _i: self._sync_next_steps())
+        self.auto_orient_btn.clicked.connect(lambda on: on and self._get_orient_model())
         self.auto_crop_btn.toggled.connect(self.square_btn.setEnabled)
         self.look_combo.currentIndexChanged.connect(lambda _i: self.look_hint.setVisible(False))
         self.metadata_preset_combo.selection_changed.connect(self._on_metadata_preset)
@@ -370,6 +380,22 @@ class NewRollDialog(MetadataFields, QDialog):
         set_hint_kind(self.target_hint, "warning" if problem else "muted")
         self.start_btn.setEnabled(not problem)
 
+    def _get_orient_model(self) -> bool:
+        """Offer the download that Auto Orient needs; without it the choice goes off."""
+        if orient_model_available() or OrientDownloadDialog(self, repo=self._repo).exec() == QDialog.DialogCode.Accepted:
+            return True
+        self.auto_orient_btn.setChecked(False)
+        return False
+
+    def accept(self) -> None:
+        if not self.auto_orient_btn.isChecked() or self._get_orient_model():
+            super().accept()
+
+    def _on_gear_changed(self, field: str, combo: SearchableGearCombo) -> None:
+        super()._on_gear_changed(field, combo)
+        if field == "film_stock_id" and not combo.selected_id():
+            self._meta = replace(self._meta, film="")  # the window has no field that shows the bare name
+
     # ── choices ─────────────────────────────────────────────────────────
 
     def _show_settings(self, settings: NewRollSettings) -> None:
@@ -385,6 +411,7 @@ class NewRollDialog(MetadataFields, QDialog):
         self.half_frame_btn.setChecked(settings.half_frame)
         self.flip_h_btn.setChecked(settings.flip_horizontal)
         self.flip_v_btn.setChecked(settings.flip_vertical)
+        self.auto_orient_btn.setChecked(settings.auto_orient)
         self.auto_crop_btn.setChecked(settings.auto_crop)
         self.square_btn.setChecked(settings.square_first)
         self.square_btn.setEnabled(settings.auto_crop)
@@ -401,14 +428,16 @@ class NewRollDialog(MetadataFields, QDialog):
     def _sync_light(self) -> None:
         """Hidden where the choice does nothing: a B&W negative prints the same under either light, and
         a Scanlight's own preset sets its light."""
-        own_light = self._scanlight and self.source_btn.currentData() == scan_setups.CAMERA
-        self.light_row.setVisible(self.film_btn.currentData() != new_roll.BW and not own_light)
+        self.light_row.setVisible(self.film_btn.currentData() != new_roll.BW and not self._own_light())
+
+    def _own_light(self) -> bool:
+        return self._scanlight and self.source_btn.currentData() == scan_setups.CAMERA
 
     def _sync_next_steps(self) -> None:
         if self._started:
             self.next_steps.setText(
                 tr(
-                    "Film and metadata change every frame that follows the roll. Rotation, flips, crop and edit preset "
+                    "Film and metadata change every frame that follows the roll. Rotation, flips, Auto Orient, crop and edit preset "
                     "change new frames and the frames you have not opened yet."
                 )
             )
@@ -428,11 +457,12 @@ class NewRollDialog(MetadataFields, QDialog):
         settings = NewRollSettings(
             film=self.film_btn.currentData(),
             source=self.source_btn.currentData(),
-            light=self.light_btn.currentData(),
+            light=self._light if self._own_light() else self.light_btn.currentData(),
             half_frame=self.half_frame_btn.isChecked(),
             rotation=self.rotate_btn.currentData(),
             flip_horizontal=self.flip_h_btn.isChecked(),
             flip_vertical=self.flip_v_btn.isChecked(),
+            auto_orient=self.auto_orient_btn.isChecked(),
             auto_crop=self.auto_crop_btn.isChecked(),
             square_first=self.square_btn.isChecked(),
             crop_ratio=str(self.ratio_combo.currentData()),
