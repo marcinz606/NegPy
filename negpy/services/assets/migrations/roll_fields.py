@@ -318,7 +318,13 @@ def migrate_points_to_frames(repo) -> None:
 
 
 def with_frame_seed(config: WorkspaceConfig, seed: dict) -> WorkspaceConfig:
-    """*config* with the crop, Cast Removal, and White and Black Point of a roll's frame seed."""
+    """*config* with the orientation, crop, Cast Removal, and White and Black Point of a roll's frame seed."""
+    turned = {f: seed[f] for f in ("rotation", "flip_horizontal", "flip_vertical") if f in seed}
+    if turned:
+        config = replace(config, geometry=replace(config.geometry, **turned))
+    if "crop_rect" in seed:
+        # A carried rect was placed on another roll's frame.
+        config = with_auto_crop(config, False)
     config = _with_roll_crop(config, seed, set())
     points = {f: float(seed[f]) for f in _POINT_FIELDS if f in seed}
     if points:

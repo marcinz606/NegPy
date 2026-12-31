@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.kernel.system.text import count_of, human_bytes
+from negpy.desktop import new_roll
 from negpy.desktop.view.sidebar.scan_output import UNSAFE_ROLL_NAME, ScanOutputPanel
 from negpy.desktop.view.styles.templates import (
     default_button_height,
@@ -100,6 +101,11 @@ _CAPTURE_MODE_LABELS: tuple[tuple[ScanCaptureMode, str, str], ...] = (
     ),
 )
 
+_FILM_TYPE_OF_ROLL = {
+    new_roll.COLOR: FilmType.NEGATIVE.value,
+    new_roll.BW: FilmType.MONO.value,
+    new_roll.SLIDE: FilmType.POSITIVE.value,
+}
 _ME_CAPTURE_MODES = (ScanCaptureMode.FIXED_ME, ScanCaptureMode.ADAPTIVE_ME, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
 _STACKING_CAPTURE_MODES = (ScanCaptureMode.MULTI_PASS, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
 
@@ -2080,8 +2086,26 @@ class ScanSidebar(QWidget):
         self.eject_btn.setEnabled(bool(device and device.capabilities.can_eject) and not self._scanning)
         self.status_strip.set_message(tr("Eject failed: {msg}", msg=msg))
 
+    def reset_for_new_roll(self, film: str) -> None:
+        """Clear what belongs to the film that was in the scanner: the frame picks, crops and offsets
+        and the exposure lock. *film* sets Film; Slide leaves a Kodachrome choice alone."""
+        from dataclasses import replace
+
+        self._drop_strip_state()
+        self._on_unlock_exposure()
+        wanted = _FILM_TYPE_OF_ROLL[film]
+        if film == new_roll.SLIDE and self._settings.film_type == FilmType.KODACHROME.value:
+            return
+        index = self.film_type_btn.findData(wanted)
+        if index >= 0:
+            self.film_type_btn.setCurrentIndex(index)
+        else:
+            # No device yet: the form takes the saved film once one shows.
+            self.settings = replace(self._settings, film_type=wanted)
+
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
+        self.output.set_scanning(active)
         device = self._current_device()
         for body in (self.device_body, self.quality_body, self.framing_body, self.output_body):
             body.setEnabled(not active)

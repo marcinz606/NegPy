@@ -15,9 +15,11 @@ from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, pyqtSigna
 from negpy.desktop.settings_catalog import (
     BW_UNUSED_LAB_FIELDS,
     GLOBAL_TIER_SECTIONS,
+    LOOK_ROWS,
     ROLL_CARD_LABELS,
     WHITE_BALANCE_ROW_ID,
     apply_selected_fields,
+    preset_config,
     same_meter_inputs,
     selected_flat_dict,
 )
@@ -61,6 +63,7 @@ from negpy.features.process.models import (
     invalidate_local_bounds,
     mode_aware_exposure_reset,
     scan_setup_values,
+    with_film_fields,
     with_process_mode,
 )
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_ice_default, with_scanner_positive_default
@@ -1010,14 +1013,17 @@ def resolve_asset_upright(params: WorkspaceConfig, asset: dict) -> WorkspaceConf
     return rotated_config(params, -turns if geometry.flip_horizontal != geometry.flip_vertical else turns)
 
 
-def resolve_asset_capture(params: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
+def resolve_asset_capture(params: WorkspaceConfig, asset: dict, roll_decides: bool = False) -> WorkspaceConfig:
     """Open a fresh Blend or Single Exposure frame as its capture imported it: C-41, with the
     narrowband rig's decode and print stock. The import applies these only to a frame opened in
     the capture session; a trichrome needs no such record, because its triplet decides its decode.
-    Applied only when the frame has no saved edit, so a later change on it still wins."""
+    Applied only when the frame has no saved edit, so a later change on it still wins.
+    *roll_decides*: a New Roll plan already set the film and the print stock, so only the decode applies."""
     if asset.get("capture") not in (BLEND, SINGLE):
         return params
     linear_raw, paper = scan_setup_values("camera", "narrowband")
+    if roll_decides:
+        return replace(params, process=replace(params.process, linear_raw=linear_raw))
     params = with_process_mode(params, ProcessMode.C41)
     params = replace(params, process=replace(params.process, linear_raw=linear_raw))
     if params.exposure.paper_profile in SCAN_SETUP_PAPERS:
@@ -1361,7 +1367,7 @@ class DesktopSessionManager(QObject):
             self.state.bake_on_export = bool(saved_bake_export)
 
         self.state.export_presets = self.repo.load_export_presets()
-        self.state.config = self._empty_session_config()
+        self.state.config = self.carried_config()
 
     def _invalidate_search_facts(self) -> None:
         self._search_facts = None
@@ -1640,7 +1646,7 @@ class DesktopSessionManager(QObject):
             return config
         return replace(config, flatfield=replace(config.flatfield, profile_id=fallback_id))
 
-    def _empty_session_config(self) -> WorkspaceConfig:
+    def carried_config(self) -> WorkspaceConfig:
         """The config with no frame loaded: what the next fresh frame gets. Any persisted
         edit snapshots it as the sticky config, so it must hold the sticky values."""
         return self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False)
@@ -1787,8 +1793,7 @@ class DesktopSessionManager(QObject):
             self._carried_turn = turn
             self.carried_turn_changed.emit()
 
-    @staticmethod
-    def _asset_defaults(config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
+    def _asset_defaults(self, config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
         """Overlay everything an asset contributes that is not an edit: what the asset *is*.
 
         Its film process if it is a composite (a fresh hash would otherwise take the stale
@@ -1801,7 +1806,7 @@ class DesktopSessionManager(QObject):
         sticky settings, a reset from bare defaults.
         """
         config = resolve_asset_process_mode(config, asset)
-        config = resolve_asset_capture(config, asset)
+        config = resolve_asset_capture(config, asset, roll_decides=self._started_by_new_roll(asset))
         config = resolve_asset_upright(config, asset)
         config = resolve_asset_hdr_seed(config, asset)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(config, asset), asset), asset)
@@ -1822,10 +1827,28 @@ class DesktopSessionManager(QObject):
         if roll_id is None:
             return self._without_unbaselined_averages(config)
         if fresh and (seed := rolls.frame_seed(self.repo, roll_id)):
+            if rolls.roll_start(self.repo, roll_id) is not None:
+                config = self._with_roll_look(config, asset, roll_id, seed)
             config = with_frame_seed(config, seed)
         file_hash = unforked_hash(asset["hash"])
         config = rolls.resolve_roll_config(self.repo, roll_id, file_hash, config)
         return rolls.resolve_roll_baseline(self.repo, roll_id, file_hash, config)
+
+    def _with_roll_look(self, config: WorkspaceConfig, asset: dict, roll_id: str, seed: dict) -> WorkspaceConfig:
+        """*config* with the look a New Roll plan put in *seed*. The roll's film goes first, because a
+        switch of Film Mode moves the defaults that the look then sets."""
+        defaults = rolls.roll_defaults(self.repo, roll_id)
+        config = with_film_fields(config, {f: defaults[f] for f in rolls.card_fields("film") if f in defaults})
+        config = scan_setups.with_setup(config, self.scan_setup_for(asset))
+        rows = [r for r in LOOK_ROWS if all(f in seed for f in r.fields)]
+        if not rows:
+            return config
+        look = preset_config({f: seed[f] for r in rows for f in r.fields})
+        return apply_selected_fields(look, config, rows)
+
+    def _started_by_new_roll(self, asset: dict) -> bool:
+        roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)
+        return roll_id is not None and rolls.roll_start(self.repo, roll_id) is not None
 
     @staticmethod
     def _without_unbaselined_averages(config: WorkspaceConfig) -> WorkspaceConfig:
@@ -1966,24 +1989,27 @@ class DesktopSessionManager(QObject):
         mode = asset.get("process_mode") or (saved.process.process_mode if saved is not None else "")
         return str(mode), (int(asset.get("upright") or 0) % 4, False, False) if saved is None else orientation_key(saved.geometry)
 
+    def save_open_frame(self) -> None:
+        """Save the open frame's edit before it leaves the canvas, but only one the user made."""
+        self.commit_brush_size()
+        if not self.state.current_file_hash:
+            return
+        self.end_frame_previews()
+        self._commit_preview()
+        if self._config_dirty:
+            self.repo.save_file_settings(self.state.current_file_hash, self.state.config, file_path=self.state.current_file_path or "")
+            self.settings_saved.emit()
+        # Re-entry resumes at the top stored step, so the live config must be that step.
+        if 0 < self.state.undo_index == self.state.max_history_index:
+            self.repo.save_history_step(self.state.current_file_hash, self.state.undo_index, self.state.config)
+
     def select_file(self, index: int, selection_override: Optional[List[int]] = None) -> None:
         """
         Changes active file and hydrates state from repository.
         """
         if 0 <= index < len(self.state.uploaded_files):
-            self.commit_brush_size()
-            # Save current before switching, but only if user actually made explicit edits
+            self.save_open_frame()
             if self.state.current_file_hash:
-                self.end_frame_previews()
-                self._commit_preview()
-                if self._config_dirty:
-                    self.repo.save_file_settings(
-                        self.state.current_file_hash, self.state.config, file_path=self.state.current_file_path or ""
-                    )
-                    self.settings_saved.emit()
-                # Re-entry resumes at the top stored step, so the live config must be that step.
-                if 0 < self.state.undo_index == self.state.max_history_index:
-                    self.repo.save_history_step(self.state.current_file_hash, self.state.undo_index, self.state.config)
                 self.active_file_changing.emit()
             self._config_dirty = False
 
@@ -2312,7 +2338,7 @@ class DesktopSessionManager(QObject):
         if not rows:
             return 0
         self.update_config(apply_selected_fields(source, self.state.config, rows), persist=True, render=False)
-        self.state.config = self._empty_session_config()
+        self.state.config = self.carried_config()
 
         def values(config: WorkspaceConfig, row) -> dict:
             return {k: v for k, v in selected_flat_dict(config, [row]).items() if k != "tone_version"}  # never carried
@@ -3039,7 +3065,9 @@ class DesktopSessionManager(QObject):
             if roll_id is not None:
                 rolls.clear_frame_overrides(self.repo, roll_id, unforked_hash(asset["hash"]))
             config = self._overlay_roll_defaults(config, asset, fresh=True)
-        return self._mode_aware_reset_defaults(self._asset_defaults(config, asset))
+        config = self._asset_defaults(config, asset)
+        # A New Roll plan's look already sets these per film, or on purpose otherwise.
+        return config if asset.get("hash") and self._started_by_new_roll(asset) else self._mode_aware_reset_defaults(config)
 
     @staticmethod
     def _mode_aware_reset_defaults(config: WorkspaceConfig) -> WorkspaceConfig:
@@ -3448,7 +3476,7 @@ class DesktopSessionManager(QObject):
         self.state.peek_frame = None
         self.state.export_view = None
         self.state.has_ir = False
-        self.state.config = self._empty_session_config()
+        self.state.config = self.carried_config()
         self._config_dirty = False
         with self.state.metrics_lock:
             self.state.last_metrics.clear()

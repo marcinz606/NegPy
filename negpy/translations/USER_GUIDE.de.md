@@ -2,12 +2,13 @@
 
 NegPy ist eine virtuelle Dunkelkammer, die Filmscans zu fertigen Bildern macht. Deine Originaldateien bleiben unverändert. NegPy speichert deine Bearbeitungen in einer lokalen Datenbank. Wähle die Sprache unter Einstellungen → Oberfläche → Sprache und starte NegPy neu. Die Option „Systemstandard“ folgt der Systemsprache und nutzt Englisch, wenn NegPy diese Sprache nicht kennt. Fehlt eine Übersetzung für einen Bereich, zeigt NegPy den englischen Text.
 
-<!-- panel:library src:844134ee -->
+<!-- panel:library src:66fcc3de -->
 ### Bibliothek
 
 Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. NegPy verschiebt, benennt oder löscht deine Dateien nie.
 
 *   **+**: **Ordner als Rolle importieren…** macht aus einem Ordner eine Rolle und öffnet sie. **Unterordner als Rollen importieren…** macht aus jedem Unterordner mit Bildern eine Rolle. Auf die Bibliothek gezogene Ordner werden ebenfalls importiert.
+*   **Neue Rolle…**: richtet die nächste zu scannende Rolle ein.
 *   **Klicke** auf eine Rolle, um über der Liste einige ihrer Fotos und ihre Angaben zu sehen. **Doppelklicke** darauf (oder drücke Enter), um sie zu öffnen.
 *   **⋮** oder Rechtsklick zeigt, was du mit einer Rolle gerade tun kannst: **Öffnen**, **Alle entladen…**, **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
 *   **Rollen filtern…** (`Ctrl+F`) findet Rollen nach Name, Ordner oder Film. **Sortieren** ordnet sie nach Name oder nach dem Datum, an dem du sie hinzugefügt hast. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
@@ -685,7 +686,7 @@ Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwe
 *   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die IR-Entfernung hinzu, gespeichert als `_IR`-Datei, die der Filmstreifen ausblendet. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
 *   **Kanalverzögerung**: eine Pause zwischen den Belichtungen eines Scans oder einer Kalibrierung, auch vor der Infrarotbelichtung, für Kameras, die sie brauchen.
 
-<!-- panel:scan_output src:f8215929 -->
+<!-- panel:scan_output src:70f23d78 -->
 ### Ausgabe
 
 Gilt für beide Scanner.
@@ -694,6 +695,7 @@ Gilt für beide Scanner.
 *   **Scans sind**: **Einzelne Fotos** landen im Ordner und erben keine Rolleneinstellungen, etwa für eine Schachtel gemischter Dias. **Eine Rolle** öffnet die Scans als Rolle, deren Bilder Einstellungen teilen können.
 *   **Rolle** (Eine Rolle): der Name der Rolle und ihr Unterordner. Leer lassen, damit der Ordner selbst die Rolle ist. **+** springt zum nächsten unbenutzten Namen (`Roll001` zu `Roll002`).
 *   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
+*   **Neue Rolle…**: richtet die nächste Rolle in einem Fenster ein. Die Zeile darunter zeigt, womit die nächste oder die gerade gescannte Rolle beginnt. Der Stift ändert es. **×** verwirft es vor dem ersten Scan.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:582c41f0 -->

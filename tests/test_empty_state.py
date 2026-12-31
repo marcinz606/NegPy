@@ -50,7 +50,7 @@ def test_load_menu_offers_every_import_route(overlay, monkeypatch):
 
     monkeypatch.setattr("negpy.desktop.view.main_window.QMenu", _Menu)
     overlay._show_load_menu()
-    assert captured == ["Import Folder as a Roll…", "Add Files…", "Scan…"]
+    assert captured == ["Import Folder as a Roll…", "Add Files…", "New Roll…", "Scan…"]
 
 
 def test_tour_button_emits_its_signal(overlay):

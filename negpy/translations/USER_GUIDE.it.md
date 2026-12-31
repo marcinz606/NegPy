@@ -158,12 +158,13 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 
 ## 2. Libreria e Striscia pellicola
 
-<!-- panel:library src:844134ee -->
+<!-- panel:library src:66fcc3de -->
 ### Libreria
 
 La scheda **Libreria** (`Ctrl+L`) elenca i tuoi **rullini**. Un rullino è un gruppo di fotogrammi con un nome, di solito una pellicola: un **rullino-cartella** o un **rullino virtuale**. L'importazione registra la cartella; NegPy non sposta, rinomina né elimina mai i tuoi file.
 
 *   **+**: **Importa cartella come rullino…** crea un rullino da una cartella e lo apre. **Importa sottocartelle come rullini…** crea un rullino da ogni sottocartella che contiene immagini. Anche trascinare delle cartelle sulla Libreria le importa.
+*   **Nuovo rullino…**: prepara il prossimo rullino da scansionare.
 *   **Fai clic** su un rullino per vedere alcune delle sue foto e i suoi dati sopra l'elenco. **Fai doppio clic** (o premi Invio) per aprirlo.
 *   **⋮** o clic destro mostra che cosa puoi fare ora con un rullino: **Apri**, **Chiudi tutti…**, **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** ed **Elimina…**. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
 *   **Filtra i rullini…** (`Ctrl+F`) trova i rullini per nome, cartella o pellicola. **Ordina** li dispone per nome o per data di aggiunta. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
@@ -941,7 +942,7 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la Rimozione IR, salvata come file `_IR` che la striscia pellicola nasconde. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
 *   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione o di una calibrazione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
-<!-- panel:scan_output src:f8215929 -->
+<!-- panel:scan_output src:70f23d78 -->
 ### Uscita
 
 Condiviso da entrambi gli scanner.
@@ -950,6 +951,7 @@ Condiviso da entrambi gli scanner.
 *   **Scansioni**: **Foto separate** vanno nella cartella e non ereditano impostazioni di rullino, come per una scatola di diapositive miste. **Un rullino** apre le scansioni come rullino, e i suoi fotogrammi possono condividere le impostazioni.
 *   **Rullino** (Un rullino): il nome del rullino e la sua sottocartella. Lascialo vuoto perché la cartella stessa sia il rullino. **+** passa al prossimo nome non usato (da `Roll001` a `Roll002`).
 *   La riga sotto mostra dove va la prossima scansione. Avvisa quando le foto separate finirebbero in una cartella che è già un rullino.
+*   **Nuovo rullino…**: prepara il prossimo rullino in una sola finestra. La riga sotto mostra con che cosa inizia il prossimo rullino, o quello che stai scansionando. La penna lo cambia. **×** lo scarta prima della prima scansione.
 *   **Formato** e **Nome file** (scanner per pellicola): TIFF, oppure TIFF (mono) per il B/N, e il modello del nome file (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:582c41f0 -->

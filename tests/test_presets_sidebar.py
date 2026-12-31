@@ -272,7 +272,7 @@ def test_apply_with_no_frame_open_sets_the_carried_settings(qapp, tmp_path, monk
     assert (mgr.state.config.exposure.density, mgr.state.config.exposure.grade) == (1.7, 120.0)
     carried = load_sticky_config(mgr.repo)
     assert (carried.exposure.density, carried.exposure.grade) == (1.7, 120.0)
-    assert mgr._empty_session_config().exposure.density == 1.7
+    assert mgr.carried_config().exposure.density == 1.7
 
 
 def test_apply_with_no_frame_open_offers_only_carried_rows_and_says_why(qapp, tmp_path, monkeypatch):
@@ -281,7 +281,7 @@ def test_apply_with_no_frame_open_offers_only_carried_rows_and_says_why(qapp, tm
     assert seen["rows"] == {"exposure.density"}
     assert len(seen["hints"]) == 1 and "Persistent Settings" in seen["hints"][0]
     assert mgr.state.config.exposure.density == 1.7
-    assert mgr._empty_session_config().exposure.grade == WorkspaceConfig().exposure.grade
+    assert mgr.carried_config().exposure.grade == WorkspaceConfig().exposure.grade
 
 
 def test_apply_with_carrying_off_says_so_instead_of_an_empty_dialog(qapp, tmp_path, monkeypatch):

@@ -694,6 +694,7 @@ class ShortcutManager:
                 else None
             ),
             "scan_as_roll": lambda: right.scan_output.set_as_roll(not right.scan_output.as_roll()),
+            "new_roll": self.window.open_new_roll,
             "scan_new_roll": lambda: right.scan_output.new_roll_btn.click(),
             "scanlight_light": lambda: (
                 right.scanlight_sidebar.light_btn.click() if not right.scanlight_sidebar.light_body.isHidden() else None
