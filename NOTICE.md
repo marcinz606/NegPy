@@ -132,7 +132,10 @@ ML AWB (auto white balance) downloads, only after the user accepts its license, 
 CACM (https://github.com/NothingIknow/CACM), Copyright (c) 2027 CACM Authors, MIT License.
 CACM contains weights derived from Meta's DINOv3, under the DINOv3 License
 (media/licenses/DINOV3.md). NegPy ships neither model. negpy/services/assets/white_model.py
-follows CACM's pass schedule.
+follows CACM's pass schedule. Model inference runs on ONNX Runtime (onnxruntime, and
+onnxruntime-ep-webgpu on Apple Silicon macOS), Copyright (c) Microsoft Corporation, MIT License
+(https://github.com/microsoft/onnxruntime). onnxruntime-ep-webgpu includes Google Dawn, Copyright
+2017-2026 The Dawn & Tint Authors, BSD-3-Clause License (https://dawn.googlesource.com/dawn).
 
 The capture time zone lookup uses [tzfpy](https://github.com/ringsaturn/tzfpy), Copyright (c)
 ringsaturn, MIT License. Its time zone boundaries come from timezone-boundary-builder via

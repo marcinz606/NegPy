@@ -47,7 +47,7 @@ from negpy.features.finish.processor import FinishProcessor, rebate_tone
 from negpy.kernel.system.config import APP_CONFIG, render_scale_factor
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 from negpy.kernel.system import timing
-from negpy.services.assets.white_model import light_reader, white_model_runs
+from negpy.services.assets.white_model import light_reader, white_model_ready, white_model_runs
 from negpy.services.rendering.base_read import base_log_for
 
 logger = get_logger(__name__)
@@ -276,7 +276,7 @@ class DarkroomEngine:
             settings.process.auto_wb,
             settings.process.auto_wb_strength,
             settings.process.auto_wb_contrast,
-            white_model_runs() if settings.process.auto_wb else 0,
+            (white_model_runs(), white_model_ready()) if settings.process.auto_wb else None,
             settings.process.use_luma_average,
             settings.process.use_color_average,
             settings.process.is_local_initialized,

@@ -267,9 +267,13 @@ def _run_headless_render(launch, override_cfg) -> int:
 
     apply_override(override_cfg, APP_CONFIG)
     if os.path.isfile(APP_CONFIG.settings_db_path) and os.path.isfile(APP_CONFIG.edits_db_path):
+        from negpy.services.assets.white_model import set_white_model_gpu_enabled
+
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         apply_stored_override(override_cfg, APP_CONFIG, repo.get_global_setting)
         use_saved_orient_model(repo.get_global_setting)
+        if (saved_gpu := repo.get_global_setting("gpu_enabled")) is not None:
+            set_white_model_gpu_enabled(bool(saved_gpu))
     app = QCoreApplication(sys.argv)
     app.setApplicationName("NegPy")
     try:

@@ -132,7 +132,7 @@ from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.override import INTEGRATED_GPU_TEXTURE_CAP_DEFAULT
 from negpy.kernel.system.paths import get_resource_path
 from negpy.kernel.system import timing
-from negpy.services.assets.white_model import light_reader, white_model_runs
+from negpy.services.assets.white_model import light_reader, white_model_ready, white_model_runs
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.source_identity import without_size
 from negpy.services.export.print import PrintService
@@ -431,7 +431,7 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         p.auto_wb,
         p.auto_wb_strength,
         p.auto_wb_contrast,
-        white_model_runs() if p.auto_wb else 0,
+        (white_model_runs(), white_model_ready()) if p.auto_wb else None,
         p.use_luma_average,
         p.use_color_average,
         p.locked_floors,

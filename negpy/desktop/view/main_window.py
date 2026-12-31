@@ -1027,7 +1027,9 @@ class MainWindow(QMainWindow):
             if then is not None:
                 then()
             self.controller.white_balance_new_frames()
-        elif then is None:
+        if accepted or white_model_ready():
+            self.controller.white_model_arrived()
+        if not accepted and then is None:
             session.set_auto_wb_new(False)
             self.controller.set_status(tr("ML AWB New Photos is off. Turn it on in Preferences › ML Models."), 6000)
 

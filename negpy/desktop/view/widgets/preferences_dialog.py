@@ -684,10 +684,13 @@ class PreferencesDialog(QDialog):
 
     def _on_auto_wb_changed(self, checked: bool) -> None:
         if checked and not white_model.white_model_ready():
-            if WhiteDownloadDialog(self, repo=self.repo).exec() != QDialog.DialogCode.Accepted:
+            accepted = WhiteDownloadDialog(self, repo=self.repo).exec() == QDialog.DialogCode.Accepted
+            if accepted or white_model.white_model_ready():
+                self._white_hint.hide()
+                self.controller.white_model_arrived()
+            if not accepted:
                 self.auto_wb_box.setChecked(False)  # cancelled or failed -- stays off
                 return
-            self._white_hint.hide()
         self.session.set_auto_wb_new(checked)
 
     def _on_orient_model_changed(self, _index: int) -> None:

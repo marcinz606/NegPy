@@ -250,6 +250,7 @@ from negpy.features.process.models import (
 )
 from negpy.infrastructure.loaders.source_kind import with_scanner_positive_default
 from negpy.desktop.settings_catalog import (
+    AUTO_WB_FIELDS,
     ROLL_CARD_LABELS,
     BOUNDS_INPUT_FIELDS,
     changed_settings,
@@ -270,7 +271,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
     thumbnail_fingerprint,
 )
 from negpy.services.assets import semantic_model
-from negpy.services.assets.white_model import run_white_model_again, warm_white_model, white_model_ready
+from negpy.services.assets.white_model import run_white_model_again, warm_white_model, white_model_ready, white_model_runs
 from negpy.features.retouch.logic import ScratchLine, downsample_ir, refine_scratch, trace_scratch
 from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
@@ -3516,6 +3517,9 @@ class AppController(QObject):
             self.state.proof_scopes,
             exposure_models.TARGETS_REVISION,
             hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
+            (white_model_runs(), white_model_ready())
+            if auto_wb_sets_white(config.process) and not config.process.is_local_initialized
+            else None,
         )
         return hashlib.md5(repr(parts).encode()).hexdigest()
 
@@ -5818,6 +5822,10 @@ class AppController(QObject):
         if geometry.autocrop_orient and not (geometry.crop_from_auto and orients_on_arm(geometry) and orient_model_available()):
             # It turns nothing as it draws.
             config = replace(config, geometry=replace(geometry, autocrop_orient=False))
+        process = config.process
+        if process.auto_wb and not (process.is_local_initialized or (auto_wb_sets_white(process) and white_model_ready())):
+            default = DEFAULT_WORKSPACE_CONFIG.process
+            config = replace(config, process=replace(process, **{f: getattr(default, f) for f in AUTO_WB_FIELDS}))
         return thumbnail_fingerprint(
             config,
             workspace_color_space=self.state.workspace_color_space,
@@ -7245,9 +7253,14 @@ class AppController(QObject):
         )
         self.config_updated.emit()
 
+    def _effective_meter_inputs_key(self, config: WorkspaceConfig) -> str:
+        if config.process.auto_wb and not white_model_ready():
+            config = replace(config, process=with_auto_wb(config.process, False))
+        return meter_inputs_key(config)
+
     def _baseline_inputs(self, asset: dict, config: WorkspaceConfig) -> tuple:
         """What the background check reads from a frame: render path, whether it waits for Auto Crop, meter inputs."""
-        return render_path(config.process), self._waits_for_auto_crop(asset, config=config), meter_inputs_key(config)
+        return render_path(config.process), self._waits_for_auto_crop(asset, config=config), self._effective_meter_inputs_key(config)
 
     def _schedule_baseline_after_edit(self) -> None:
         """Schedules the background check when an edit can have moved a frame it reads: the open or
@@ -7271,7 +7284,7 @@ class AppController(QObject):
             self._background_baseline_timer.start()
 
     def _meter_inputs(self, frames: List[dict]) -> Dict[str, str]:
-        return {f["hash"]: meter_inputs_key(self._config_for_batch_asset(f)) for f in frames}
+        return {f["hash"]: self._effective_meter_inputs_key(self._config_for_batch_asset(f)) for f in frames}
 
     @staticmethod
     def _inputs_changed(saved: dict, inputs: Dict[str, str]) -> bool:
@@ -8023,6 +8036,18 @@ class AppController(QObject):
         self.session.store_auto_wb(before)
         return len(before)
 
+    def white_model_arrived(self) -> None:
+        """The ML AWB model is now on disk: flag metered fallback thumbnails stale and refresh the open frame."""
+        if files := list(self.state.uploaded_files):
+            self._seed_stale_thumbnails(files, restart=True)
+        if self.state.active_roll_id and self.state.auto_roll_average:
+            self._background_baseline_timer.start()
+        process = self.state.config.process
+        if self.state.current_file_hash and process.auto_wb:
+            self.config_updated.emit()
+            if auto_wb_sets_white(process) and not process.is_local_initialized and self._expected_render_key != self._render_memo_key():
+                self.request_render()
+
     def white_balance_new_frames(self) -> None:
         """With ML AWB New Photos on, turn it on for each loaded frame with no saved edit that has never
         had this done. That is no edit, so the frame still follows the defaults. Without the model the frames wait."""
@@ -8040,7 +8065,13 @@ class AppController(QObject):
             return
         mark = (True, self._film_contrast())
         self.session.store_auto_wb(dict.fromkeys(new, mark))
-        if self.state.current_file_hash in new:  # still loading: its first render would save it without
+        current, new_set = self.state.current_file_hash, set(new)
+        self.session.refresh_average_marks(new_set)
+        if offscreen := [f for f in self.state.uploaded_files if f.get("hash") in new_set and f.get("hash") != current]:
+            self._seed_stale_thumbnails(offscreen)
+        if self.state.active_roll_id and self.state.auto_roll_average:
+            self._background_baseline_timer.start()
+        if current in new_set:  # still loading: its first render would save it without
             config = self.state.config
             self.state.config = replace(config, process=with_auto_wb(config.process, *mark))
             self.config_updated.emit()
@@ -12671,7 +12702,8 @@ class AppController(QObject):
         bounds = metrics.get("log_bounds_base") or metrics.get("log_bounds")
         changes = self._measured_fade_white(metrics)
         changes.update(self._measured_fade_crossover(metrics, replace(proc, **changes)))
-        if bounds and not (proc.use_luma_average and proc.use_color_average):
+        waiting_for_white_model = auto_wb_sets_white(proc) and not proc.is_local_initialized and not white_model_ready()
+        if bounds and not (proc.use_luma_average and proc.use_color_average) and not waiting_for_white_model:
             if not proc.lock_bounds and (bounds.floors != proc.local_floors or bounds.ceils != proc.local_ceils):
                 changes["local_floors"] = bounds.floors
                 changes["local_ceils"] = bounds.ceils

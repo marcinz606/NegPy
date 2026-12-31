@@ -33,8 +33,12 @@ def model(monkeypatch):
 
 
 @pytest.fixture
-def app(qapp, tmp_path, model):
+def app(qapp, tmp_path, model, monkeypatch):
     """A controller over a real session and database, whose library knows the film's contrast."""
+    monkeypatch.setattr(controller_module.APP_CONFIG, "cache_dir", str(tmp_path / "cache"))
+    monkeypatch.setattr(controller_module.APP_CONFIG, "user_icc_dir", str(tmp_path / "icc"))
+    local_model = white_model.WhiteModel()
+    monkeypatch.setattr(white_model, "_MODEL", local_model)
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
     repo.initialize()
     repo.measured_color_bounds = lambda: LIBRARY
@@ -48,6 +52,8 @@ def app(qapp, tmp_path, model):
     controller.request_render = MagicMock()
     controller.first_orient_requested.disconnect()
     yield controller
+    if local_model._idle is not None:
+        local_model._idle.cancel()
     controller._background_baseline_timer.stop()
     for thread in {t for t in vars(controller).values() if hasattr(t, "quit") and hasattr(t, "isRunning")}:
         if thread.isRunning():
@@ -436,6 +442,77 @@ def test_a_render_without_a_window_follows_the_mark() -> None:
 
 def test_it_belongs_to_the_photo_and_not_to_the_roll() -> None:
     assert not [name for card in rolls.ROLL_DEFAULT_FIELDS for name in rolls.card_fields(card) if name.startswith("auto_wb")]
+
+
+def test_a_thumbnail_drawn_without_the_model_becomes_stale_once_it_downloads(app, model) -> None:
+    from PIL import Image
+    from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+    files = _load(app, "unmeasured", "measured")
+    _save(app, files[0], auto_wb=True, auto_wb_contrast=CONTRAST)
+    _save(app, files[1], auto_wb=True, auto_wb_contrast=CONTRAST, **BOUNDS)
+    plain = app.thumbnail_fingerprint_for(app.session.config_for_asset(files[0]))
+    plain_off = app.thumbnail_fingerprint_for(
+        replace(app.session.config_for_asset(files[0]), process=replace(_process(app, files[0]), auto_wb=False, auto_wb_contrast=None))
+    )
+    assert plain != plain_off
+
+    model.here = False
+    img = Image.new("RGB", (app.asset_store.thumb_size if hasattr(app.asset_store, "thumb_size") else 256, 256))
+    for f in files:
+        fp = app.thumbnail_fingerprint_for(app._config_for_batch_asset(f))
+        app.asset_store.save_thumbnail(asset_thumbnail_key(f), img, fingerprint=fp)
+    assert app.thumbnail_fingerprint_for(app._config_for_batch_asset(files[0])) == plain_off
+    assert not app.thumbnail_is_stale(files[0]) and not app.thumbnail_is_stale(files[1])
+
+    model.here = True
+    assert app.thumbnail_is_stale(files[0]), "drawn on metered white before the model arrived"
+    assert not app.thumbnail_is_stale(files[1]), "saved bounds already hold the model's white"
+
+
+def test_opening_an_auto_wb_photo_without_the_model_does_not_bake_metered_bounds(app, model) -> None:
+    from negpy.features.exposure.normalization import LogNegativeBounds
+
+    model.here = False
+    files = _load(app, "open_frame", "offscreen")
+    _save(app, files[0], auto_wb=True, auto_wb_contrast=CONTRAST)
+    _save(app, files[1], auto_wb=True, auto_wb_contrast=CONTRAST)
+    app.session.select_file(0)
+    memo_before = app._render_memo_key()
+
+    app._on_metrics_updated(
+        {
+            "source_hash": files[0]["hash"],
+            "log_bounds_base": LogNegativeBounds((-1.8, -1.9, -2.0), (-0.8, -0.9, -1.0)),
+        }
+    )
+    assert not app.state.config.process.is_local_initialized, "metered fallback must not save as ML AWB bounds"
+
+    app.request_render.reset_mock()
+    synced = []
+    app.config_updated.connect(lambda: synced.append(True))
+    model.here = True
+    app.white_model_arrived()
+
+    assert memo_before != app._render_memo_key()
+    assert synced and app.request_render.called
+
+
+def test_turning_on_ml_awb_new_photos_flags_rendered_offscreen_thumbnails_stale(qapp, app) -> None:
+    from PIL import Image
+    from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+    files = _load(app, "open_frame", "offscreen")
+    app.session.select_file(0)
+    img = Image.new("RGB", (256, 256))
+    key = asset_thumbnail_key(files[1])
+    app.asset_store.save_thumbnail(key, img, fingerprint=app.thumbnail_fingerprint_for(app._config_for_batch_asset(files[1])))
+    assert not app.thumbnail_is_stale(files[1])
+
+    app.session.set_auto_wb_new(True)
+    qapp.processEvents()
+
+    assert key in app.state.stale_thumbnails and app.thumbnail_is_stale(files[1])
 
 
 def _window(tour: bool = False, orient_open: bool = False) -> SimpleNamespace:
