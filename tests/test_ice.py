@@ -10,10 +10,10 @@ from negpy.domain.models import WorkspaceConfig
 from negpy.features.process.models import ProcessMode
 from negpy.features.retouch import ice as ice_module
 from negpy.features.retouch.ice import ICE_CLEANED, ICE_FAILED, ICE_MISSING, ice_available, ice_clean
-from negpy.features.retouch.models import ICE_THRESHOLD, IR_ICE, IceSettings, RetouchConfig
+from negpy.features.retouch.models import ICE_THRESHOLD, IR_ICE, IR_STANDARD, IceSettings, RetouchConfig
 from negpy.features.stitch.models import StitchConfig
-from negpy.infrastructure.loaders.coolscan import ScanOrigin, coolscan_info, read_coolscan_scan, read_scan_origin
-from negpy.infrastructure.loaders.source_kind import with_ice_default
+from negpy.infrastructure.loaders.coolscan import ScanOrigin, canoscan_info, coolscan_info, read_coolscan_scan, read_scan_origin
+from negpy.infrastructure.loaders.source_kind import with_ir_default
 from negpy.infrastructure.loaders.tiff_loader import TiffLoader
 from negpy.infrastructure.scanners.result import ScanResult
 from negpy.services.export.linear_output import export_linear_output
@@ -195,9 +195,26 @@ def test_a_scan_ice_refuses_stays_as_it_was(tmp_path, monkeypatch) -> None:
 def test_a_new_coolscan_scan_opens_with_ice(tmp_path, monkeypatch, film, ir, on) -> None:
     monkeypatch.setattr("negpy.infrastructure.loaders.source_kind.ice_available", lambda: True)
     path = _scan(tmp_path, film, ir)
-    config = with_ice_default(WorkspaceConfig(), path).retouch
+    config = with_ir_default(WorkspaceConfig(), path).retouch
     assert (config.ir_dust_remove, config.ir_engine == IR_ICE) == (on, on)
     assert config.ice_threshold == ICE_THRESHOLD
+
+
+@pytest.mark.parametrize("ice", [True, False])
+@pytest.mark.parametrize(
+    "film, ir, on",
+    [("negative", True, True), ("positive", True, True), ("kodachrome", True, False), ("mono", True, False), ("negative", False, False)],
+)
+def test_a_new_canoscan_9000f_scan_opens_with_standard_ir_removal(tmp_path, monkeypatch, film, ir, on, ice) -> None:
+    monkeypatch.setattr("negpy.infrastructure.loaders.source_kind.ice_available", lambda: ice)
+    rgb, plane = _frame()
+    result = ScanResult(rgb=rgb, ir=plane if ir else None, dpi=600, device_model="x", capture_info=canoscan_info(film, 600))
+    path = write_tiff_16bit(result, str(tmp_path / "a"))
+    fresh = replace(WorkspaceConfig(), retouch=replace(WorkspaceConfig().retouch, ir_engine=IR_ICE, ir_attenuation=False))
+    config = with_ir_default(fresh, path)
+    assert (config is fresh) != on
+    if on:
+        assert (config.retouch.ir_dust_remove, config.retouch.ir_attenuation, config.retouch.ir_engine) == (True, True, IR_STANDARD)
 
 
 def test_other_files_open_without_ice(tmp_path, monkeypatch) -> None:
@@ -205,8 +222,8 @@ def test_other_files_open_without_ice(tmp_path, monkeypatch) -> None:
     path = str(tmp_path / "a.tif")
     tifffile.imwrite(path, np.dstack(_frame()), photometric="rgb")
     config = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, process_mode=ProcessMode.C41))
-    assert with_ice_default(config, path) is config
-    assert with_ice_default(config, str(tmp_path / "camera.nef")) is config
+    assert with_ir_default(config, path) is config
+    assert with_ir_default(config, str(tmp_path / "camera.nef")) is config
 
 
 def test_the_edit_keeps_its_ice_settings() -> None:
@@ -299,4 +316,4 @@ def test_a_black_and_white_frame_takes_the_standard_repair(tmp_path) -> None:
 
 def test_another_scanner_opens_on_standard(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("negpy.infrastructure.loaders.source_kind.ice_available", lambda: True)
-    assert with_ice_default(WorkspaceConfig(), _other_scan(tmp_path)) == WorkspaceConfig()
+    assert with_ir_default(WorkspaceConfig(), _other_scan(tmp_path)) == WorkspaceConfig()

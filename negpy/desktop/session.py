@@ -63,7 +63,7 @@ from negpy.features.process.models import (
     scan_setup_values,
     with_process_mode,
 )
-from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_ice_default, with_scanner_positive_default
+from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_ir_default, with_scanner_positive_default
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.hdr.logic import resolve_anchor, seed_shadow_density
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, HdrConfig, hdr_frame_paths
@@ -1882,7 +1882,7 @@ class DesktopSessionManager(QObject):
         config = self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"], asset=asset)
         config = self._with_read_film(config, asset)
         config = self._overlay_roll_defaults(self._with_capture_facts(config, asset["path"]), asset, fresh=True)
-        config = with_ice_default(self._asset_defaults(config, asset), asset["path"])
+        config = with_ir_default(self._asset_defaults(config, asset), asset["path"])
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
     def _with_read_film(self, config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:

@@ -4,7 +4,9 @@ import re
 import subprocess
 import sys
 import threading
-from typing import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, Callable
 
 import negpy_core
 import numpy as np
@@ -17,6 +19,7 @@ from negpy.infrastructure.scanners.base import (
     ScannerUnavailable,
     TransientScanError,
 )
+from negpy.infrastructure.scanners.canoscan_9000f import CanoScan9000F, HolderRollSession, film_capabilities, is_canoscan_9000f
 from negpy.infrastructure.scanners.params import (
     CANONICAL_DPI_STOPS,
     ScanParams,
@@ -25,7 +28,9 @@ from negpy.infrastructure.scanners.params import (
     dpi_stops_in_range,
     film_reads_positive,
 )
+from negpy.infrastructure.scanners.per_frame_roll import PerFrameRollSession
 from negpy.infrastructure.scanners.result import ScanResult
+from negpy.infrastructure.scanners.roll import RollSession
 from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
@@ -1004,6 +1009,7 @@ class SaneBackend:
         # device_id -> exclusive session holding the device (see open_session).
         self._active_sessions: dict[str, SaneSession] = {}
         self._session_lock = threading.Lock()
+        self._canoscan = CanoScan9000F(self._fresh_device, self._snap_film)
 
     def _ensure_initialized(self) -> None:
         if self._sane_initialized:
@@ -1167,6 +1173,9 @@ class SaneBackend:
         if self._session_holding(device_id) is not None:
             raise RuntimeError(tr("Scanner {value} is held by an active session: scan through that session", value=device_id))
 
+        if is_canoscan_9000f(_strip_net_prefix(device_id)):
+            return self._canoscan.scan(device_id, self._model_name(device_id), params, progress, cancel)
+
         try:
             dev, _ = self._open_device(device_id)
         except Exception as e:
@@ -1190,6 +1199,8 @@ class SaneBackend:
     ) -> ScanResult:
         """Scan one frame on an already-open handle. sane_cancel()s the frame when
         done (required between frames on a held session) but never closes."""
+        if is_canoscan_9000f(_strip_net_prefix(device_id)):
+            return self._canoscan.scan(device_id, self._model_name(device_id), params, progress, cancel)
         try:
             # IR capture strategy decides the scan mode (RGBI yields a 4th channel inline).
             ir_strategy = self._ir_strategy(dev, device_id) if params.capture_ir else None
@@ -1504,15 +1515,11 @@ class SaneBackend:
             if ir_array is not None and ir_valid_mask is None:
                 ir_valid_mask = np.ones(ir_array.shape[:2], dtype=np.bool_)
 
-            # Look up real vendor/model from cached device list (dev itself has no such attrs).
-            sd = next((d for d in (self._devices_cache or []) if d.id == device_id), None)
-            model = f"{sd.vendor} {sd.model}" if sd else device_id
-
             return ScanResult(
                 rgb=rgb_array,
                 ir=ir_array[:, :, 0] if ir_array is not None and ir_array.ndim == 3 else ir_array,
                 dpi=params.dpi,
-                device_model=model,
+                device_model=self._model_name(device_id),
                 ir_valid_mask=ir_valid_mask,
             )
 
@@ -1521,6 +1528,55 @@ class SaneBackend:
                 dev.cancel()
             except Exception:
                 pass
+
+    def _model_name(self, device_id: str) -> str:
+        """Vendor and model from the cached device list, because an open device has neither."""
+        device = next((d for d in (self._devices_cache or []) if d.id == device_id), None)
+        return f"{device.vendor} {device.model}" if device else device_id
+
+    @staticmethod
+    def _snap_film(dev, progress: Callable[[float], None]) -> np.ndarray:
+        try:
+            dev.start()
+            return dev.arr_snap(progress=_snap_progress_callback(progress))
+        except Exception as e:
+            raise _as_scan_error(e, f"Film scan failed: {e}") from e
+
+    def _measure_holder(self, device_id: str, film_type: str, cancel: threading.Event, progress: Callable[..., None] | None):
+        self._ensure_initialized()
+        return self._canoscan.measure(device_id, film_type=film_type, progress=progress, cancel=cancel)
+
+    @contextmanager
+    def _fresh_device(self, device_id: str) -> Iterator[Any]:
+        """The device, opened again for one pass. A session that holds it takes the new handle."""
+        held = self._session_holding(device_id)
+        if held is not None:
+            held._dev.close()
+        try:
+            dev, _ = self._open_device(device_id)
+        except Exception as e:
+            raise _as_scan_error(e, tr("Failed to open scanner {value}: {value1}", value=device_id, value1=e)) from e
+        if held is not None:
+            held._dev = dev
+            yield dev
+            return
+        try:
+            yield dev
+        finally:
+            dev.close()
+
+    def detect_frames(self, device_id: str, *, film_format: str | None = None, film_type: str = "negative") -> int:
+        """Frames in the film holder of a CanoScan 9000F, measured again on every call. 0 on any other device."""
+        del film_format  # the width of the holder window tells 35mm from 120
+        if not is_canoscan_9000f(_strip_net_prefix(device_id)):
+            return 0
+        return len(self._measure_holder(device_id, film_type, threading.Event(), None).frames)
+
+    def open_roll(self, device: ScannerDevice, *, dpi: int, film_format: str | None = None, film_type: str = "negative") -> RollSession:
+        del film_format
+        if is_canoscan_9000f(_strip_net_prefix(device.id)):
+            return HolderRollSession(device, lambda cancel, progress: self._measure_holder(device.id, film_type, cancel, progress))
+        return PerFrameRollSession(self, device, dpi=dpi)
 
     def eject(self, device_id: str) -> bool:
         """Trigger the device's vendor eject action, if it exposes one.
@@ -1613,7 +1669,8 @@ class SaneBackend:
                 opt = dev.opt if hasattr(dev, "opt") else {}
             except Exception as e:
                 logger.warning(f"Could not switch {device_id!r} to {transparency_source!r} for capability probe: {e}")
-        return _caps_from_options(opt, device_id, device_type)
+        caps = _caps_from_options(opt, device_id, device_type)
+        return film_capabilities(caps) if is_canoscan_9000f(_strip_net_prefix(device_id)) else caps
 
     @staticmethod
     def _ir_strategy(dev, device_id) -> str | None:

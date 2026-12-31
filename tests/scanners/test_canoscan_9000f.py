@@ -1,0 +1,367 @@
+"""CanoScan 9000F: the frames of a film holder, and the SANE passes that scan them."""
+
+from __future__ import annotations
+
+import threading
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+from negpy.infrastructure.loaders.coolscan import canoscan_info
+from negpy.infrastructure.scanners.base import ScannerDevice
+from negpy.infrastructure.scanners.canoscan_9000f import (
+    BED_HEIGHT_MM,
+    BED_WIDTH_MM,
+    PREVIEW_DPI,
+    FrameRect,
+    infrared_dpi,
+    infrared_on_color,
+    is_canoscan_9000f,
+    nudged,
+)
+from negpy.infrastructure.scanners.holder_frames import find_frames
+from negpy.infrastructure.scanners.params import ScanParams
+from negpy.infrastructure.scanners.sane_backend import SaneBackend
+
+_ID = "pixma:04A91908"
+_MM = PREVIEW_DPI / 25.4
+_LIGHT = np.array([57000, 57500, 47000], dtype=np.float32)
+_BASE = np.array([0.40, 0.20, 0.10], dtype=np.float32)  # of the light, a color negative
+_STRIPS = ((76.5, 100.7), (115.7, 139.7))
+_STRIP_TOP, _STRIP_BOTTOM = 21.5, 247.0
+
+
+def _bed() -> np.ndarray:
+    rng = np.random.default_rng(1)
+    bed = rng.normal(250, 200, (round(BED_HEIGHT_MM * _MM), round(BED_WIDTH_MM * _MM), 3)).astype(np.float32)
+    _fill(bed, 70, 0, 145, 6.5, 1.0)  # the calibration slot
+    return bed
+
+
+def _fill(bed: np.ndarray, x0: float, y0: float, x1: float, y1: float, level: Any) -> None:
+    area = bed[round(y0 * _MM) : round(y1 * _MM), round(x0 * _MM) : round(x1 * _MM)]
+    area[:] = _LIGHT * np.asarray(level, dtype=np.float32)
+
+
+def _picture(bed: np.ndarray, x0: float, y0: float, x1: float, y1: float, base: Any, seed: int) -> None:
+    area = bed[round(y0 * _MM) : round(y1 * _MM), round(x0 * _MM) : round(x1 * _MM)]
+    area[:] = _LIGHT * np.asarray(base) * np.random.default_rng(seed).uniform(0.15, 0.9, (*area.shape[:2], 1))
+
+
+def _strip(bed: np.ndarray, window: tuple[float, float], starts: list[float], end: float, *, base: Any = _BASE) -> None:
+    """An empty window, film from its top to `end`, and a 36 mm picture at each start."""
+    x0, x1 = window
+    _fill(bed, x0, _STRIP_TOP, x1, _STRIP_BOTTOM, 1.0)
+    _fill(bed, x0, _STRIP_TOP, x1, end, base)
+    for seed, y in enumerate(starts):
+        _picture(bed, x0, max(y, _STRIP_TOP), x1, y + 36.0, base, seed)
+
+
+def _uint16(bed: np.ndarray) -> np.ndarray:
+    return np.clip(bed, 0, 65535).astype(np.uint16)
+
+
+def _assert_covers(frames: list[FrameRect], starts: list[float]) -> None:
+    assert len(frames) == len(starts)
+    for frame, start in zip(frames, starts):
+        assert frame.top == pytest.approx(max(start, _STRIP_TOP), abs=0.9)
+        assert frame.bottom == pytest.approx(start + 36.0, abs=0.9)
+
+
+# ── frame detection ───────────────────────────────────────────────────
+
+
+def test_finds_the_frames_of_a_short_strip_and_skips_the_empty_window() -> None:
+    bed = _bed()
+    starts = [22.0, 60.0, 98.0, 136.0]
+    _strip(bed, _STRIPS[0], starts, 173.5)
+    _fill(bed, *(_STRIPS[1][0], _STRIP_TOP, _STRIPS[1][1], _STRIP_BOTTOM), 1.0)
+    frames = find_frames(_uint16(bed), PREVIEW_DPI)
+    _assert_covers(frames, starts)
+    assert frames[0].left == pytest.approx(_STRIPS[0][0], abs=0.2)
+    assert frames[0].right == pytest.approx(_STRIPS[0][1], abs=0.2)
+
+
+def test_two_strips_count_from_the_left_strip() -> None:
+    bed = _bed()
+    first = [22.0 + 37.6 * i for i in range(6)]
+    second = [24.0 + 38.2 * i for i in range(5)]
+    _strip(bed, _STRIPS[0], first, _STRIP_BOTTOM)
+    _strip(bed, _STRIPS[1], second, 216.0)
+    _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI), first + second)
+
+
+def test_a_half_clear_picture_is_one_frame_and_a_blank_one_is_none() -> None:
+    bed = _bed()
+    starts = [23.0, 61.0, 99.0, 137.0]
+    _strip(bed, _STRIPS[0], starts, 175.0)
+    x0, x1 = _STRIPS[0]
+    _fill(bed, x0, 70.0, x1, 84.0, _BASE)  # a clear part across the whole film
+    _fill(bed, x0, 99.0, x1, 135.0, _BASE)  # an unexposed frame
+    _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI), [23.0, 61.0, 137.0])
+
+
+def test_finds_slides_between_dark_rebates() -> None:
+    bed = _bed()
+    starts = [23.0, 61.0, 99.0]
+    x0, x1 = _STRIPS[0]
+    _fill(bed, x0, _STRIP_TOP, x1, _STRIP_BOTTOM, 1.0)
+    _fill(bed, x0, _STRIP_TOP, x1, 136.5, 0.004)
+    for seed, y in enumerate(starts):
+        _picture(bed, x0, y, x1, y + 36.0, 0.7, seed)
+    _assert_covers(find_frames(_uint16(bed), PREVIEW_DPI, positive=True), starts)
+
+
+def test_cuts_a_120_strip_at_its_rebates() -> None:
+    bed = _bed()
+    _fill(bed, 80, _STRIP_TOP, 137, _STRIP_BOTTOM, _BASE)
+    for seed, y in enumerate((25.0, 87.0, 149.0)):
+        _picture(bed, 80, y, 137, y + 56.0, _BASE, seed)
+    frames = find_frames(_uint16(bed), PREVIEW_DPI)
+    assert [round(f.top) for f in frames] == pytest.approx([25, 87, 149], abs=1)
+    assert all(f.height == pytest.approx(57.0, abs=1.0) for f in frames)
+
+
+def test_each_mounted_slide_is_one_frame() -> None:
+    bed = _bed()
+    for x in (72.0, 110.0):
+        for seed, y in enumerate((30.0, 90.0)):
+            _picture(bed, x, y, x + 35.0, y + 23.0, 0.7, seed)
+    frames = find_frames(_uint16(bed), PREVIEW_DPI, positive=True)
+    assert len(frames) == 4
+    assert all(f.width == pytest.approx(35.0, abs=0.5) and f.height == pytest.approx(23.0, abs=1.0) for f in frames)
+
+
+def test_an_empty_holder_has_no_frames() -> None:
+    bed = _bed()
+    for x0, x1 in _STRIPS:
+        _fill(bed, x0, _STRIP_TOP, x1, _STRIP_BOTTOM, 1.0)
+    assert find_frames(_uint16(bed), PREVIEW_DPI) == []
+    assert find_frames(np.zeros((2953, 1736, 3), dtype=np.uint16), PREVIEW_DPI) == []
+
+
+# ── infrared ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("dpi", "expected"), [(300, 600), (600, 600), (2400, 2400), (4800, 2400), (9600, 2400)])
+def test_infrared_runs_at_a_resolution_the_mode_has(dpi: int, expected: int) -> None:
+    assert infrared_dpi(dpi) == expected
+
+
+@pytest.mark.parametrize(("dpi", "ir_dpi"), [(300, 600), (1200, 1200), (4800, 2400)])
+@pytest.mark.parametrize(("left", "toward"), [(76.5, 1), (125.0, -1)])
+def test_infrared_follows_the_lens_and_keeps_a_one_pixel_defect(dpi: int, ir_dpi: int, left: float, toward: int) -> None:
+    """The infrared lies left of the color on the left strip, and right of it on the right strip."""
+    size = round(12 * ir_dpi / 25.4)
+    shape = (40 * dpi // ir_dpi, round(11 * dpi / 25.4))
+    for column in range(round(size * 0.2), round(size * 0.8), 7):
+        ir = np.full((40, size), 40000, dtype=np.uint16)
+        ir[20, column] = 9000
+        placed, covered = infrared_on_color(ir, shape, dpi=dpi, ir_dpi=ir_dpi, left=left, ir_left=left - 0.508)
+        assert placed.shape == covered.shape == shape and covered.all()
+        rows, cols = np.nonzero(placed == 9000)
+        assert len(rows) and rows.min() == 20 * dpi // ir_dpi
+        ir_mm = left - 0.508 + (column + 0.5) * 25.4 / ir_dpi
+        color_mm = left + (cols.mean() + 0.5) * 25.4 / dpi
+        assert (color_mm - ir_mm) * toward > 0.03
+        assert color_mm - ir_mm == pytest.approx(0.0067 * (107.5 - color_mm), abs=25.4 / min(dpi, ir_dpi))
+
+
+def test_infrared_marks_the_pixels_it_does_not_cover() -> None:
+    _, covered = infrared_on_color(np.ones((9, 40), dtype=np.uint16), (10, 20), dpi=600, ir_dpi=600, left=76.5, ir_left=76.5)
+    assert not covered[9].any()
+    assert not covered[:, 0].any() and covered[:9, 6:].all()
+
+
+# ── the device ────────────────────────────────────────────────────────
+
+
+class _Option(SimpleNamespace):
+    def is_active(self) -> bool:
+        return True
+
+    def is_settable(self) -> bool:
+        return True
+
+
+class _Pixma:
+    """A python-sane device with the option rules of `pixma` on this scanner."""
+
+    def __init__(self, bed: np.ndarray) -> None:
+        self.__dict__.update(bed=bed, values={"source": "Flatbed", "mode": "Color", "resolution": 75}, passes=[], ran=False)
+
+    @property
+    def opt(self) -> dict[str, _Option]:
+        film = self.values["source"] == "Transparency Unit"
+        infrared = self.values["mode"] == "Infrared"
+        dpi = [600, 1200, 2400] if infrared else [300, 600, 1200, 2400, 4800, 9600]
+        modes = ["Color", "Gray", "Infrared"] if film else ["Color", "Gray", "48 bits color"]
+        across, along = _Option(constraint=(0.0, 216.07, 0.0), unit=3), _Option(constraint=(0.0, 297.01, 0.0), unit=3)
+        return {
+            "source": _Option(constraint=["Flatbed", "Transparency Unit"]),
+            "mode": _Option(constraint=modes),
+            "resolution": _Option(constraint=dpi),
+            "tl_x": across,
+            "br_x": across,
+            "tl_y": along,
+            "br_y": along,
+        }
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        constraint = self.opt[name].constraint
+        if isinstance(constraint, list):
+            assert value in constraint, f"{name}={value}"
+        else:
+            assert constraint[0] <= value <= constraint[1], f"{name}={value}"
+        self.values[name] = value
+
+    def reopened(self) -> "_Pixma":
+        self.__dict__["ran"] = False
+        return self
+
+    def start(self) -> None:
+        if self.ran:
+            raise RuntimeError("Error during device I/O")  # the unit ends a scan only on close
+        self.__dict__["ran"] = True
+        self.passes.append(dict(self.values))
+
+    def arr_snap(self, progress=None) -> np.ndarray:
+        v = self.values
+        step = v["resolution"] / 25.4
+        shape = (round((v["br_y"] - v["tl_y"]) * step), round((v["br_x"] - v["tl_x"]) * step))
+        if v["mode"] == "Infrared":
+            return np.full(shape, 40000, dtype=np.uint16)
+        if v["resolution"] == PREVIEW_DPI and v["br_x"] == BED_WIDTH_MM:
+            return self.bed
+        return np.full((*shape, 3), 9000, dtype=np.uint16)
+
+    def cancel(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def _loaded(count: int) -> np.ndarray:
+    bed = _bed()
+    _strip(bed, _STRIPS[0], [22.0 + 38.0 * i for i in range(count)], 22.0 + 38.0 * count)
+    return _uint16(bed)
+
+
+@pytest.fixture
+def rig(monkeypatch: pytest.MonkeyPatch) -> tuple[SaneBackend, _Pixma, ScannerDevice]:
+    dev = _Pixma(_loaded(3))
+    module = SimpleNamespace(
+        init=lambda: None,
+        get_devices=lambda: [(_ID, "CANON", "Canoscan 9000F", "multi-function peripheral")],
+        open=lambda _id: dev.reopened(),
+    )
+    monkeypatch.setitem(__import__("sys").modules, "sane", module)
+    backend = SaneBackend()
+    [device] = backend.list_devices()
+    return backend, dev, device
+
+
+def _params(**changes: Any) -> ScanParams:
+    return ScanParams(**{"dpi": 1200, "depth": 16, "capture_ir": False, "frame": 1, **changes})
+
+
+def _scan(backend: SaneBackend, **changes: Any):
+    return backend.scan(_ID, _params(**changes), lambda *_: None, threading.Event())
+
+
+def test_only_the_two_9000f_models_take_this_path() -> None:
+    assert is_canoscan_9000f("pixma:04A91908") and is_canoscan_9000f("pixma:04A9190D")
+    assert not is_canoscan_9000f("pixma:04A91901") and not is_canoscan_9000f("genesys:libusb:001:008")
+
+
+def test_capabilities_describe_the_transparency_unit(rig) -> None:
+    caps = rig[2].capabilities
+    assert caps.ir_channel and caps.roll_discovery and caps.manual_holder and caps.dpi_fixed
+    assert caps.supported_depths == (16,)
+    assert caps.supported_dpi == (300, 600, 1200, 2400, 4800, 9600)
+
+
+def test_detected_frames_scan_without_a_second_measurement(rig) -> None:
+    backend, dev, _ = rig
+    assert backend.detect_frames(_ID) == 3
+    results = [_scan(backend, frame=n, capture_ir=True) for n in (1, 2, 3)]
+    assert [(p["mode"], p["resolution"]) for p in dev.passes] == [("Color", 300)] + [("Color", 1200), ("Infrared", 1200)] * 3
+    for result in results:
+        assert result.rgb.dtype == np.uint16 and result.ir.shape == result.rgb.shape[:2]
+    tops = [p["tl_y"] for p in dev.passes[1::2]]
+    assert tops == pytest.approx([22.0, 60.0, 98.0], abs=0.9)
+    assert max(p["br_x"] for p in dev.passes) <= BED_WIDTH_MM
+
+
+def test_a_scan_with_infrared_names_its_scanner_and_film(rig) -> None:
+    backend, _dev, _ = rig
+    assert _scan(backend, capture_ir=True).capture_info == canoscan_info("negative", 1200)
+    assert _scan(backend, frame=2).capture_info is None
+
+
+def test_a_held_session_scans_frame_after_frame(rig) -> None:
+    backend, dev, _ = rig
+    with backend.open_session(_ID) as session:
+        for frame in (1, 2):
+            session.scan(_params(frame=frame, capture_ir=True), lambda *_: None, threading.Event())
+    assert [p["mode"] for p in dev.passes] == ["Color"] + ["Color", "Infrared"] * 2
+
+
+def test_new_film_is_measured_again(rig) -> None:
+    backend, dev, _ = rig
+    assert backend.detect_frames(_ID) == 3
+    _scan(backend, frame=1)
+    dev.__dict__["bed"] = _loaded(5)
+    assert backend.detect_frames(_ID) == 5
+    _scan(backend, frame=1)
+    dev.__dict__["bed"] = _loaded(2)
+    _scan(backend, frame=1)
+    with pytest.raises(RuntimeError, match="Frame 5"):
+        _scan(backend, frame=5)
+
+
+def test_window_and_offset_move_the_scan(rig) -> None:
+    backend, dev, _ = rig
+    _scan(backend, frame=2)
+    whole = dev.passes[-1]
+    _scan(backend, frame=3, frame_offset_mm=1.5, window=(0.25, 0.5, 0.75, 1.0))
+    part = dev.passes[-1]
+    assert part["br_x"] - part["tl_x"] == pytest.approx((whole["br_x"] - whole["tl_x"]) / 2, abs=0.05)
+    assert part["br_y"] == pytest.approx(whole["br_y"] + 38.0 + 1.5, abs=0.6)
+
+
+def test_a_nudge_stays_on_the_bed() -> None:
+    rect = FrameRect(76.0, 210.0, 100.0, 247.0)
+    assert nudged(rect, 9.0).bottom == BED_HEIGHT_MM
+    assert nudged(rect, -400.0).top == 0.0
+
+
+def test_strip_preview_cuts_landscape_tiles_and_moves_them_without_a_pass(rig) -> None:
+    backend, dev, device = rig
+    session = backend.open_roll(device, dpi=300)
+    previews = list(session.preview(range(1, 101), cancel=threading.Event()))
+    assert [p.slot for p in previews] == [1, 2, 3]
+    assert all(p.rgb.shape[1] > p.rgb.shape[0] for p in previews)
+    moved = previews[0].cut(0.05)
+    assert moved.offset == pytest.approx(0.05)
+    assert len(dev.passes) == 1
+
+
+def test_stop_during_a_pass_ends_the_scan(rig) -> None:
+    backend, dev, _ = rig
+    backend.detect_frames(_ID)
+    stop = threading.Event()
+    with pytest.raises(RuntimeError, match="cancelled"):
+        backend.scan(_ID, _params(capture_ir=True), lambda *_: stop.set(), stop)
+    assert [p["mode"] for p in dev.passes[1:]] == ["Color"]
+
+
+def test_an_empty_holder_says_so(rig) -> None:
+    backend, dev, _ = rig
+    dev.__dict__["bed"] = _uint16(_bed())
+    assert backend.detect_frames(_ID) == 0
+    with pytest.raises(RuntimeError, match="No frames"):
+        _scan(backend)

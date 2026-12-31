@@ -12,7 +12,7 @@ from negpy.kernel.image.logic import srgb_to_linear, uint8_to_float32, uint16_to
 from negpy.features.retouch.ice import ice_scan
 from negpy.features.retouch.models import IceSettings
 from negpy.infrastructure.loaders.constants import IR_SIDECAR_SUFFIXES, SUPPORTED_TIFF_EXTENSIONS
-from negpy.infrastructure.loaders.coolscan import ScanOrigin, read_coolscan_scan, read_scan_origin
+from negpy.infrastructure.loaders.coolscan import ScanOrigin, read_canoscan_scan, read_coolscan_scan, read_scan_origin
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
     _tiff_preview_page,
@@ -181,10 +181,19 @@ def decode_photometric(img: np.ndarray, photometric: int, colormap: Optional[np.
 
 def coolscan_ir_scan(file_path: str) -> Optional[ScanOrigin]:
     """The Coolscan scan *file_path* is, if an infrared channel came with it. Reads no pixels."""
+    return _ir_scan(file_path, read_coolscan_scan)
+
+
+def canoscan_ir_scan(file_path: str) -> Optional[ScanOrigin]:
+    """The CanoScan 9000F scan *file_path* is, if an infrared channel came with it. Reads no pixels."""
+    return _ir_scan(file_path, read_canoscan_scan)
+
+
+def _ir_scan(file_path: str, read: Callable[[str], Optional[ScanOrigin]]) -> Optional[ScanOrigin]:
     base, ext = os.path.splitext(file_path)
     if ext.lower() not in SUPPORTED_TIFF_EXTENSIONS:
         return None
-    scan = read_coolscan_scan(file_path)
+    scan = read(file_path)
     if scan is None:
         return None
     try:

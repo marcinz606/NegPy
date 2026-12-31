@@ -1033,6 +1033,38 @@ def test_a_measured_strip_says_what_scan_would_do_before_a_preview() -> None:
     assert _summary(sidebar).startswith("Whole strip")
 
 
+# A flatbed film holder: it measures its frames, but cannot tell when the film changes.
+HOLDER_CAPS = ScannerCapabilities(
+    ir_channel=True,
+    supported_dpi=(300, 600, 1200),
+    supported_depths=(16,),
+    sources=(ScanMode.TRANSPARENCY,),
+    max_area_mm=(24.0, 36.0),
+    roll_discovery=True,
+    strip_pass=True,
+    manual_holder=True,
+    film_types=tuple(FILM_TYPES),
+)
+HOLDER_DEVICE = ScannerDevice(id="pixma:04A91908", vendor="CANON", model="Canoscan 9000F", capabilities=HOLDER_CAPS)
+
+
+def test_one_press_scans_every_frame_of_a_holder_as_a_roll() -> None:
+    sidebar, controller = _sidebar(HOLDER_DEVICE, settings={"film_format": ""})
+    sidebar.output.folder_edit.setText(_OUT)
+    sidebar.scan_btn.click()
+    kind, req = controller.started[-1]
+    assert kind == "batch" and req.frames == () and req.as_roll
+    assert req.params.depth == 16
+
+
+@pytest.mark.parametrize(("done", "kept"), [(2, ()), (1, (1, 3))])
+def test_frame_picks_of_a_holder_last_for_one_complete_batch(done: int, kept: tuple[int, ...]) -> None:
+    sidebar, controller = _sidebar(HOLDER_DEVICE)
+    sidebar.settings = replace(sidebar.settings, selected_frames=(1, 3))
+    controller.scan_batch_finished.emit([f"{n}.tif" for n in range(done)])
+    assert sidebar.settings.selected_frames == kept
+
+
 def test_a_typed_frame_list_reaches_the_batch_without_a_preview() -> None:
     sidebar, controller = _sidebar(NKSCAN_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)

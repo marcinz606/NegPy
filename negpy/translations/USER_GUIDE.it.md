@@ -478,14 +478,14 @@ Su una stampa lith funzionano solo Selenio e Oro. Su una cianotipia non funziona
 
 ## 7. Scheda Finitura
 
-<!-- panel:retouch src:23ea2141 -->
+<!-- panel:retouch src:9c8ea435 -->
 ### 7.1 Ritocco: polvere, peli, graffi
 
 Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellicola pulita circostante.
 
 *   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, più intenso dove ICE ha cambiato di più. **IR** mostra il canale infrarosso della scansione.
 *   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni**: la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
-*   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. Parte attiva per le nuove scansioni Coolscan, tranne Kodachrome. Il B/N viene saltato: la sua immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR` accanto alla scansione: un TIFF o il RAW di una scansione con fotocamera.
+*   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. Parte attiva per le nuove scansioni Coolscan e CanoScan 9000F, tranne Kodachrome. Il B/N viene saltato: la sua immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR` accanto alla scansione: un TIFF o il RAW di una scansione con fotocamera.
 *   **Metodo** (scansioni TIFF a colori a 16 bit): **ICE** pulisce come Nikon Scan. È fatto per Coolscan, quindi con un altro scanner confrontalo con Standard. Controlla il Kodachrome, dove può cancellare i dettagli fini. **Standard** è la riparazione di NegPy, che salta il Kodachrome.
 *   **Soglia ICE**: più bassa rimuove la polvere più tenue, più alta conserva più grana. **ICE fine** ricostruisce quasi tutta la foto. **Soglia IR** (Standard): più basso ne trova di più.
 *   **Correttivo**: fai clic su un segno, o dipingi sopra un pelo o un graffio, per ripararlo. NegPy ricostruisce l'area sotto il pennello con pellicola simile vicina, grana compresa. Tieni il pennello vicino al difetto.
@@ -869,7 +869,7 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 *   **Scansiona**: avvia la scansione e diventa **Ferma** mentre è in corso. Il testo accanto o sotto mostra che cosa farà la scansione, poi il suo avanzamento. Per una fotocamera indica anche che cosa manca ancora.
 
-<!-- panel:scan_device src:d184bd18 -->
+<!-- panel:scan_device src:d8fb4e90 -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
@@ -881,6 +881,8 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la sospensione automatica prima di un rullino lungo.
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Il 135i scansiona i fotogrammi del suo supporto. Dopo un'espulsione, estrai il supporto e inseriscilo di nuovo prima della scansione successiva. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
+
+**CanoScan 9000F** e 9000F Mark II (SANE): metti la pellicola nel suo supporto e premi **Scansiona**. NegPy trova ogni fotogramma e lo scansiona. Le strisce si contano da sinistra, ognuna dall'alto.
 
 <!-- panel:scan_quality src:19166f73 -->
 ### Pellicola e qualità

@@ -2018,6 +2018,9 @@ class ScanSidebar(QWidget):
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.set_scanning(False)
         self.status_strip.stop_progress()
+        device = self._current_device()
+        if device is not None and device.capabilities.manual_holder and len(paths) >= max(1, len(self._settings.selected_frames)):
+            self._drop_strip_state()
         if paths:
             self.status_strip.set_message(tr("Batch complete: {value}", value=count_of(len(paths), "frame")))
 
