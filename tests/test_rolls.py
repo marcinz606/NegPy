@@ -1260,3 +1260,23 @@ def test_a_roll_red_with_no_trim_reads_as_no_trim():
     other = create_virtual_roll(repo, "Negatives", ["/n/a.tif"])
     set_roll_defaults(repo, other, film_stock_id="portra400")
     assert "fade_red_trim" not in roll_defaults(repo, other)
+
+
+def test_the_done_mark_is_a_judgement_on_the_roll_not_a_setting(tmp_path):
+    from negpy.services.assets.rolls import convert_to_folder_roll, copy_roll_settings, reset_roll_settings, set_rolls_done
+
+    repo = _repo()
+    folder = str(tmp_path / "500T")
+    a, b, c = (create_virtual_roll(repo, name, [folder + "/a1.tif"]) for name in "abc")
+    set_roll_defaults(repo, a, film_stock_id="portra400")
+
+    set_rolls_done(repo, [a, b, "not-a-roll"], True)
+    assert [bool(roll_for_id(repo, i).get("done")) for i in (a, b, c)] == [True, True, False]
+
+    reset_roll_settings(repo, a)
+    convert_to_folder_roll(repo, a, folder, [])
+    copy_roll_settings(repo, a, c, set())
+    assert roll_for_id(repo, a)["done"] and "done" not in roll_for_id(repo, c)
+
+    set_rolls_done(repo, [a, b], False)
+    assert not any("done" in roll_for_id(repo, i) for i in (a, b))

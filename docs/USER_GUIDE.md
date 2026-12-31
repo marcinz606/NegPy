@@ -167,16 +167,16 @@ For such a frame, the Export tab hides the settings that the command set and lis
 
 The **Library** tab (`Ctrl+L`) lists your **rolls**. A roll is a named group of frames, usually one film: a **folder roll** or a **virtual roll**. NegPy never moves, renames or deletes your files.
 
-*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. You can also drop folders on the Library.
+*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Or drop folders on the Library.
 *   **Click** a roll to see its facts and a few photos above the list. **Double-click** it (or press Enter) to open it.
-*   **⋮** or right-click shows what you can do with a roll now: **Open**, **Unload All…**, **Roll Analysis**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** and **Delete…**. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
-*   **Filter rolls…** (`Ctrl+F`) finds rolls by name, folder or film. **Sort** orders them by name or by date added. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). A filter hides a roll it skips, with its settings kept.
+*   **⋮** or right-click shows what you can do with a roll now: **Open**, **Mark as Done** (a check and a dimmer name), **Unload All…**, **Roll Analysis**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** and **Delete…**. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
+*   **Filter rolls…** (`Ctrl+F`) finds rolls by name, folder or film. **Sort** orders them by name or by date added, and its **Hide Done Rolls** hides the done ones. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). A filter hides a roll it skips, with its settings kept.
 
 A roll whose folder or frames moved outside NegPy shows **folder missing** or **files missing**. **Locate Folder…** finds the new folder. A folder name that matches your gear ("penf" for "Pen F") opens Roll Settings filled in.
 
-A folder roll holds only the files in its folder. A file you add from another folder stays for this session only.
+A folder roll holds only its folder's files. A file you add from another folder stays for this session only.
 
-On the Film Strip, **Save to Folder Roll** makes frames that all come from one folder that folder's roll; its other files show as removed. **Save as Virtual Roll…** keeps exactly these frames, from any folders. Save to Folder Roll also turns a virtual roll of one folder into that folder's roll. The new roll starts with the open roll's settings, card locks and the edits made only in that roll. A frame has one edit in every roll that holds it; right-click → **Edit Independently in This Roll** gives it its own edit in one roll.
+On the Film Strip, **Save to Folder Roll** makes frames or a virtual roll from one folder that folder's roll; its other files show as removed. **Save as Virtual Roll…** keeps exactly these frames, from any folders. The new roll starts with the open roll's settings, card locks and the edits made only in that roll. A frame has one edit in every roll that holds it; right-click → **Edit Independently in This Roll** gives it its own edit in one roll.
 
 <!-- panel:frames -->
 ### Film Strip

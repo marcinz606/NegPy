@@ -9,10 +9,26 @@ from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QThreadPool, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QIcon
 from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QInputDialog, QMainWindow, QMessageBox, QWidget
 
-from negpy.desktop.view.sidebar.library_tree import _DETAIL_ROLE, _FOLDER_ROLE, _MISSING_ROLE, _PATH_ROLE, _PHOTOS_ROLE, LibraryTree
+from negpy.desktop.view.sidebar.library_tree import (
+    _DETAIL_ROLE,
+    _DONE_ROLE,
+    _FOLDER_ROLE,
+    _MISSING_ROLE,
+    _PATH_ROLE,
+    _PHOTOS_ROLE,
+    LibraryTree,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.infrastructure.storage.repository import StorageRepository
-from negpy.services.assets.rolls import ROLLS_KEY, create_virtual_roll, delete_roll, recognize_folder, roll_for_id, saved_rolls
+from negpy.services.assets.rolls import (
+    ROLLS_KEY,
+    create_virtual_roll,
+    delete_roll,
+    recognize_folder,
+    roll_for_id,
+    saved_rolls,
+    set_rolls_done,
+)
 
 
 @pytest.fixture
@@ -563,7 +579,7 @@ def test_right_click_on_a_different_roll_leaves_out_what_needs_it_open(widget, m
 
     widget._show_context_menu(QPoint(0, 0))
 
-    assert list(actions) == ["Open", "Rename…", "Delete…"]
+    assert list(actions) == ["Open", "Mark as Done", "Rename…", "Delete…"]
 
 
 def test_analyze_action_reaches_the_controller(widget, monkeypatch):
@@ -1887,3 +1903,118 @@ def test_a_long_roll_hands_the_card_only_a_few_photos(widget):
     photos = widget.tree.topLevelItem(0).data(0, _PHOTOS_ROLE)
 
     assert photos == [f"/r/{i:03}.nef" for i in (0, 50, 100, 150, 200, 250)]
+
+
+# --- the done mark --------------------------------------------------------
+
+
+def _open_menu(widget, monkeypatch, item) -> dict:
+    monkeypatch.setattr(widget.tree, "itemAt", lambda pos: item)
+    actions = _menu_with_distinct_actions(monkeypatch)
+    widget._show_context_menu(QPoint(0, 0))
+    return actions
+
+
+def _trigger(action) -> None:
+    action.triggered.connect.call_args.args[0]()
+
+
+def _three_rolls(widget, *done: str) -> dict[str, str]:
+    ids = {name: create_virtual_roll(widget.repo, name, []) for name in ("apple", "banana", "cherry")}
+    set_rolls_done(widget.repo, [ids[name] for name in done], True)
+    widget.reload()
+    return ids
+
+
+def _shown(widget) -> list[str]:
+    return [item.text(0) for item in widget._roll_items() if not item.isHidden()]
+
+
+def test_the_menu_marks_a_roll_done_and_clears_it(widget, monkeypatch):
+    ids = _three_rolls(widget)
+    item = widget.tree.topLevelItem(0)
+
+    _trigger(_open_menu(widget, monkeypatch, item)["Mark as Done"])
+
+    assert roll_for_id(widget.repo, ids["apple"])["done"]
+    assert item.data(0, _DONE_ROLE) and "done" in item.data(0, _DETAIL_ROLE).split(" · ")
+    assert item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole) == "done"
+    assert widget.controller.set_status.call_args.args[0] == "Marked “apple” as done"
+
+    _trigger(_open_menu(widget, monkeypatch, item)["Mark as Not Done"])
+
+    assert "done" not in roll_for_id(widget.repo, ids["apple"])
+    assert not item.data(0, _DONE_ROLE) and item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole) is None
+
+
+def test_a_mixed_selection_is_marked_done_and_a_done_one_is_cleared(widget, monkeypatch):
+    ids = _three_rolls(widget, "apple")
+    for i in range(2):
+        widget.tree.topLevelItem(i).setSelected(True)
+    item = widget.tree.topLevelItem(0)
+
+    _trigger(_open_menu(widget, monkeypatch, item)["Mark 2 Rolls as Done"])
+    assert [bool(roll_for_id(widget.repo, i).get("done")) for i in ids.values()] == [True, True, False]
+
+    _trigger(_open_menu(widget, monkeypatch, item)["Mark 2 Rolls as Not Done"])
+    assert not any(roll_for_id(widget.repo, i).get("done") for i in ids.values())
+
+
+def test_hide_done_rolls_keeps_the_open_roll_and_the_link_shows_them_again(widget, tmp_path):
+    ids = _three_rolls(widget, "apple", "banana")
+    widget.controller.state.active_roll_id = ids["banana"]
+
+    widget.hide_done_action.setChecked(True)
+
+    assert _shown(widget) == ["banana", "cherry"]
+    assert widget.tally_label.text().startswith("2 of 3 rolls · <a")
+    widget.controller.state.active_roll_id = ids["cherry"]
+    widget.sync_ui()
+    assert _shown(widget) == ["cherry"]
+    assert _shown(_make(tmp_path)) == ["cherry"], "the choice is saved"
+
+    widget.tally_label.linkActivated.emit("#done")
+
+    assert not widget.hide_done_action.isChecked() and len(_shown(widget)) == 3
+    assert widget.tally_label.text().startswith("3 rolls")
+
+
+def test_a_typed_filter_finds_a_hidden_done_roll(widget):
+    _three_rolls(widget, "apple")
+    widget.hide_done_action.setChecked(True)
+    widget.filter_input.setText("app")
+    assert _shown(widget) == ["apple"]
+    widget.filter_input.setText("done")
+    assert _shown(widget) == ["apple"]
+    widget.filter_input.clear()
+    assert _shown(widget) == ["banana", "cherry"]
+
+
+def test_a_roll_marked_out_of_view_leaves_the_bulk_menu(widget, monkeypatch):
+    ids = _three_rolls(widget)
+    widget.hide_done_action.setChecked(True)
+    for i in range(3):
+        widget.tree.topLevelItem(i).setSelected(True)
+    widget._set_done([ids["apple"]], True)
+
+    assert "Delete 2 Rolls…" in _open_menu(widget, monkeypatch, widget.tree.topLevelItem(1))
+
+
+def test_the_shortcut_toggles_the_open_roll(widget):
+    ids = _three_rolls(widget)
+    widget.controller.state.active_roll_id = None
+    widget.toggle_open_roll_done()
+    widget.controller.state.active_roll_id = ids["apple"]
+    widget.toggle_open_roll_done()
+    assert [bool(roll_for_id(widget.repo, i).get("done")) for i in ids.values()] == [True, False, False]
+    widget.toggle_open_roll_done()
+    assert "done" not in roll_for_id(widget.repo, ids["apple"])
+
+
+def test_a_done_roll_with_a_missing_folder_is_still_found_as_done(widget, tmp_path):
+    roll_id = recognize_folder(widget.repo, str(tmp_path / "gone"))
+    set_rolls_done(widget.repo, [roll_id], True)
+    widget.reload()
+
+    item = widget.tree.topLevelItem(0)
+    assert item.data(0, _DONE_ROLE) and item.data(0, _DETAIL_ROLE) == "folder missing · done"
