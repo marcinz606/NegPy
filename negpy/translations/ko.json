@@ -2044,6 +2044,7 @@
   "NegPy Defaults": "NegPy 기본값",
   "NegPy Hit an Error": "NegPy에 오류가 발생했습니다",
   "NegPy Sidecars (*.negpy)": "NegPy 사이드카(*.negpy)",
+  "NegPy cannot use this name in this folder. Type another name, or choose another folder.": "이 폴더에서는 이 이름을 쓸 수 없습니다. 다른 이름을 입력하거나 다른 폴더를 고르세요.",
   "NegPy cannot write to:\n{source}\n\nWindows folder protection or access permissions may block this folder.\n\nUse this data folder (click the path to change it):\n<a href=\"folder\">{selected}</a>\n\nNo files are copied or moved. A new folder starts with new settings and no saved edits. If you select an existing NegPy data folder, its data will be used. Your original data stays in the old folder. NegPy remembers your choice.": "NegPy가 다음 위치에 쓸 수 없습니다:\n{source}\n\nWindows 폴더 보호나 접근 권한이 이 폴더를 막고 있을 수 있습니다.\n\n이 데이터 폴더를 사용합니다(경로를 클릭하면 바꿀 수 있습니다):\n<a href=\"folder\">{selected}</a>\n\n파일을 복사하거나 옮기지 않습니다. 새 폴더는 새 설정으로 시작하며 저장된 편집이 없습니다. 기존 NegPy 데이터 폴더를 선택하면 그 데이터를 사용합니다. 원래 데이터는 이전 폴더에 남습니다. NegPy는 이 선택을 기억합니다.",
   "NegPy could not complete this action:\n\n{value}": "NegPy가 이 작업을 완료하지 못했습니다:\n\n{value}",
   "NegPy could not prepare its data folder:\n\n{value}\n\nCheck folder access and available disk space, then try again. If NEGPY_USER_DIR is set, check that it names a writable folder.": "NegPy가 데이터 폴더를 준비하지 못했습니다:\n\n{value}\n\n폴더 접근 권한과 남은 디스크 공간을 확인한 다음 다시 시도하세요. NEGPY_USER_DIR이 설정되어 있으면 쓰기 가능한 폴더를 가리키는지 확인하세요.",

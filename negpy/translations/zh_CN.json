@@ -2044,6 +2044,7 @@
   "NegPy Defaults": "NegPy 默认值",
   "NegPy Hit an Error": "NegPy 发生错误",
   "NegPy Sidecars (*.negpy)": "NegPy 附属文件 (*.negpy)",
+  "NegPy cannot use this name in this folder. Type another name, or choose another folder.": "NegPy 无法在此文件夹中使用这个名称。请输入其他名称，或选择其他文件夹。",
   "NegPy cannot write to:\n{source}\n\nWindows folder protection or access permissions may block this folder.\n\nUse this data folder (click the path to change it):\n<a href=\"folder\">{selected}</a>\n\nNo files are copied or moved. A new folder starts with new settings and no saved edits. If you select an existing NegPy data folder, its data will be used. Your original data stays in the old folder. NegPy remembers your choice.": "NegPy 无法写入：\n{source}\n\nWindows 文件夹保护或访问权限可能阻止了此文件夹。\n\n使用此数据文件夹（点击路径可更改）：\n<a href=\"folder\">{selected}</a>\n\n不会复制或移动任何文件。新文件夹以新设置开始，没有已保存的编辑。若选择现有的 NegPy 数据文件夹，将使用其中的数据。原有数据保留在旧文件夹中。NegPy 会记住你的选择。",
   "NegPy could not complete this action:\n\n{value}": "NegPy 无法完成此操作：\n\n{value}",
   "NegPy could not prepare its data folder:\n\n{value}\n\nCheck folder access and available disk space, then try again. If NEGPY_USER_DIR is set, check that it names a writable folder.": "NegPy 无法准备其数据文件夹：\n\n{value}\n\n请检查文件夹访问权限和可用磁盘空间，然后重试。若设置了 NEGPY_USER_DIR，请检查它指向可写文件夹。",

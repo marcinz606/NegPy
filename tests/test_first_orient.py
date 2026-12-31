@@ -2390,3 +2390,17 @@ def test_a_new_roll_has_its_own_auto_orient(app, roll_choice: bool) -> None:
     now = NewRollPlan(NewRollSettings(auto_orient=not roll_choice))
     app.update_started_roll(roll_id, now)
     assert app._orient_unseen == (set() if roll_choice else {"ha"})
+
+
+def test_a_closed_frame_of_another_roll_waits_on_when_a_roll_changes_its_choice(app) -> None:
+    from dataclasses import asdict
+
+    from negpy.desktop.new_roll import NewRollPlan, NewRollSettings
+
+    roll_id = rolls.recognize_folder(app.session.repo, "/r")
+    rolls.start_roll(app.session.repo, roll_id, asdict(NewRollPlan(NewRollSettings())), {}, {})
+    app.state.active_roll_id = roll_id
+    _add(app, "a")
+    app._orient_unseen.add("hclosed")
+    app.update_started_roll(roll_id, NewRollPlan(NewRollSettings(auto_orient=False)))
+    assert app._orient_unseen == {"hclosed"}

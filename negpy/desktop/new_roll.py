@@ -6,11 +6,11 @@ import os
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any, Callable, Dict, Iterable, Optional
 
-from negpy.desktop.settings_catalog import LOOK_ROWS, preset_config, selected_flat_dict
+from negpy.desktop.settings_catalog import LOOK_ROWS, apply_selected_fields, preset_config, selected_flat_dict
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.geometry.models import AspectRatio, GeometryConfig
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, SCANNING_FIELDS, MetadataConfig
-from negpy.features.process.models import ProcessMode, SourceEncoding, with_process_mode
+from negpy.features.process.models import ProcessMode, SourceEncoding, with_film_fields
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.services.assets import rolls
 from negpy.services.assets import scan_setup as scan_setups
@@ -164,26 +164,38 @@ def name_taken(repo: Any, folder: str, name: str) -> bool:
     try:
         with os.scandir(path) as entries:
             return any(True for _ in entries)
+    except OSError:
+        # An unreadable folder is taken; a name the disk refuses is not, or the search for a free one never ends.
+        return os.path.lexists(path)
+
+
+def name_refused(folder: str, name: str) -> bool:
+    """Whether the disk refuses *folder*/*name*: a name it cannot hold, or a folder NegPy may not look into."""
+    try:
+        os.lstat(os.path.join(folder, name))
     except FileNotFoundError:
         return False
     except OSError:
         return True
+    return False
+
+
+def with_default_look(config: WorkspaceConfig) -> WorkspaceConfig:
+    """*config* with the NegPy Defaults of its own film. The sensor profile stays: it belongs to the rig."""
+    film = {f: getattr(config.process, f) for f in rolls.card_fields("film")}
+    look = with_film_fields(DEFAULT_WORKSPACE_CONFIG, film)
+    return apply_selected_fields(look, config, [r for r in LOOK_ROWS if r.id != _SENSOR_ROW_ID])
 
 
 def look_seed(settings: NewRollSettings) -> Dict[str, Any]:
-    """The look every frame starts from; empty where it carries from the last edit. Each frame's own
+    """The preset's look; empty where the look carries from the last edit, and for NegPy Defaults, which
+    follow the film the roll holds when a frame opens. Each frame's own
     Setup then picks between the print stocks of the light (DesktopSessionManager._with_roll_look)."""
-    if settings.look == LOOK_PRESET:
-        data = Presets.load_preset(settings.edit_preset)
-        if not data:
-            return {}
-        stored = preset_fields(data)
-        return selected_flat_dict(preset_config(data), [r for r in LOOK_ROWS if any(f in stored for f in r.fields)])
-    if settings.look != LOOK_DEFAULTS:
+    data = Presets.load_preset(settings.edit_preset) if settings.look == LOOK_PRESET else None
+    if not data:
         return {}
-    config = with_process_mode(DEFAULT_WORKSPACE_CONFIG, FILM_MODES[settings.film])
-    # The sensor profile belongs to the rig.
-    return selected_flat_dict(config, [r for r in LOOK_ROWS if r.id != _SENSOR_ROW_ID])
+    stored = preset_fields(data)
+    return selected_flat_dict(preset_config(data), [r for r in LOOK_ROWS if any(f in stored for f in r.fields)])
 
 
 def frame_seed(settings: NewRollSettings) -> Dict[str, Any]:
@@ -229,14 +241,15 @@ def write_to_roll(repo: Any, roll_id: str, plan: NewRollPlan, before: Optional[N
     return {card for card, (_section, names) in rolls.ROLL_DEFAULT_FIELDS.items() if any(n in defaults for n in names)}
 
 
-def open_scan_roll(repo: Any, folder: str) -> str:
+def open_scan_roll(repo: Any, folder: str, source: str) -> str:
     """The roll of *folder*, which a scan was just written to. The scan that creates the roll gives it
-    the waiting plan, so this runs before discovery, which is when Half Frame splits."""
+    the waiting plan, so this runs before discovery, which is when Half Frame splits.
+    *source* made the scan, whatever the plan says: it decides Positive."""
     known = rolls.folder_roll_id_for_path(repo, folder) is not None
     roll_id = rolls.recognize_folder(repo, folder)
     plan = None if known else load_plan(repo)
     if plan is not None:
-        write_to_roll(repo, roll_id, plan)
+        write_to_roll(repo, roll_id, replace(plan, settings=replace(plan.settings, source=source)))
         by_roll = dict(repo.get_global_setting(HALF_FRAME_MODE_BY_ROLL_KEY, default=None) or {})
         by_roll[roll_id] = plan.settings.half_frame
         repo.save_global_setting(HALF_FRAME_MODE_BY_ROLL_KEY, by_roll)

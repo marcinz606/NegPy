@@ -12,6 +12,7 @@ from typing import Any, Callable, Collection, Dict, Iterable, Iterator, List, Op
 import numpy as np
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, pyqtSignal
 
+from negpy.desktop import new_roll
 from negpy.desktop.settings_catalog import (
     BW_UNUSED_LAB_FIELDS,
     GLOBAL_TIER_SECTIONS,
@@ -1840,8 +1841,11 @@ class DesktopSessionManager(QObject):
         because one roll can hold frames of both lights."""
         defaults = rolls.roll_defaults(self.repo, roll_id)
         config = with_film_fields(config, {f: defaults[f] for f in rolls.card_fields("film") if f in defaults})
+        plan = new_roll.started_plan(self.repo, roll_id)
         rows = [r for r in LOOK_ROWS if all(f in seed for f in r.fields)]
-        if rows:
+        if plan is not None and plan.settings.look == new_roll.LOOK_DEFAULTS:
+            config = new_roll.with_default_look(config)
+        elif rows:
             look = preset_config({f: seed[f] for f in ("tone_version", *(f for r in rows for f in r.fields)) if f in seed})
             config = apply_selected_fields(look, config, rows)
         return scan_setups.with_setup(config, self.scan_setup_for(asset))

@@ -12,7 +12,7 @@ from negpy.desktop.session import DesktopSessionManager
 from negpy.desktop.settings_catalog import all_rows
 from negpy.desktop.sticky import save_sticky_rows
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.process.models import ProcessMode
+from negpy.features.process.models import ProcessMode, with_process_mode
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.services.assets import rolls
@@ -38,7 +38,7 @@ def _asset(folder, name="a.tif", **extra) -> dict:
 
 def _start(session, folder, settings, once=None) -> str:
     new_roll.save_plan(session.repo, NewRollPlan(settings, once or {}))
-    roll_id = new_roll.open_scan_roll(session.repo, folder)
+    roll_id = new_roll.open_scan_roll(session.repo, folder, "camera")
     session.state.active_roll_id = roll_id
     return roll_id
 
@@ -71,10 +71,10 @@ def test_only_the_scan_that_creates_a_roll_takes_the_plan(repo, tmp_path):
     old = rolls.recognize_folder(repo, str(tmp_path / "Old"))
     new_roll.save_plan(repo, NewRollPlan(NewRollSettings(film="bw", half_frame=True)))
 
-    assert new_roll.open_scan_roll(repo, str(tmp_path / "Old")) == old
+    assert new_roll.open_scan_roll(repo, str(tmp_path / "Old"), "camera") == old
     assert new_roll.started_plan(repo, old) is None and new_roll.load_plan(repo) is not None
 
-    started = new_roll.open_scan_roll(repo, str(tmp_path / "New"))
+    started = new_roll.open_scan_roll(repo, str(tmp_path / "New"), "camera")
     assert new_roll.started_plan(repo, started).settings.film == "bw"
     assert repo.get_global_setting(new_roll.HALF_FRAME_MODE_BY_ROLL_KEY) == {started: True}
     assert new_roll.load_plan(repo) is None
@@ -161,7 +161,7 @@ def test_reset_returns_a_frame_to_what_its_roll_started_with(session, tmp_path):
 
 def test_a_changed_plan_clears_metadata_the_roll_held(repo, tmp_path):
     new_roll.save_plan(repo, NewRollPlan(NewRollSettings(metadata={"camera_make": "Leica"})))
-    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"))
+    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"), "camera")
     new_roll.write_to_roll(repo, roll_id, NewRollPlan(NewRollSettings()), new_roll.current_plan(repo, roll_id))
     assert rolls.roll_defaults(repo, roll_id)["camera_make"] == ""
 
@@ -209,6 +209,39 @@ def test_each_frame_prints_on_the_stock_of_its_own_light(session, tmp_path, monk
     session.set_scan_setup([asset], scan_setups.rig(scan_setups.CAMERA, light, scan_setups.ORIGIN_CAPTURE))
     config = session.config_for_asset(asset)
     assert (config.exposure.paper_profile, config.process.linear_raw) == (stock, light == "narrowband")
+
+
+@pytest.mark.parametrize("look", ["defaults", "last"])
+@pytest.mark.parametrize("first, then", [("slide", ProcessMode.C41), ("color", ProcessMode.E6)])
+def test_a_film_changed_on_the_film_card_brings_its_own_defaults(session, tmp_path, look, first, then):
+    folder = str(tmp_path / "A")
+    roll_id = _start(session, folder, NewRollSettings(film=first, look=look))
+    rolls.set_roll_defaults(session.repo, roll_id, process_mode=then.value)
+    fresh = with_process_mode(WorkspaceConfig(), then).exposure
+    for config in (session.config_for_asset(_asset(folder)), session._reset_frame(_asset(folder))):
+        got = config.exposure
+        assert (got.auto_exposure, got.auto_normalize_contrast, got.cast_removal_strength) == (
+            fresh.auto_exposure,
+            fresh.auto_normalize_contrast,
+            fresh.cast_removal_strength,
+        )
+
+
+@pytest.mark.parametrize("made_by, positive", [("camera", False), ("scanner", True)])
+def test_the_scanner_that_made_the_first_scan_decides_positive(repo, tmp_path, made_by, positive):
+    new_roll.save_plan(repo, NewRollPlan(NewRollSettings(film="slide", source="scanner" if made_by == "camera" else "camera")))
+    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"), made_by)
+    assert rolls.roll_defaults(repo, roll_id)["positive_source"] is positive
+
+
+def test_a_name_the_disk_refuses_ends_the_search_and_is_named(qapp, repo, tmp_path):
+    long = "x" * 300
+    assert not new_roll.name_taken(repo, str(tmp_path), long)
+    (tmp_path / "file").touch()
+    assert not new_roll.name_taken(repo, str(tmp_path / "file"), "Roll001")
+    dlg = _dialog(repo, str(tmp_path), name=long)
+    dlg.next_name_btn.click()
+    assert not dlg.start_btn.isEnabled() and "already used" not in dlg.target_hint.text()
 
 
 def test_the_pen_shows_the_light_of_the_next_scan(session, tmp_path):
@@ -400,7 +433,7 @@ def test_the_plan_line_follows_the_plan_to_its_roll(qapp, repo, tmp_path):
     assert not panel.plan_row.isHidden() and not panel.plan_drop_btn.isHidden()
     assert panel.started_roll() is None
 
-    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "Roll001"))
+    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "Roll001"), "camera")
     panel.sync_plan()
     assert panel.started_roll() == roll_id and panel.plan_drop_btn.isHidden()
     panel.roll_edit.setText("Roll002")
@@ -436,3 +469,23 @@ def test_new_roll_waits_for_a_running_scan(qapp, repo, tmp_path):
     assert not panel.new_roll_window_btn.isEnabled()
     panel.set_scanning("film", False)
     assert panel.new_roll_window_btn.isEnabled()
+
+
+@pytest.mark.parametrize("film, told", [("slide", ["slide"]), ("color", [])])
+def test_a_film_changed_with_the_pen_reaches_the_film_scanner(repo, tmp_path, monkeypatch, film, told):
+    from PyQt6.QtWidgets import QDialog
+
+    from negpy.desktop.view.sidebar.right_panel import RightPanel
+
+    new_roll.save_plan(repo, NewRollPlan(NewRollSettings()))
+    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"), "scanner")
+    heard: list[str] = []
+    dialog = SimpleNamespace(exec=lambda: QDialog.DialogCode.Accepted, plan=lambda: NewRollPlan(NewRollSettings(film=film)))
+    panel = SimpleNamespace(
+        scan_output=SimpleNamespace(started_roll=lambda: roll_id, folder=str, roll_name=str),
+        controller=SimpleNamespace(session=SimpleNamespace(repo=repo), update_started_roll=lambda *_a: None),
+        scan_sidebar=SimpleNamespace(set_film=heard.append),
+        _new_roll_dialog=lambda *_a, **_k: dialog,
+    )
+    RightPanel.edit_roll_plan(panel)
+    assert heard == told

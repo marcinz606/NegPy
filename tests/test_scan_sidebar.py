@@ -2089,3 +2089,12 @@ def test_the_film_of_a_new_roll_waits_for_the_scanner(film: str, expected: str) 
     sidebar.reset_for_new_roll(film)
     sidebar.pattern_edit.setText("frame")
     assert sidebar._settings.film_type == expected
+
+
+def test_the_film_of_a_new_roll_waits_for_a_scanner_that_went_away() -> None:
+    device = replace(SE_DEVICE, capabilities=replace(SE_DEVICE.capabilities, film_types=tuple(FILM_TYPES)))
+    sidebar, _ = _sidebar(device)
+    sidebar._on_devices_ready([])
+    sidebar.reset_for_new_roll("bw")
+    sidebar._on_devices_ready([device])
+    assert sidebar.film_type_btn.currentData() == "mono"

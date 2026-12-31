@@ -385,6 +385,8 @@ class NewRollDialog(MetadataFields, QDialog):
                 problem = tr("This folder does not exist. Choose another one.")
             elif not name:
                 problem = tr("A roll name cannot contain a slash. Type another name.")
+            elif new_roll.name_refused(folder, name):
+                problem = tr("NegPy cannot use this name in this folder. Type another name, or choose another folder.")
             elif new_roll.name_taken(self._repo, folder, name):
                 problem = tr("“{name}” is already used in this folder. Click + for the next free name.", name=name)
         self.target_hint.setText(problem or tr("Scans go to {path}", path=os.path.join(folder, name)))

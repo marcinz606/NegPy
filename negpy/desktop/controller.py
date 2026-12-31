@@ -7052,8 +7052,10 @@ class AppController(QObject):
     def _on_auto_orient_new_changed(self, *_args) -> None:
         """The preference, or the open roll's own choice, changed."""
         wanted = {f.get("hash") for f in self._frames_to_orient()}
-        if self._orient_unseen - wanted:
-            self._orient_unseen &= wanted
+        # While the preference is on, a closed frame of another roll waits on.
+        asked = {f.get("hash") for f in self.state.uploaded_files} if self.state.auto_orient_new else self._orient_unseen
+        if dropped := (self._orient_unseen & asked) - wanted:
+            self._orient_unseen -= dropped
             self._cancel_first_orient()
         if wanted:
             self._note_unseen_frames()
@@ -8504,7 +8506,7 @@ class AppController(QObject):
             return
         if as_roll:
             folder = os.path.dirname(selected)
-            roll_id = new_roll.open_scan_roll(repo, folder)
+            roll_id = new_roll.open_scan_roll(repo, folder, scan_setups.SCANNER)
             if roll_id != self.state.active_roll_id:
                 self.new_roll_changed.emit()
                 self.state.active_roll_id = roll_id
@@ -9472,7 +9474,7 @@ class AppController(QObject):
         if rgb and not white and single:
             record_capture_mode(self.session.repo, main[0], BLEND if getattr(req, "blend_capture", False) else SINGLE)
         if bool(getattr(req, "as_roll", False)):
-            new_roll.open_scan_roll(self.session.repo, os.path.dirname(paths[0]))
+            new_roll.open_scan_roll(self.session.repo, os.path.dirname(paths[0]), scan_setups.CAMERA)
         if rgb and not white and not single and channels != ("R", "G", "B"):
             # A subset of the frame's exposures. Once the frame's three visible files exist it
             # re-enters discovery as one triplet, with its saved record dropped first: a re-shot

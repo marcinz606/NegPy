@@ -663,7 +663,10 @@ class RightPanel(QWidget):
             return
         dlg = self._new_roll_dialog(plan, self.scan_output.folder(), self.scan_output.roll_name() or "", started=True)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.controller.update_started_roll(roll_id, dlg.plan())
+            changed = dlg.plan()
+            self.controller.update_started_roll(roll_id, changed)
+            if changed.settings.film != plan.settings.film:
+                self.scan_sidebar.set_film(changed.settings.film)
 
     def _new_roll_dialog(self, plan, folder: str, name: str, started: bool = False) -> NewRollDialog:
         return NewRollDialog(

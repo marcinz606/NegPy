@@ -2088,20 +2088,24 @@ class ScanSidebar(QWidget):
 
     def reset_for_new_roll(self, film: str) -> None:
         """Clear what belongs to the film that was in the scanner: the frame picks, crops and offsets
-        and the exposure lock. *film* sets Film; Slide leaves a Kodachrome choice alone."""
-        from dataclasses import replace
-
+        and the exposure lock. *film* sets Film."""
         self._drop_strip_state()
         self._on_unlock_exposure()
+        self.set_film(film)
+
+    def set_film(self, film: str) -> None:
+        """Set Film to the *film* of New Roll. Slide leaves a Kodachrome choice alone."""
+        from dataclasses import replace
+
         wanted = _FILM_TYPE_OF_ROLL[film]
         if film == new_roll.SLIDE and self._settings.film_type == FilmType.KODACHROME.value:
             return
-        index = self.film_type_btn.findData(wanted)
-        if index >= 0:
-            self.film_type_btn.setCurrentIndex(index)
+        if wanted in self._caps_film_types:
+            self.film_type_btn.setCurrentIndex(self.film_type_btn.findData(wanted))
         else:
-            # No device yet: the form takes the saved film once one shows.
+            # No scanner now: the form takes the saved film once one shows.
             self.settings = replace(self._settings, film_type=wanted)
+            self._save_settings()
 
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
