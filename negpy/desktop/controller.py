@@ -8422,8 +8422,7 @@ class AppController(QObject):
         repo = self.session.repo
         before = new_roll.current_plan(repo, roll_id)
         new_roll.save_settings(repo, plan.settings)
-        if before is not None and plan.settings.light != before.settings.light:
-            repo.save_global_setting("scan_setup", {"light": plan.settings.light})
+        repo.save_global_setting("scan_setup", {"light": plan.settings.light})
         self.session.save_open_frame()
         cards = new_roll.write_to_roll(repo, roll_id, plan, before)
         if roll_id == self.state.active_roll_id:
@@ -8505,7 +8504,7 @@ class AppController(QObject):
             return
         if as_roll:
             folder = os.path.dirname(selected)
-            roll_id = new_roll.open_scan_roll(repo, folder, scan_setups.default_light(repo))
+            roll_id = new_roll.open_scan_roll(repo, folder)
             if roll_id != self.state.active_roll_id:
                 self.new_roll_changed.emit()
                 self.state.active_roll_id = roll_id
@@ -9473,7 +9472,7 @@ class AppController(QObject):
         if rgb and not white and single:
             record_capture_mode(self.session.repo, main[0], BLEND if getattr(req, "blend_capture", False) else SINGLE)
         if bool(getattr(req, "as_roll", False)):
-            new_roll.open_scan_roll(self.session.repo, os.path.dirname(paths[0]), light)
+            new_roll.open_scan_roll(self.session.repo, os.path.dirname(paths[0]))
         if rgb and not white and not single and channels != ("R", "G", "B"):
             # A subset of the frame's exposures. Once the frame's three visible files exist it
             # re-enters discovery as one triplet, with its saved record dropped first: a re-shot

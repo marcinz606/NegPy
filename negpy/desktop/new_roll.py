@@ -8,10 +8,9 @@ from typing import Any, Callable, Dict, Iterable, Optional
 
 from negpy.desktop.settings_catalog import LOOK_ROWS, preset_config, selected_flat_dict
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.exposure.models import ExposureConfig
 from negpy.features.geometry.models import AspectRatio, GeometryConfig
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, SCANNING_FIELDS, MetadataConfig
-from negpy.features.process.models import ProcessMode, SourceEncoding, scan_setup_values, with_process_mode
+from negpy.features.process.models import ProcessMode, SourceEncoding, with_process_mode
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.services.assets import rolls
 from negpy.services.assets import scan_setup as scan_setups
@@ -138,7 +137,8 @@ def started_plan(repo: Any, roll_id: Optional[str]) -> Optional[NewRollPlan]:
 
 
 def current_plan(repo: Any, roll_id: str) -> Optional[NewRollPlan]:
-    """The plan *roll_id* started from, with the film and metadata the roll holds now."""
+    """The plan *roll_id* started from, with the film and metadata the roll holds now and
+    the light of the next scan."""
     plan = started_plan(repo, roll_id)
     if plan is None:
         return None
@@ -150,7 +150,9 @@ def current_plan(repo: Any, roll_id: str) -> Optional[NewRollPlan]:
         return {n: v for n, v in values.items() if v != getattr(blank, n)}
 
     film = next((film for film, mode in FILM_MODES.items() if mode == held.get("process_mode")), plan.settings.film)
-    settings = replace(plan.settings, film=film, metadata=now(METADATA_FIELDS, plan.settings.metadata))
+    settings = replace(
+        plan.settings, film=film, light=scan_setups.default_light(repo), metadata=now(METADATA_FIELDS, plan.settings.metadata)
+    )
     return NewRollPlan(settings, now(ONCE_FIELDS, plan.once))
 
 
@@ -168,8 +170,9 @@ def name_taken(repo: Any, folder: str, name: str) -> bool:
         return True
 
 
-def look_seed(settings: NewRollSettings, light: str) -> Dict[str, Any]:
-    """The look every frame starts from; empty where it carries from the last edit."""
+def look_seed(settings: NewRollSettings) -> Dict[str, Any]:
+    """The look every frame starts from; empty where it carries from the last edit. Each frame's own
+    Setup then picks between the print stocks of the light (DesktopSessionManager._with_roll_look)."""
     if settings.look == LOOK_PRESET:
         data = Presets.load_preset(settings.edit_preset)
         if not data:
@@ -179,15 +182,13 @@ def look_seed(settings: NewRollSettings, light: str) -> Dict[str, Any]:
     if settings.look != LOOK_DEFAULTS:
         return {}
     config = with_process_mode(DEFAULT_WORKSPACE_CONFIG, FILM_MODES[settings.film])
-    paper = scan_setup_values(settings.source, light)[1] if settings.film == COLOR else ExposureConfig().paper_profile
-    config = replace(config, exposure=replace(config.exposure, paper_profile=paper))
     # The sensor profile belongs to the rig.
     return selected_flat_dict(config, [r for r in LOOK_ROWS if r.id != _SENSOR_ROW_ID])
 
 
-def frame_seed(settings: NewRollSettings, light: str) -> Dict[str, Any]:
+def frame_seed(settings: NewRollSettings) -> Dict[str, Any]:
     return {
-        **look_seed(settings, light),
+        **look_seed(settings),
         "crop_rect": None,
         "rotation": settings.rotation,
         "flip_horizontal": settings.flip_horizontal,
@@ -224,19 +225,18 @@ def write_to_roll(repo: Any, roll_id: str, plan: NewRollPlan, before: Optional[N
         film = rolls.card_fields("film")
         same_film = plan.settings.film == before.settings.film
         defaults = {n: v for n, v in defaults.items() if (not same_film if n in film else v != old[n])}
-    rolls.start_roll(repo, roll_id, asdict(plan), defaults, frame_seed(plan.settings, plan.settings.light))
+    rolls.start_roll(repo, roll_id, asdict(plan), defaults, frame_seed(plan.settings))
     return {card for card, (_section, names) in rolls.ROLL_DEFAULT_FIELDS.items() if any(n in defaults for n in names)}
 
 
-def open_scan_roll(repo: Any, folder: str, light: str) -> str:
+def open_scan_roll(repo: Any, folder: str) -> str:
     """The roll of *folder*, which a scan was just written to. The scan that creates the roll gives it
-    the waiting plan, so this runs before discovery, which is when Half Frame splits. The plan keeps
-    *light*, the one the scan used."""
+    the waiting plan, so this runs before discovery, which is when Half Frame splits."""
     known = rolls.folder_roll_id_for_path(repo, folder) is not None
     roll_id = rolls.recognize_folder(repo, folder)
     plan = None if known else load_plan(repo)
     if plan is not None:
-        write_to_roll(repo, roll_id, replace(plan, settings=replace(plan.settings, light=light)))
+        write_to_roll(repo, roll_id, plan)
         by_roll = dict(repo.get_global_setting(HALF_FRAME_MODE_BY_ROLL_KEY, default=None) or {})
         by_roll[roll_id] = plan.settings.half_frame
         repo.save_global_setting(HALF_FRAME_MODE_BY_ROLL_KEY, by_roll)

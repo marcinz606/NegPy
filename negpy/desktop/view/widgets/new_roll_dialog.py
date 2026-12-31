@@ -62,13 +62,8 @@ _NEXT_STEPS = {
     ),
     "camera": (
         tr("Camera: check that it is connected, and turn on your light."),
-        tr("Live View: frame the film, focus, and click Meter for this film's exposure."),
-        _THEN_SCAN,
-    ),
-    "scanlight": (
-        tr("Camera: check that the camera and the light are connected."),
-        tr("Preset: pick the light preset for this film, or add one with +."),
-        tr("Live View: frame the film, focus, and click Meter if the preset has no exposure of its own."),
+        tr("Preset: with a Scanlight, pick the light preset for this film, or add one with +."),
+        tr("Live View: frame the film, focus, and click Meter, unless the Scanlight preset has its own exposure."),
         _THEN_SCAN,
     ),
 }
@@ -92,7 +87,6 @@ class NewRollDialog(MetadataFields, QDialog):
         *,
         folder: str,
         name: str,
-        scanlight: bool = False,
         started: bool = False,
         repo=None,
     ) -> None:
@@ -102,8 +96,6 @@ class NewRollDialog(MetadataFields, QDialog):
         self._repo = repo
         self._library = gear_library
         self._started = started
-        self._scanlight = scanlight
-        self._light = plan.settings.light
         self._meta = MetadataConfig(**{**plan.settings.metadata, **plan.once})
 
         root = QVBoxLayout(self)
@@ -207,6 +199,7 @@ class NewRollDialog(MetadataFields, QDialog):
         light_row = field_row(tr("Light"), self.light_btn)
         light_row.setContentsMargins(0, 0, 0, 0)
         self.light_row.setLayout(light_row)
+        self.light_hint = hint_label(tr("A connected Scanlight sets this itself."))
         self.half_frame_btn = labeled_toggle(
             "np.frame-split", tr("Half Frame"), False, tr("Split each scan into two frames, for half-frame cameras.")
         )
@@ -219,6 +212,7 @@ class NewRollDialog(MetadataFields, QDialog):
             field_row(tr("Film"), self.film_btn),
             field_row(tr("Scanned with"), self.source_btn),
             self.light_row,
+            self.light_hint,
             field_row("", self.half_frame_btn),
         )
 
@@ -426,12 +420,11 @@ class NewRollDialog(MetadataFields, QDialog):
         self._sync_light()
 
     def _sync_light(self) -> None:
-        """Hidden where the choice does nothing: a B&W negative prints the same under either light, and
-        a Scanlight's own preset sets its light."""
-        self.light_row.setVisible(self.film_btn.currentData() != new_roll.BW and not self._own_light())
-
-    def _own_light(self) -> bool:
-        return self._scanlight and self.source_btn.currentData() == scan_setups.CAMERA
+        """Hidden where the choice does nothing: a B&W negative prints the same under either light. It shows
+        with or without a Scanlight, which can connect or drop out after this window closes."""
+        lit = self.film_btn.currentData() != new_roll.BW
+        self.light_row.setVisible(lit)
+        self.light_hint.setVisible(lit and self.source_btn.currentData() == scan_setups.CAMERA)
 
     def _sync_next_steps(self) -> None:
         if self._started:
@@ -443,8 +436,7 @@ class NewRollDialog(MetadataFields, QDialog):
             )
             return
         source = self.source_btn.currentData()
-        steps = _NEXT_STEPS["scanlight" if source == scan_setups.CAMERA and self._scanlight else source]
-        self.next_steps.setText(_numbered(tr("After Start Roll, on the Scan tab:"), steps))
+        self.next_steps.setText(_numbered(tr("After Start Roll, on the Scan tab:"), _NEXT_STEPS[source]))
 
     def plan(self) -> NewRollPlan:
         meta = self._metadata_from_fields()
@@ -457,7 +449,7 @@ class NewRollDialog(MetadataFields, QDialog):
         settings = NewRollSettings(
             film=self.film_btn.currentData(),
             source=self.source_btn.currentData(),
-            light=self._light if self._own_light() else self.light_btn.currentData(),
+            light=self.light_btn.currentData(),
             half_frame=self.half_frame_btn.isChecked(),
             rotation=self.rotate_btn.currentData(),
             flip_horizontal=self.flip_h_btn.isChecked(),

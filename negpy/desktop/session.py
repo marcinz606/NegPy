@@ -1836,15 +1836,15 @@ class DesktopSessionManager(QObject):
 
     def _with_roll_look(self, config: WorkspaceConfig, asset: dict, roll_id: str, seed: dict) -> WorkspaceConfig:
         """*config* with the look a New Roll plan put in *seed*. The roll's film goes first, because a
-        switch of Film Mode moves the defaults that the look then sets."""
+        switch of Film Mode moves the defaults that the look then sets. The frame's own Setup goes last,
+        because one roll can hold frames of both lights."""
         defaults = rolls.roll_defaults(self.repo, roll_id)
         config = with_film_fields(config, {f: defaults[f] for f in rolls.card_fields("film") if f in defaults})
-        config = scan_setups.with_setup(config, self.scan_setup_for(asset))
         rows = [r for r in LOOK_ROWS if all(f in seed for f in r.fields)]
-        if not rows:
-            return config
-        look = preset_config({f: seed[f] for f in ("tone_version", *(f for r in rows for f in r.fields)) if f in seed})
-        return apply_selected_fields(look, config, rows)
+        if rows:
+            look = preset_config({f: seed[f] for f in ("tone_version", *(f for r in rows for f in r.fields)) if f in seed})
+            config = apply_selected_fields(look, config, rows)
+        return scan_setups.with_setup(config, self.scan_setup_for(asset))
 
     def _started_by_new_roll(self, asset: dict) -> bool:
         roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)

@@ -672,7 +672,6 @@ class RightPanel(QWidget):
             GearProfiles.load_library(),
             folder=folder,
             name=name,
-            scanlight=self.scanlight_sidebar.has_scanlight(),
             started=started,
             repo=self.controller.session.repo,
         )

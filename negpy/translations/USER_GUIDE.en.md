@@ -875,12 +875,12 @@ Scan film straight into NegPy. The card at the top picks the scanner and holds t
 *   **Roll preset**: fills in the window from a saved set of choices. **Save Preset…** saves the choices you see, without the name, folder, date and place.
 *   **Name** and **Folder**: the scans go into a subfolder with the roll's name. **+** steps to the next free name.
 *   **Film**: Color, B&W or Slide. Every frame of the roll opens as this film, whichever Scanlight preset takes the picture.
-*   **Scanned with**, **Light** and **Half Frame**: the same choices as on the Setup card (§10.1). Light shows only when NegPy cannot tell which light you use.
+*   **Scanned with**, **Light** and **Half Frame**: the same choices as on the Setup card (§10.1). Light is for a light that NegPy does not control: a Scanlight sets its own, also when you connect it later.
 *   **Metadata**: film stock, camera, lens, film format, and more under **More**. The film stock is a label only: it does not change Film. The date and the place are for one roll and do not come back for the next.
 *   **Rotate** and **Flip**: turn every frame, so you do not do it frame by frame.
 *   **Auto Orient**: turns each photo of this roll upright once (§4.2), whatever **Auto Orient New Photos** in Preferences says. **Rotate** then turns only the photos that Auto Orient is not sure about.
 *   **Auto Crop**, **Square First** and **Ratio**: how each new frame is cropped (§4.1).
-*   **Edit preset**: the look of each new frame. **Same as Last Edit** carries your last settings, **NegPy Defaults** starts clean, and a saved preset applies its look. The film, the metadata and the crop always come from this window. A print stock in the preset stays; without one, the light sets it.
+*   **Edit preset**: the look of each new frame. **Same as Last Edit** carries your last settings, **NegPy Defaults** starts clean, and a saved preset applies its look. The film, the metadata and the crop always come from this window. The light of each scan picks between the print stocks Digital and Pakon. Any other stock in the preset stays.
 
 The window lists what to check on the Scan tab for your scanner. **Start Roll** also clears the frame picks, the crops and the exposure lock of the last film in a film scanner.
 

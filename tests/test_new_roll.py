@@ -36,9 +36,9 @@ def _asset(folder, name="a.tif", **extra) -> dict:
     return {"name": name, "path": os.path.join(folder, name), "hash": f"hash-{name}", **extra}
 
 
-def _start(session, folder, settings, light="white", once=None) -> str:
+def _start(session, folder, settings, once=None) -> str:
     new_roll.save_plan(session.repo, NewRollPlan(settings, once or {}))
-    roll_id = new_roll.open_scan_roll(session.repo, folder, light)
+    roll_id = new_roll.open_scan_roll(session.repo, folder)
     session.state.active_roll_id = roll_id
     return roll_id
 
@@ -71,10 +71,10 @@ def test_only_the_scan_that_creates_a_roll_takes_the_plan(repo, tmp_path):
     old = rolls.recognize_folder(repo, str(tmp_path / "Old"))
     new_roll.save_plan(repo, NewRollPlan(NewRollSettings(film="bw", half_frame=True)))
 
-    assert new_roll.open_scan_roll(repo, str(tmp_path / "Old"), "white") == old
+    assert new_roll.open_scan_roll(repo, str(tmp_path / "Old")) == old
     assert new_roll.started_plan(repo, old) is None and new_roll.load_plan(repo) is not None
 
-    started = new_roll.open_scan_roll(repo, str(tmp_path / "New"), "white")
+    started = new_roll.open_scan_roll(repo, str(tmp_path / "New"))
     assert new_roll.started_plan(repo, started).settings.film == "bw"
     assert repo.get_global_setting(new_roll.HALF_FRAME_MODE_BY_ROLL_KEY) == {started: True}
     assert new_roll.load_plan(repo) is None
@@ -123,7 +123,7 @@ def test_the_film_stock_never_changes_the_film(session, tmp_path):
 @pytest.mark.parametrize("capture", ["blend", "single"])
 def test_the_chosen_film_wins_over_the_capture_mode(session, tmp_path, capture):
     folder = str(tmp_path / "Roll001")
-    _start(session, folder, NewRollSettings(film="bw"), light="narrowband")
+    _start(session, folder, NewRollSettings(film="bw"))
     config = session.config_for_asset(_asset(folder, capture=capture))
     assert config.process.process_mode == ProcessMode.BW
     assert config.process.linear_raw
@@ -159,15 +159,9 @@ def test_reset_returns_a_frame_to_what_its_roll_started_with(session, tmp_path):
     assert (config.process.process_mode, config.geometry.rotation) == (ProcessMode.BW, 1)
 
 
-def test_defaults_take_the_print_stock_of_the_light():
-    settings = NewRollSettings(look="defaults")
-    white, narrow = (new_roll.look_seed(settings, light)["paper_profile"] for light in (scan_setups.WHITE, scan_setups.NARROWBAND))
-    assert white != narrow
-
-
 def test_a_changed_plan_clears_metadata_the_roll_held(repo, tmp_path):
     new_roll.save_plan(repo, NewRollPlan(NewRollSettings(metadata={"camera_make": "Leica"})))
-    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"), "white")
+    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "A"))
     new_roll.write_to_roll(repo, roll_id, NewRollPlan(NewRollSettings()), new_roll.current_plan(repo, roll_id))
     assert rolls.roll_defaults(repo, roll_id)["camera_make"] == ""
 
@@ -203,13 +197,24 @@ def test_a_changed_plan_keeps_what_the_roll_was_given_since(session, tmp_path):
     assert rolls.frame_seed(repo, roll_id)["rotation"] == 1
 
 
-def test_a_changed_plan_keeps_the_print_stock_of_the_light_that_was_used(session, tmp_path):
-    repo = session.repo
-    roll_id = _start(session, str(tmp_path / "A"), NewRollSettings(look="defaults"), light="narrowband")
-    stock = rolls.frame_seed(repo, roll_id)["paper_profile"]
-    now = new_roll.current_plan(repo, roll_id)
-    new_roll.write_to_roll(repo, roll_id, replace(now, settings=replace(now.settings, flip_horizontal=True)), now)
-    assert rolls.frame_seed(repo, roll_id)["paper_profile"] == stock
+@pytest.mark.parametrize("light, stock", [("white", "neutral"), ("narrowband", "pakon")])
+@pytest.mark.parametrize("look", ["defaults", "preset"])
+def test_each_frame_prints_on_the_stock_of_its_own_light(session, tmp_path, monkeypatch, look, light, stock):
+    """One roll can hold both: the Scanlight may connect, or drop out, after the first frame."""
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    Presets.save_preset("Mine", {"paper_profile": "pakon" if light == "white" else "neutral"})
+    folder = str(tmp_path / "A")
+    _start(session, folder, NewRollSettings(look=look, edit_preset="Mine"))
+    asset = _asset(folder)
+    session.set_scan_setup([asset], scan_setups.rig(scan_setups.CAMERA, light, scan_setups.ORIGIN_CAPTURE))
+    config = session.config_for_asset(asset)
+    assert (config.exposure.paper_profile, config.process.linear_raw) == (stock, light == "narrowband")
+
+
+def test_the_pen_shows_the_light_of_the_next_scan(session, tmp_path):
+    roll_id = _start(session, str(tmp_path / "A"), NewRollSettings(light="white"))
+    session.repo.save_global_setting("scan_setup", {"light": "narrowband"})
+    assert new_roll.current_plan(session.repo, roll_id).settings.light == "narrowband"
 
 
 def test_a_turn_carried_by_hand_does_not_keep_auto_orient_off(session, tmp_path):
@@ -265,12 +270,6 @@ def test_an_edited_place_drops_the_old_one(qapp, repo, tmp_path, text, once):
     assert dlg.plan().once == once
 
 
-def test_a_scanlights_hidden_light_is_not_changed_by_a_preset(qapp, repo, tmp_path):
-    dlg = _dialog(repo, str(tmp_path), scanlight=True)
-    dlg._show_settings(NewRollSettings(light="narrowband"))
-    assert dlg.plan().settings.light == "white"
-
-
 @pytest.mark.parametrize("downloads", [True, False])
 def test_auto_orient_gets_its_model_or_goes_off(qapp, repo, tmp_path, monkeypatch, downloads):
     from negpy.desktop.view.widgets import new_roll_dialog
@@ -300,20 +299,20 @@ def test_a_missing_edit_preset_is_named_and_replaced(qapp, repo, tmp_path):
     assert dlg.plan().settings.look == "last"
 
 
-def test_the_light_shows_only_where_nothing_else_tells_it(qapp, repo, tmp_path):
+def test_the_light_shows_for_a_color_film_or_a_slide(qapp, repo, tmp_path):
     dlg = _dialog(repo, str(tmp_path))
-    assert not dlg.light_row.isHidden()
+    assert not dlg.light_row.isHidden() and not dlg.light_hint.isHidden()
+    dlg.source_btn.setCurrentIndex(dlg.source_btn.findData("scanner"))
+    assert not dlg.light_row.isHidden() and dlg.light_hint.isHidden()
     dlg.film_btn.setCurrentIndex(dlg.film_btn.findData("bw"))
     assert dlg.light_row.isHidden()
-    assert _dialog(repo, str(tmp_path), scanlight=True).light_row.isHidden()
 
 
 def test_the_next_steps_follow_the_scanner(qapp, repo, tmp_path):
     dlg = _dialog(repo, str(tmp_path))
-    camera = dlg.next_steps.text()
+    assert "Scanlight" in dlg.next_steps.text()
     dlg.source_btn.setCurrentIndex(dlg.source_btn.findData("scanner"))
-    assert dlg.next_steps.text() != camera
-    assert _dialog(repo, str(tmp_path), scanlight=True).next_steps.text() != camera
+    assert "Scanlight" not in dlg.next_steps.text()
 
 
 def test_a_roll_preset_holds_the_choices_without_the_date(qapp, repo, tmp_path, monkeypatch):
@@ -363,7 +362,7 @@ def test_the_plan_line_follows_the_plan_to_its_roll(qapp, repo, tmp_path):
     assert not panel.plan_row.isHidden() and not panel.plan_drop_btn.isHidden()
     assert panel.started_roll() is None
 
-    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "Roll001"), "white")
+    roll_id = new_roll.open_scan_roll(repo, str(tmp_path / "Roll001"))
     panel.sync_plan()
     assert panel.started_roll() == roll_id and panel.plan_drop_btn.isHidden()
     panel.roll_edit.setText("Roll002")

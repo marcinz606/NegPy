@@ -2667,9 +2667,6 @@ class ScanlightSidebar(QWidget):
             self._set_status("")  # drop a lingering "Light: R… G… B…" — there's no Scanlight now
         self._apply_gating()
 
-    def has_scanlight(self) -> bool:
-        return self._rgb_mode
-
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
         self.output.set_scanning("camera", active)

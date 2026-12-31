@@ -2166,7 +2166,7 @@ class ScanSidebar(QWidget):
             grain_dissolver=self._grain_dissolver(),
             button_scan=self._caps_button_scan and self.button_btn.isChecked(),
             film_format=self._film_format() or self._settings.film_format,
-            film_type=self._film_type(),
+            film_type=self._film_type() if self._caps_film_types else self._settings.film_type,
             selected_frames=(spec if (spec := self._frame_spec()) is not None else self._settings.selected_frames),
             output_format=str(self.fmt_btn.currentData()),
             filename_pattern=self.pattern_edit.text().strip() or '{{ date }}_{{ "%03d" % seq }}',
