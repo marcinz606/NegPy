@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from negpy.services.export.contact_sheet_layout import STRIP_GAP, RowPlacement, SheetPlan, StripPlacement
+from negpy.services.export.contact_sheet_marks import FrameAnnotation, paint_frame_annotation, paint_sheet_annotations
 from negpy.services.export.contact_sheet_roll import SheetLook
 from negpy.services.film_edge.edge import ascii_upper
 from negpy.services.film_edge.paint import RGB, EDGE_CAP_EM, Palette, blend, clip_box, edge_font, paint_strip, px
@@ -161,6 +162,7 @@ class ContactSheetService:
         look: SheetLook,
         draft: bool = False,
         numbers: Optional[Sequence[int]] = None,
+        annotations: Optional[Sequence[Optional[FrameAnnotation]]] = None,
     ) -> np.ndarray:
         """uint8 sRGB sheet. `tiles` and `turns` are indexed by frame slot; a None tile prints unexposed.
         A row plan (Film Edges off) prints its tiles upright and ignores `turns`."""
@@ -176,4 +178,48 @@ class ContactSheetService:
             _draw_row(canvas, row, tiles, s, look)
         if plan.label and look.label:
             _draw_label(canvas, plan, page, s, look, pal)
+        if annotations:
+            paint_sheet_annotations(canvas, plan, page, s, annotations, pal)
         return canvas
+
+    @staticmethod
+    def render_frame_with_edges(
+        plan: SheetPlan,
+        slot: int,
+        tile: Optional[np.ndarray],
+        turn: int,
+        px_per_mm: float,
+        look: SheetLook,
+        draft: bool = True,
+        numbers: Optional[Sequence[int]] = None,
+        annotation: Optional[FrameAnnotation] = None,
+    ) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+        """Render a single frame inside its exact film strip slice (perforations + edge print).
+
+        Returns `(image_rgb, (fx0, fy0, fx1, fy1))` where the inner rect is the normalized
+        image window inside the returned slice.
+        """
+        s = float(px_per_mm)
+        geo = plan.geometry
+        pal = palette_for(look)
+        pad_mm = max(1.0, (geo.pitch - geo.frame_along) * 0.9)
+        strip_w_mm = geo.frame_along + 2.0 * pad_mm
+        strip_h_mm = geo.width
+        canvas_w = max(1, px(strip_w_mm, s))
+        canvas_h = max(1, px(strip_h_mm, s))
+        canvas = np.empty((canvas_h, canvas_w, 3), np.uint8)
+        canvas[:] = pal.no_film
+        roll_start = geo.frame_center(slot) - strip_w_mm / 2.0
+        paint_strip(canvas, 0.0, 0.0, geo, look.edge, plan.frame_count, roll_start, strip_w_mm, s, pal, draft, numbers)
+        left_px = pad_mm * s
+        top_px = geo.image_top * s
+        fw_px = geo.frame_along * s
+        fh_px = geo.frame_across * s
+        if tile is not None:
+            t = np.rot90(tile, turn) if turn % 4 else tile
+            box = (px(pad_mm, s), px(geo.image_top, s), px(pad_mm + geo.frame_along, s), px(geo.image_top + geo.frame_across, s))
+            _place_tile(canvas, t, box)
+        if annotation is not None and not annotation.is_empty():
+            paint_frame_annotation(canvas, (left_px, top_px, fw_px, fh_px), annotation, slot=slot, s=s)
+        norm_rect = (left_px / canvas_w, top_px / canvas_h, (left_px + fw_px) / canvas_w, (top_px + fh_px) / canvas_h)
+        return canvas, norm_rect

@@ -5,8 +5,19 @@ from typing import Callable, Optional, Protocol, Sequence
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QPainter, QPen
-from PyQt6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from negpy.desktop.view.canvas.overlay import draw_resize_handles, draw_view_badge, hit_resize_handle, resize_cursor, view_badge_width
 from negpy.desktop.view.styles.templates import (
@@ -29,6 +40,16 @@ from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.interfaces import IRepository
 from negpy.features.geometry.models import orients_on_arm
 from negpy.services.export.contact_sheet import ContactSheetService
+from negpy.services.export.contact_sheet_marks import (
+    DEFAULT_CROP_RECT,
+    GREASE_COLORS,
+    FrameAnnotation,
+    FrameMark,
+    grease_rgb,
+    hit_test_annotation,
+    paint_frame_annotation,
+    target_norm_bounds,
+)
 from negpy.services.export.contact_sheet_layout import (
     DEFAULT_PAPER,
     DPI_CHOICES,
@@ -73,6 +94,29 @@ _BY_NAME, _BY_DATE, _BY_SCENE, _BY_FRAME = 0, 1, 2, 3
 _EDITED_TILES, _PROOF_TILES, _SCENE_PROOF_TILES = 0, 1, 2
 _CANVAS_PAD = 28.0
 _TILE_REPAINT_MS = 120
+_MARK_TOOLS: tuple[tuple[Optional[str], str], ...] = (
+    (None, mark("Off")),
+    ("circle", mark("Circle")),
+    ("crop", mark("Crop Box")),
+    ("cross", mark("Cross (X)")),
+    ("check", mark("Check")),
+    ("star", mark("Star")),
+    ("freehand", mark("Freehand")),
+    ("note", mark("Print Note")),
+)
+_MARK_EDIT_TOOLS: tuple[tuple[Optional[str], str], ...] = (
+    (None, mark("Off")),
+    ("move", mark("Move Mark")),
+    ("erase_mark", mark("Erase Mark")),
+    ("erase", mark("Erase Frame")),
+)
+_PENCIL_COLORS: tuple[tuple[str, str], ...] = (
+    ("red", mark("Red")),
+    ("yellow", mark("Yellow")),
+    ("white", mark("White")),
+    ("blue", mark("Blue")),
+    ("black", mark("Black")),
+)
 
 
 class PreviewTiles(Protocol):
@@ -87,10 +131,46 @@ def _mm(value: float) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
+def _draw_target_highlight(
+    painter: QPainter,
+    win: QRectF,
+    ann: Optional[FrameAnnotation],
+    target: Optional[str],
+    *,
+    erase: bool = False,
+    offset_px: tuple[float, float] = (0.0, 0.0),
+) -> None:
+    """Draw a clear hover/drag highlight around one mark or print note inside `win`."""
+    bounds = target_norm_bounds(ann, target)
+    if bounds is None:
+        return
+    nx0, ny0, nx1, ny1 = bounds
+    dx, dy = offset_px
+    r = QRectF(
+        win.left() + nx0 * win.width() + dx,
+        win.top() + ny0 * win.height() + dy,
+        (nx1 - nx0) * win.width(),
+        (ny1 - ny0) * win.height(),
+    )
+    color = QColor(255, 86, 70) if erase else QColor(THEME.text_primary)
+    fill = QColor(255, 86, 70, 42) if erase else QColor(255, 255, 255, 28)
+    painter.setBrush(fill)
+    painter.setPen(QPen(color, 2, Qt.PenStyle.DashLine if erase else Qt.PenStyle.SolidLine))
+    painter.drawRect(r)
+
+
 class SheetCanvas(QWidget):
     paper_dragged = pyqtSignal(float, float)
     paper_released = pyqtSignal()
     frame_clicked = pyqtSignal(int)
+    frame_double_clicked = pyqtSignal(int)
+    mini_double_clicked = pyqtSignal()
+    frame_marked = pyqtSignal(int)
+    frame_mark_deleted = pyqtSignal(int, str)
+    frame_mark_moved = pyqtSignal(int, str, float, float)
+    frame_crop_drawn = pyqtSignal(int, tuple)
+    frame_stroke_drawn = pyqtSignal(int, tuple)
+    frame_cleared = pyqtSignal(int)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -108,7 +188,16 @@ class SheetCanvas(QWidget):
         self._frames: list[tuple[int, QRectF]] = []
         self._left_out: set[int] = set()
         self._picking = False
+        self._mark_tool: Optional[str] = None
+        self._mark_color = "red"
+        self._annotations_map: dict[int, FrameAnnotation] = {}
+        self._crop_drag: Optional[tuple[int, QPointF, QPointF]] = None
+        self._stroke_drag: Optional[tuple[int, list[QPointF]]] = None
+        self._move_drag: Optional[tuple[int, str, QPointF, QPointF]] = None
+        self._hover_target: Optional[tuple[int, str]] = None
         self._hover: Optional[int] = None
+        self._focus_frame: Optional[int] = None
+        self._mini_mode = False
 
     def set_paper(self, width: float, height: float, readout: str = "") -> None:
         self._paper = (width, height)
@@ -124,9 +213,45 @@ class SheetCanvas(QWidget):
         self._frames = frames
         self._left_out = set(left_out)
         self._picking = picking
-        if not picking:
+        if not self._interactive():
             self._hover = None
         self.update()
+
+    def set_marking(self, tool: Optional[str], color: str) -> None:
+        """Set active grease-pencil marking tool and color."""
+        self._mark_tool = tool
+        self._mark_color = color
+        self._crop_drag = None
+        self._stroke_drag = None
+        self._move_drag = None
+        self._hover_target = None
+        if not self._interactive():
+            self._hover = None
+        self.update()
+
+    def set_annotations(self, annotations: dict[int, FrameAnnotation]) -> None:
+        """Provide current frame annotations for mark hover hit-testing."""
+        self._annotations_map = dict(annotations)
+        self.update()
+
+    def _hit_target(self, frame: int, pos: QPointF) -> Optional[str]:
+        win = self._frame_window(frame)
+        if win is None or win.width() <= 0 or win.height() <= 0:
+            return None
+        nx = (pos.x() - win.left()) / win.width()
+        ny = (pos.y() - win.top()) / win.height()
+        return hit_test_annotation(self._annotations_map.get(frame), nx, ny)
+
+    def set_focus_frame(self, index: Optional[int], mini: bool = False) -> None:
+        """Enable miniature loupe navigation mode highlighting `index`."""
+        self._focus_frame = index
+        self._mini_mode = mini
+        if mini:
+            self.setMinimumSize(180, 180)
+        self.update()
+
+    def _interactive(self) -> bool:
+        return self._picking or self._mark_tool is not None or self._mini_mode
 
     def dragging(self) -> bool:
         return self._drag is not None
@@ -136,20 +261,30 @@ class SheetCanvas(QWidget):
         origin = self.sheet_rect().topLeft()
         return QRectF(origin.x() + rect_mm.x() * s, origin.y() + rect_mm.y() * s, rect_mm.width() * s, rect_mm.height() * s)
 
-    def _frame_at(self, pos: QPointF) -> Optional[int]:
-        if not self._picking:
-            return None
+    def _frame_window(self, index: int) -> Optional[QRectF]:
+        for frame_idx, rect_mm in self._frames:
+            if frame_idx == index:
+                return self._frame_rect(rect_mm)
+        return None
+
+    def _any_frame_at(self, pos: QPointF) -> Optional[int]:
         for index, rect_mm in self._frames:
             if self._frame_rect(rect_mm).contains(pos):
                 return index
         return None
 
+    def _frame_at(self, pos: QPointF) -> Optional[int]:
+        if not self._interactive():
+            return None
+        return self._any_frame_at(pos)
+
     def px_per_mm(self) -> float:
         if self._held_scale is not None:
             return self._held_scale
         w, h = self._paper
-        avail_w = max(1.0, self.width() - 2 * _CANVAS_PAD)
-        avail_h = max(1.0, self.height() - 2 * _CANVAS_PAD)
+        pad = 12.0 if self._mini_mode else _CANVAS_PAD
+        avail_w = max(1.0, self.width() - 2 * pad)
+        avail_h = max(1.0, self.height() - 2 * pad)
         return max(0.05, min(avail_w / w, avail_h / h))
 
     def _center(self) -> QPointF:
@@ -173,6 +308,8 @@ class SheetCanvas(QWidget):
         return corners, edges
 
     def _handle_at(self, pos: QPointF) -> Optional[str]:
+        if self._mini_mode:
+            return None
         corners, edges = self._handles()
         return hit_resize_handle(pos, corners) or hit_resize_handle(pos, edges)
 
@@ -183,7 +320,20 @@ class SheetCanvas(QWidget):
         if self._image is not None:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.drawImage(rect, self._image)
-        if self._picking:
+        if self._mini_mode:
+            for index, rect_mm in self._frames:
+                r = self._frame_rect(rect_mm)
+                if index != self._focus_frame:
+                    painter.fillRect(r, with_alpha(THEME.mark_shadow, 170))
+                if index == self._focus_frame:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(THEME.text_primary), 2))
+                    painter.drawRect(r)
+                elif index == self._hover:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(THEME.text_hint), 1.5))
+                    painter.drawRect(r)
+        elif self._picking:
             for index, rect_mm in self._frames:
                 rect = self._frame_rect(rect_mm)
                 if index in self._left_out:
@@ -193,14 +343,77 @@ class SheetCanvas(QWidget):
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.setPen(QPen(QColor(THEME.text_hint), 2))
                     painter.drawRect(rect)
-        corners, edges = self._handles()
-        draw_resize_handles(painter, corners, edges)
-        if self._drag is not None and self._readout:
-            width = view_badge_width(painter, self._readout, dot=False)
-            draw_view_badge(painter, self._readout, (self.width() - width) / 2, THEME.space_lg, width, dot=False)
+        elif self._mark_tool is not None:
+            r_c, g_c, b_c = grease_rgb(self._mark_color)
+            pencil = QColor(r_c, g_c, b_c)
+            if self._mark_tool in ("move", "erase_mark"):
+                if self._move_drag is not None:
+                    f_idx, tgt, p0, p1 = self._move_drag
+                    win = self._frame_window(f_idx)
+                    if win is not None:
+                        _draw_target_highlight(
+                            painter,
+                            win,
+                            self._annotations_map.get(f_idx),
+                            tgt,
+                            erase=False,
+                            offset_px=(p1.x() - p0.x(), p1.y() - p0.y()),
+                        )
+                elif self._hover_target is not None:
+                    f_idx, tgt = self._hover_target
+                    win = self._frame_window(f_idx)
+                    if win is not None:
+                        _draw_target_highlight(
+                            painter,
+                            win,
+                            self._annotations_map.get(f_idx),
+                            tgt,
+                            erase=self._mark_tool == "erase_mark",
+                        )
+            elif self._hover is not None:
+                hover_rect = self._frame_window(self._hover)
+                if hover_rect is not None:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(pencil, 2))
+                    painter.drawRect(hover_rect)
+            if self._crop_drag is not None:
+                frame_idx, p0, p1 = self._crop_drag
+                win = self._frame_window(frame_idx)
+                if win is not None:
+                    x0 = max(win.left(), min(win.right(), min(p0.x(), p1.x())))
+                    y0 = max(win.top(), min(win.bottom(), min(p0.y(), p1.y())))
+                    x1 = max(win.left(), min(win.right(), max(p0.x(), p1.x())))
+                    y1 = max(win.top(), min(win.bottom(), max(p0.y(), p1.y())))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(pencil, 2, Qt.PenStyle.DashLine))
+                    painter.drawRect(QRectF(x0, y0, x1 - x0, y1 - y0))
+            if self._stroke_drag is not None:
+                _, pts = self._stroke_drag
+                if len(pts) >= 2:
+                    path = QPainterPath(pts[0])
+                    for pt in pts[1:]:
+                        path.lineTo(pt)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(pencil, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                    painter.drawPath(path)
+        if not self._mini_mode:
+            corners, edges = self._handles()
+            draw_resize_handles(painter, corners, edges)
+            if self._drag is not None and self._readout:
+                width = view_badge_width(painter, self._readout, dot=False)
+                draw_view_badge(painter, self._readout, (self.width() - width) / 2, THEME.space_lg, width, dot=False)
         painter.end()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if self._mini_mode:
+            if event.button() == Qt.MouseButton.LeftButton:
+                frame = self._any_frame_at(event.position())
+                if frame is not None:
+                    self.frame_clicked.emit(frame)
+                    event.accept()
+                    return
+            super().mousePressEvent(event)
+            return
         handle = self._handle_at(event.position())
         if event.button() == Qt.MouseButton.LeftButton and handle is not None:
             self.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -211,6 +424,34 @@ class SheetCanvas(QWidget):
             event.accept()
             return
         frame = self._frame_at(event.position())
+        if frame is not None and self._mark_tool is not None:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            if event.button() == Qt.MouseButton.RightButton:
+                self.frame_cleared.emit(frame)
+                event.accept()
+                return
+            if event.button() == Qt.MouseButton.LeftButton:
+                if self._mark_tool == "move":
+                    target = self._hit_target(frame, event.position())
+                    if target is not None:
+                        self._move_drag = (frame, target, event.position(), event.position())
+                        self.update()
+                elif self._mark_tool == "erase_mark":
+                    target = self._hit_target(frame, event.position())
+                    if target is not None:
+                        self.frame_mark_deleted.emit(frame, target)
+                        self._hover_target = None
+                        self.update()
+                elif self._mark_tool == "crop":
+                    self._crop_drag = (frame, event.position(), event.position())
+                    self.update()
+                elif self._mark_tool == "freehand":
+                    self._stroke_drag = (frame, [event.position()])
+                    self.update()
+                else:
+                    self.frame_marked.emit(frame)
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton and frame is not None:
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             self.frame_clicked.emit(frame)
@@ -220,16 +461,43 @@ class SheetCanvas(QWidget):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position()
+        if self._move_drag is not None:
+            f_idx, tgt, p0, _ = self._move_drag
+            self._move_drag = (f_idx, tgt, p0, pos)
+            self.update()
+            return
+        if self._crop_drag is not None:
+            frame_idx, p0, _ = self._crop_drag
+            self._crop_drag = (frame_idx, p0, pos)
+            self.update()
+            return
+        if self._stroke_drag is not None:
+            _, pts = self._stroke_drag
+            if not pts or (pos - pts[-1]).manhattanLength() >= 2.0:
+                pts.append(pos)
+                self.update()
+            return
         if self._drag is None:
             handle = self._handle_at(pos)
             frame = None if handle is not None else self._frame_at(pos)
-            if frame != self._hover:
+            new_target: Optional[tuple[int, str]] = None
+            if frame is not None and self._mark_tool in ("move", "erase_mark"):
+                hit = self._hit_target(frame, pos)
+                if hit is not None:
+                    new_target = (frame, hit)
+            if frame != self._hover or new_target != self._hover_target:
                 self._hover = frame
+                self._hover_target = new_target
                 self.update()
             if handle is not None:
                 self.setCursor(resize_cursor(handle))
+            elif new_target is not None:
+                self.setCursor(Qt.CursorShape.OpenHandCursor if self._mark_tool == "move" else Qt.CursorShape.PointingHandCursor)
             elif frame is not None:
-                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                if self._mark_tool in ("crop", "freehand"):
+                    self.setCursor(Qt.CursorShape.CrossCursor)
+                else:
+                    self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
                 self.unsetCursor()
             return
@@ -249,7 +517,62 @@ class SheetCanvas(QWidget):
             self.update()
         super().leaveEvent(event)
 
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._mini_mode:
+                self.mini_double_clicked.emit()
+                event.accept()
+                return
+            frame = self._any_frame_at(event.position())
+            if frame is not None:
+                self.frame_double_clicked.emit(frame)
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._move_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            f_idx, tgt, p0, p1 = self._move_drag
+            self._move_drag = None
+            win = self._frame_window(f_idx)
+            if win is not None and win.width() > 0 and win.height() > 0:
+                dx = (p1.x() - p0.x()) / win.width()
+                dy = (p1.y() - p0.y()) / win.height()
+                if abs(dx) >= 0.005 or abs(dy) >= 0.005:
+                    self.frame_mark_moved.emit(f_idx, tgt, dx, dy)
+            self.update()
+            return
+        if self._crop_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            frame_idx, p0, p1 = self._crop_drag
+            self._crop_drag = None
+            win = self._frame_window(frame_idx)
+            if win is not None and win.width() > 0 and win.height() > 0:
+                if (p1 - p0).manhattanLength() < 6.0:
+                    self.frame_marked.emit(frame_idx)
+                else:
+                    nx0 = max(0.0, min(1.0, (min(p0.x(), p1.x()) - win.left()) / win.width()))
+                    ny0 = max(0.0, min(1.0, (min(p0.y(), p1.y()) - win.top()) / win.height()))
+                    nx1 = max(0.0, min(1.0, (max(p0.x(), p1.x()) - win.left()) / win.width()))
+                    ny1 = max(0.0, min(1.0, (max(p0.y(), p1.y()) - win.top()) / win.height()))
+                    if nx1 - nx0 >= 0.04 and ny1 - ny0 >= 0.04:
+                        self.frame_crop_drawn.emit(frame_idx, (round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)))
+            self.update()
+            return
+        if self._stroke_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            frame_idx, pts = self._stroke_drag
+            self._stroke_drag = None
+            win = self._frame_window(frame_idx)
+            if win is not None and win.width() > 0 and win.height() > 0 and len(pts) >= 2:
+                norm_pts = tuple(
+                    (
+                        round(max(-0.15, min(1.15, (pt.x() - win.left()) / win.width())), 4),
+                        round(max(-0.15, min(1.15, (pt.y() - win.top()) / win.height())), 4),
+                    )
+                    for pt in pts
+                )
+                self.frame_stroke_drawn.emit(frame_idx, norm_pts)
+            self.update()
+            return
         if self._drag is None:
             super().mouseReleaseEvent(event)
             return
@@ -258,6 +581,296 @@ class SheetCanvas(QWidget):
         self._held_center = None
         self.paper_released.emit()
         self.update()
+
+
+class FrameCanvas(QWidget):
+    """Zoomed-in single-frame canvas using only the SD preview tile."""
+
+    frame_clicked = pyqtSignal(int)
+    frame_marked = pyqtSignal(int)
+    frame_mark_deleted = pyqtSignal(int, str)
+    frame_mark_moved = pyqtSignal(int, str, float, float)
+    frame_crop_drawn = pyqtSignal(int, tuple)
+    frame_stroke_drawn = pyqtSignal(int, tuple)
+    frame_cleared = pyqtSignal(int)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setMinimumSize(320, 320)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._frame_index: Optional[int] = None
+        self._image: Optional[QImage] = None
+        self._aspect = 1.5
+        self._inner_norm: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+        self._left_out = False
+        self._picking = False
+        self._mark_tool: Optional[str] = None
+        self._mark_color = "red"
+        self._annotation: Optional[FrameAnnotation] = None
+        self._crop_drag: Optional[tuple[QPointF, QPointF]] = None
+        self._stroke_drag: Optional[list[QPointF]] = None
+        self._move_drag: Optional[tuple[str, QPointF, QPointF]] = None
+        self._hover_target: Optional[str] = None
+
+    def set_frame(
+        self,
+        index: int,
+        tile: Optional[np.ndarray],
+        turn: int,
+        annotation: Optional[FrameAnnotation],
+        left_out: bool,
+        picking: bool,
+        mark_tool: Optional[str],
+        mark_color: str,
+        *,
+        rendered_slice: Optional[tuple[np.ndarray, tuple[float, float, float, float]]] = None,
+    ) -> None:
+        self._frame_index = index
+        self._left_out = left_out
+        self._picking = picking
+        self._mark_tool = mark_tool
+        self._mark_color = mark_color
+        self._annotation = annotation
+        self._crop_drag = None
+        self._stroke_drag = None
+        self._move_drag = None
+        self._hover_target = None
+        if rendered_slice is not None:
+            arr, inner_norm = rendered_slice
+            arr = np.ascontiguousarray(arr[..., :3], dtype=np.uint8)
+            h, w = arr.shape[:2]
+            self._inner_norm = inner_norm
+            self._aspect = w / h if h > 0 else 1.5
+            self._image = QImage(arr.data, w, h, arr.strides[0], QImage.Format.Format_RGB888).copy()
+        elif tile is None:
+            self._inner_norm = (0.0, 0.0, 1.0, 1.0)
+            self._image = None
+        else:
+            self._inner_norm = (0.0, 0.0, 1.0, 1.0)
+            arr = np.ascontiguousarray(tile[..., :3], dtype=np.uint8)
+            if turn % 4:
+                arr = np.ascontiguousarray(np.rot90(arr, turn))
+            if annotation is not None and not annotation.is_empty():
+                arr = arr.copy()
+                h, w = arr.shape[:2]
+                paint_frame_annotation(arr, (0.0, 0.0, float(w), float(h)), annotation, slot=index, s=max(2.0, min(w, h) / 24.0))
+            h, w = arr.shape[:2]
+            self._aspect = w / h if h > 0 else 1.5
+            self._image = QImage(arr.data, w, h, arr.strides[0], QImage.Format.Format_RGB888).copy()
+        self.update()
+
+    def _frame_rect(self) -> QRectF:
+        pad = 12.0
+        avail_w = max(1.0, self.width() - 2 * pad)
+        avail_h = max(1.0, self.height() - 2 * pad)
+        if self._image is not None and self._image.height() > 0:
+            aspect = self._image.width() / self._image.height()
+        else:
+            aspect = self._aspect
+        if avail_w / avail_h > aspect:
+            h = avail_h
+            w = h * aspect
+        else:
+            w = avail_w
+            h = w / aspect
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def _inner_rect(self) -> QRectF:
+        r = self._frame_rect()
+        nx0, ny0, nx1, ny1 = self._inner_norm
+        return QRectF(r.left() + nx0 * r.width(), r.top() + ny0 * r.height(), (nx1 - nx0) * r.width(), (ny1 - ny0) * r.height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(THEME.canvas_bg_dark_grey))
+        rect = self._frame_rect()
+        inner = self._inner_rect()
+        if self._image is not None:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(rect, self._image)
+        else:
+            painter.fillRect(rect, QColor(THEME.mark_shadow))
+            painter.setPen(QColor(THEME.text_hint))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr("Loading preview…"))
+        if self._left_out:
+            painter.fillRect(inner, with_alpha(THEME.mark_shadow, 170))
+            draw_mark_badge(painter, inner, check=False)
+        if self._mark_tool is not None:
+            r_c, g_c, b_c = grease_rgb(self._mark_color)
+            pencil = QColor(r_c, g_c, b_c)
+            if self._mark_tool in ("move", "erase_mark"):
+                if self._move_drag is not None:
+                    tgt, p0, p1 = self._move_drag
+                    _draw_target_highlight(
+                        painter,
+                        inner,
+                        self._annotation,
+                        tgt,
+                        erase=False,
+                        offset_px=(p1.x() - p0.x(), p1.y() - p0.y()),
+                    )
+                elif self._hover_target is not None:
+                    _draw_target_highlight(
+                        painter,
+                        inner,
+                        self._annotation,
+                        self._hover_target,
+                        erase=self._mark_tool == "erase_mark",
+                    )
+            if self._crop_drag is not None:
+                p0, p1 = self._crop_drag
+                x0 = max(inner.left(), min(inner.right(), min(p0.x(), p1.x())))
+                y0 = max(inner.top(), min(inner.bottom(), min(p0.y(), p1.y())))
+                x1 = max(inner.left(), min(inner.right(), max(p0.x(), p1.x())))
+                y1 = max(inner.top(), min(inner.bottom(), max(p0.y(), p1.y())))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(pencil, 2, Qt.PenStyle.DashLine))
+                painter.drawRect(QRectF(x0, y0, x1 - x0, y1 - y0))
+            if self._stroke_drag is not None and len(self._stroke_drag) >= 2:
+                path = QPainterPath(self._stroke_drag[0])
+                for pt in self._stroke_drag[1:]:
+                    path.lineTo(pt)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(pencil, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.drawPath(path)
+        painter.end()
+
+    def _hit_target(self, pos: QPointF) -> Optional[str]:
+        inner = self._inner_rect()
+        if inner.width() <= 0 or inner.height() <= 0:
+            return None
+        return hit_test_annotation(
+            self._annotation,
+            (pos.x() - inner.left()) / inner.width(),
+            (pos.y() - inner.top()) / inner.height(),
+        )
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if self._frame_index is None or not self._inner_rect().contains(event.position()):
+            super().mousePressEvent(event)
+            return
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if event.button() == Qt.MouseButton.RightButton and self._mark_tool is not None:
+            self.frame_cleared.emit(self._frame_index)
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._picking:
+                self.frame_clicked.emit(self._frame_index)
+                event.accept()
+                return
+            if self._mark_tool == "move":
+                target = self._hit_target(event.position())
+                if target is not None:
+                    self._move_drag = (target, event.position(), event.position())
+                    self.update()
+                event.accept()
+                return
+            if self._mark_tool == "erase_mark":
+                target = self._hit_target(event.position())
+                if target is not None:
+                    self.frame_mark_deleted.emit(self._frame_index, target)
+                    self._hover_target = None
+                    self.update()
+                event.accept()
+                return
+            if self._mark_tool == "crop":
+                self._crop_drag = (event.position(), event.position())
+                self.update()
+                event.accept()
+                return
+            if self._mark_tool == "freehand":
+                self._stroke_drag = [event.position()]
+                self.update()
+                event.accept()
+                return
+            if self._mark_tool is not None:
+                self.frame_marked.emit(self._frame_index)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        pos = event.position()
+        if self._move_drag is not None:
+            tgt, p0, _ = self._move_drag
+            self._move_drag = (tgt, p0, pos)
+            self.update()
+            return
+        if self._crop_drag is not None:
+            self._crop_drag = (self._crop_drag[0], pos)
+            self.update()
+            return
+        if self._stroke_drag is not None:
+            if not self._stroke_drag or (pos - self._stroke_drag[-1]).manhattanLength() >= 2.0:
+                self._stroke_drag.append(pos)
+                self.update()
+            return
+        if self._inner_rect().contains(pos) and self._mark_tool in ("move", "erase_mark"):
+            new_target = self._hit_target(pos)
+            if new_target != self._hover_target:
+                self._hover_target = new_target
+                self.update()
+            if new_target is not None:
+                self.setCursor(Qt.CursorShape.OpenHandCursor if self._mark_tool == "move" else Qt.CursorShape.PointingHandCursor)
+            else:
+                self.unsetCursor()
+            return
+        if self._hover_target is not None:
+            self._hover_target = None
+            self.update()
+        if self._inner_rect().contains(pos) and (self._picking or self._mark_tool is not None):
+            self.setCursor(Qt.CursorShape.CrossCursor if self._mark_tool in ("crop", "freehand") else Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._frame_index is None:
+            super().mouseReleaseEvent(event)
+            return
+        rect = self._inner_rect()
+        if self._move_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            tgt, p0, p1 = self._move_drag
+            self._move_drag = None
+            if rect.width() > 0 and rect.height() > 0:
+                dx = (p1.x() - p0.x()) / rect.width()
+                dy = (p1.y() - p0.y()) / rect.height()
+                if abs(dx) >= 0.005 or abs(dy) >= 0.005:
+                    self.frame_mark_moved.emit(self._frame_index, tgt, dx, dy)
+            self.update()
+            return
+        if self._crop_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            p0, p1 = self._crop_drag
+            self._crop_drag = None
+            if rect.width() > 0 and rect.height() > 0:
+                if (p1 - p0).manhattanLength() < 6.0:
+                    self.frame_marked.emit(self._frame_index)
+                else:
+                    nx0 = max(0.0, min(1.0, (min(p0.x(), p1.x()) - rect.left()) / rect.width()))
+                    ny0 = max(0.0, min(1.0, (min(p0.y(), p1.y()) - rect.top()) / rect.height()))
+                    nx1 = max(0.0, min(1.0, (max(p0.x(), p1.x()) - rect.left()) / rect.width()))
+                    ny1 = max(0.0, min(1.0, (max(p0.y(), p1.y()) - rect.top()) / rect.height()))
+                    if nx1 - nx0 >= 0.04 and ny1 - ny0 >= 0.04:
+                        self.frame_crop_drawn.emit(self._frame_index, (round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)))
+            self.update()
+            return
+        if self._stroke_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            pts = self._stroke_drag
+            self._stroke_drag = None
+            if rect.width() > 0 and rect.height() > 0 and len(pts) >= 2:
+                norm_pts = tuple(
+                    (
+                        round(max(-0.15, min(1.15, (pt.x() - rect.left()) / rect.width())), 4),
+                        round(max(-0.15, min(1.15, (pt.y() - rect.top()) / rect.height())), 4),
+                    )
+                    for pt in pts
+                )
+                self.frame_stroke_drawn.emit(self._frame_index, norm_pts)
+            self.update()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class ContactSheetDialog(QDialog):
@@ -324,6 +937,10 @@ class ContactSheetDialog(QDialog):
         self._plan: Optional[SheetPlan] = None
         self._look = look_for(film_format)
         self._left_out: set[int] = {i for i, frame in enumerate(self._frames) if frame.asset.get("excluded")}
+        self._annotations: dict[int, FrameAnnotation] = {}
+        self._mark_tool: Optional[str] = None
+        self._mark_color = "red"
+        self._zoom_index: Optional[int] = None
 
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -333,12 +950,23 @@ class ContactSheetDialog(QDialog):
         root.setContentsMargins(THEME.space_2xl, THEME.space_2xl, THEME.space_2xl, THEME.space_2xl)
         root.setSpacing(THEME.space_2xl)
 
-        left = QVBoxLayout()
+        self._view_stack = QStackedWidget()
+
+        sheet_page = QWidget()
+        left = QVBoxLayout(sheet_page)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(THEME.space_md)
         self.canvas = SheetCanvas()
         self.canvas.paper_dragged.connect(self._on_paper_dragged)
         self.canvas.paper_released.connect(self._on_paper_released)
         self.canvas.frame_clicked.connect(self._on_frame_clicked)
+        self.canvas.frame_double_clicked.connect(self.enter_zoom)
+        self.canvas.frame_marked.connect(self._on_frame_marked)
+        self.canvas.frame_mark_deleted.connect(self._on_frame_mark_deleted)
+        self.canvas.frame_mark_moved.connect(self._on_frame_mark_moved)
+        self.canvas.frame_crop_drawn.connect(self._on_frame_crop_drawn)
+        self.canvas.frame_stroke_drawn.connect(self._on_frame_stroke_drawn)
+        self.canvas.frame_cleared.connect(self._on_frame_cleared)
         left.addWidget(self.canvas, 1)
         nav = QHBoxLayout()
         nav.addStretch()
@@ -355,7 +983,56 @@ class ContactSheetDialog(QDialog):
             nav.addWidget(widget)
         nav.addStretch()
         left.addLayout(nav)
-        root.addLayout(left, 1)
+        self._view_stack.addWidget(sheet_page)
+
+        zoom_page = QWidget()
+        zoom_layout = QHBoxLayout(zoom_page)
+        zoom_layout.setContentsMargins(0, 0, 0, 0)
+        zoom_layout.setSpacing(THEME.space_lg)
+
+        mini_col = QVBoxLayout()
+        mini_col.setContentsMargins(0, 0, 0, 0)
+        mini_col.setSpacing(THEME.space_md)
+        self._mini_canvas = SheetCanvas()
+        self._mini_canvas.set_focus_frame(None, mini=True)
+        self._mini_canvas.frame_clicked.connect(self.enter_zoom)
+        self._mini_canvas.mini_double_clicked.connect(self.exit_zoom)
+        mini_col.addWidget(self._mini_canvas, 1)
+        mini_hint = hint_label(tr("Click frame · Double-click to return"))
+        mini_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mini_hint.setFixedHeight(self.prev_btn.sizeHint().height())
+        mini_col.addWidget(mini_hint)
+        zoom_layout.addLayout(mini_col, 2)
+
+        frame_col = QVBoxLayout()
+        frame_col.setContentsMargins(0, 0, 0, 0)
+        frame_col.setSpacing(THEME.space_md)
+        self.frame_canvas = FrameCanvas()
+        self.frame_canvas.frame_clicked.connect(self._on_frame_clicked)
+        self.frame_canvas.frame_marked.connect(self._on_frame_marked)
+        self.frame_canvas.frame_mark_deleted.connect(self._on_frame_mark_deleted)
+        self.frame_canvas.frame_mark_moved.connect(self._on_frame_mark_moved)
+        self.frame_canvas.frame_crop_drawn.connect(self._on_frame_crop_drawn)
+        self.frame_canvas.frame_stroke_drawn.connect(self._on_frame_stroke_drawn)
+        self.frame_canvas.frame_cleared.connect(self._on_frame_cleared)
+        frame_col.addWidget(self.frame_canvas, 1)
+
+        frame_nav = QHBoxLayout()
+        frame_nav.addStretch()
+        self.frame_prev_btn = icon_button("ph.caret-left", tr("Previous frame (Left arrow)"))
+        self.frame_prev_btn.clicked.connect(lambda: self._step_zoom(-1))
+        self.frame_pos_label = hint_label()
+        self.frame_next_btn = icon_button("ph.caret-right", tr("Next frame (Right arrow)"))
+        self.frame_next_btn.clicked.connect(lambda: self._step_zoom(1))
+        frame_nav.addWidget(self.frame_prev_btn)
+        frame_nav.addWidget(self.frame_pos_label)
+        frame_nav.addWidget(self.frame_next_btn)
+        frame_nav.addStretch()
+        frame_col.addLayout(frame_nav)
+        zoom_layout.addLayout(frame_col, 3)
+
+        self._view_stack.addWidget(zoom_page)
+        root.addWidget(self._view_stack, 1)
 
         root.addWidget(self._build_controls(settings))
 
@@ -375,19 +1052,24 @@ class ContactSheetDialog(QDialog):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(THEME.space_lg)
 
+        self._sheet_top_controls = QWidget()
+        top_col = QVBoxLayout(self._sheet_top_controls)
+        top_col.setContentsMargins(0, 0, 0, 0)
+        top_col.setSpacing(THEME.space_lg)
+
         self.format_btn = StepCombo.of(
             [fmt.value for fmt in _FORMATS],
             tr("Film format, read from the frames' Format metadata and the roll's Half Frame mode"),
         )
         self.format_btn.setCurrentIndex(_FORMATS.index(self._format))
         self.format_btn.currentIndexChanged.connect(self._on_format_changed)
-        col.addLayout(field_row(tr("Film format"), self.format_btn))
+        top_col.addLayout(field_row(tr("Film format"), self.format_btn))
 
         self.frame_size_btn = StepCombo.of(list(_FRAME_SIZES), tr("The 120 camera's frame size"))
         self.frame_size_btn.setCurrentIndex(_FRAME_SIZES.index(self._frame_size))
         self.frame_size_btn.currentIndexChanged.connect(self._on_frame_size_changed)
         self.frame_size_rail = SliderGroup(field_row(tr("Frame size"), self.frame_size_btn))
-        col.addWidget(self.frame_size_rail)
+        top_col.addWidget(self.frame_size_rail)
 
         self.paper_btn = StepCombo.of(
             [paper.label for paper in ILFORD_PAPERS] + [tr("Custom")],
@@ -398,7 +1080,7 @@ class ContactSheetDialog(QDialog):
         self.paper_btn.currentIndexChanged.connect(self._on_paper_choice)
         self.turn_btn = icon_button("ph.arrows-clockwise", tr("Turn the paper (swap width and height)"))
         self.turn_btn.clicked.connect(lambda: self._set_paper(self._paper[1], self._paper[0], snap=False))
-        col.addLayout(field_row(tr("Paper"), self.paper_btn, self.turn_btn))
+        top_col.addLayout(field_row(tr("Paper"), self.paper_btn, self.turn_btn))
 
         self.width_slider = CompactSlider(tr("Width"), PAPER_MIN, PAPER_MAX, DEFAULT_PAPER.width, step=0.1, precision=10, unit=" mm")
         self.width_slider.setToolTip(tr("Paper width; drag the sheet's left or right edge to change it"))
@@ -408,7 +1090,7 @@ class ContactSheetDialog(QDialog):
             slider.valueChanged.connect(self._on_size_slider)
             # Return commits the size box instead of pressing Export.
             slider.spin.installEventFilter(self)
-        col.addWidget(SliderGroup(self.width_slider, self.height_slider))
+        top_col.addWidget(SliderGroup(self.width_slider, self.height_slider))
 
         self.dpi_btn = StepCombo.of(
             [str(dpi) for dpi in DPI_CHOICES],
@@ -416,7 +1098,7 @@ class ContactSheetDialog(QDialog):
         )
         self.dpi_btn.setCurrentIndex(DPI_CHOICES.index(self._dpi) if self._dpi in DPI_CHOICES else 1)
         self.dpi_btn.currentIndexChanged.connect(self._on_dpi_changed)
-        col.addLayout(field_row(tr("DPI"), self.dpi_btn))
+        top_col.addLayout(field_row(tr("DPI"), self.dpi_btn))
 
         self.order_btn = StepCombo.of(
             [tr(order) for order in _ORDERS],
@@ -427,25 +1109,91 @@ class ContactSheetDialog(QDialog):
             self.order_btn.set_item_tooltip(_BY_SCENE, tr("No frame of this roll is in a scene"))
         self.order_btn.setCurrentIndex(self._order)
         self.order_btn.currentIndexChanged.connect(self._on_order_changed)
-        col.addLayout(field_row(tr("Order"), self.order_btn))
+        top_col.addLayout(field_row(tr("Order"), self.order_btn))
 
         self.print_btn = StepCombo.of(
             list(_PRINTS),
             tr("Print each frame with its own edit, or print the whole roll at one exposure and grade as a straight proof."),
         )
         self.print_btn.currentIndexChanged.connect(lambda _index: self._apply_variant())
-        col.addLayout(field_row(tr("Print"), self.print_btn))
+        top_col.addLayout(field_row(tr("Print"), self.print_btn))
         self.proof_label = hint_label()
         self.proof_label.setWordWrap(True)
-        col.addWidget(self.proof_label)
+        top_col.addWidget(self.proof_label)
+
+        col.addWidget(self._sheet_top_controls)
+
+        self._zoom_header = QWidget()
+        zoom_hdr = QVBoxLayout(self._zoom_header)
+        zoom_hdr.setContentsMargins(0, 0, 0, 0)
+        zoom_hdr.setSpacing(THEME.space_sm)
+        zoom_hdr_row = QHBoxLayout()
+        zoom_hdr_row.setContentsMargins(0, 0, 0, 0)
+        self._zoom_title = hint_label()
+        self._zoom_back_btn = QPushButton(tr("Back to Sheet"))
+        self._zoom_back_btn.setToolTip(wrap_tooltip(tr("Return to the full contact sheet (Esc)")))
+        self._zoom_back_btn.clicked.connect(self.exit_zoom)
+        zoom_hdr_row.addWidget(self._zoom_title, 1)
+        zoom_hdr_row.addWidget(self._zoom_back_btn)
+        zoom_hdr.addLayout(zoom_hdr_row)
+        self._zoom_edges_btn = labeled_toggle(
+            "np.film-strip",
+            tr("Film Edges"),
+            True,
+            tr("Show this frame with the exact film strip perforations and edge print from the contact sheet"),
+        )
+        self._zoom_edges_btn.toggled.connect(lambda _checked: self._update_zoom_view())
+        zoom_hdr.addWidget(self._zoom_edges_btn)
+        self._zoom_header.setVisible(False)
+        col.addWidget(self._zoom_header)
 
         self.pick_btn = tool_toggle(
             "ph.x-circle",
             tr("Pick Frames"),
             tr("Show every frame, and click one to leave it out or put it back."),
         )
-        self.pick_btn.toggled.connect(lambda _checked: self._schedule_render())
+        self.pick_btn.toggled.connect(self._on_pick_toggled)
         col.addWidget(self.pick_btn)
+
+        self.mark_tool_btn = StepCombo.of(
+            [tr(label) for _kind, label in _MARK_TOOLS],
+            tr(
+                "Classic darkroom style grease-pencil markings: click a frame to mark, drag for Crop Box or Freehand, right-click to clear."
+            ),
+        )
+        self.mark_tool_btn.currentIndexChanged.connect(self._on_mark_tool_changed)
+        col.addLayout(field_row(tr("Frame Mark(s)"), self.mark_tool_btn))
+
+        self.mark_edit_btn = StepCombo.of(
+            [tr(label) for _kind, label in _MARK_EDIT_TOOLS],
+            tr("Move or remove markings on a frame"),
+        )
+        self.mark_edit_btn.currentIndexChanged.connect(self._on_mark_edit_changed)
+        self.clear_marks_btn = icon_button("ph.eraser", tr("Clear all grease-pencil markings from this contact sheet"))
+        self.clear_marks_btn.clicked.connect(self._on_clear_all_marks)
+        col.addLayout(field_row(tr("Mark tools/options"), self.mark_edit_btn, self.clear_marks_btn))
+
+        self._color_btns: dict[str, QPushButton] = {}
+        color_widget = QWidget()
+        color_row = QHBoxLayout(color_widget)
+        color_row.setContentsMargins(0, 0, 0, 0)
+        color_row.setSpacing(THEME.space_sm)
+        for color_key, color_label in _PENCIL_COLORS:
+            btn = QPushButton()
+            btn.setCheckable(True)
+            btn.setFixedSize(22, 22)
+            btn.setToolTip(wrap_tooltip(tr("Grease pencil color: {color}", color=tr(color_label))))
+            btn.clicked.connect(lambda _checked, c=color_key: self._set_mark_color(c))
+            self._color_btns[color_key] = btn
+            color_row.addWidget(btn)
+        color_row.addStretch()
+        col.addLayout(field_row(tr("Pencil"), color_widget))
+        self._refresh_color_buttons()
+
+        self._sheet_bottom_controls = QWidget()
+        bot_col = QVBoxLayout(self._sheet_bottom_controls)
+        bot_col.setContentsMargins(0, 0, 0, 0)
+        bot_col.setSpacing(THEME.space_lg)
 
         self.film_edges_btn = labeled_toggle(
             "np.film-strip",
@@ -480,7 +1228,7 @@ class ContactSheetDialog(QDialog):
             row.setSpacing(THEME.space_md)
             for button in pair:
                 row.addWidget(button, 1)
-            col.addLayout(row)
+            bot_col.addLayout(row)
         self.label_edit = QLineEdit()
         self.label_edit.setPlaceholderText(self._label_text)
         self.label_edit.setToolTip(
@@ -490,21 +1238,25 @@ class ContactSheetDialog(QDialog):
         # Return commits the text instead of pressing Export.
         self.label_edit.installEventFilter(self)
         self.label_edit.setEnabled(settings.roll_label)
-        col.addLayout(field_row(tr("Label text"), self.label_edit))
+        bot_col.addLayout(field_row(tr("Label text"), self.label_edit))
 
         self.summary_label = hint_label()
         self.summary_label.setWordWrap(True)
-        col.addWidget(self.summary_label)
+        bot_col.addWidget(self.summary_label)
         self.folder_edit = QLineEdit(self._out_dir)
         self.folder_edit.setPlaceholderText(self._default_dir or tr("Uses export destination"))
         self.folder_edit.setToolTip(wrap_tooltip(tr("The folder for contact sheets, or the export folder when this is empty.")))
         self.folder_edit.installEventFilter(self)
         browse_btn = icon_button("ph.folder-open", tr("Choose contact sheet output folder"))
         browse_btn.clicked.connect(self._browse_folder)
-        col.addLayout(field_row(tr("Folder"), self.folder_edit, browse_btn))
+        bot_col.addLayout(field_row(tr("Folder"), self.folder_edit, browse_btn))
+
+        col.addWidget(self._sheet_bottom_controls)
         col.addStretch()
 
-        footer = QHBoxLayout()
+        self._footer_widget = QWidget()
+        footer = QHBoxLayout(self._footer_widget)
+        footer.setContentsMargins(0, 0, 0, 0)
         self.info_btn = icon_button("ph.info", tr("How the contact sheet is laid out"))
         self.info_btn.setVisible(has_guide(_GUIDE_KEY))
         self.info_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, tr("Contact Sheet"), self, repo=self._repo).exec())
@@ -516,10 +1268,19 @@ class ContactSheetDialog(QDialog):
         self.export_btn.clicked.connect(self._on_export)
         footer.addWidget(self.cancel_btn)
         footer.addWidget(self.export_btn)
-        col.addLayout(footer)
+        col.addWidget(self._footer_widget)
 
         self.frame_size_rail.setVisible(self._format == SheetFormat.MEDIUM)
-        combos = (self.format_btn, self.frame_size_btn, self.paper_btn, self.dpi_btn, self.order_btn, self.print_btn)
+        combos = (
+            self.format_btn,
+            self.frame_size_btn,
+            self.paper_btn,
+            self.dpi_btn,
+            self.order_btn,
+            self.print_btn,
+            self.mark_tool_btn,
+            self.mark_edit_btn,
+        )
         # One width, the widest choice's, so no choice elides and the column keeps one right edge.
         width = max(combo.minimumSizeHint().width() for combo in combos)
         for field in (*combos, self.label_edit, self.folder_edit):
@@ -611,6 +1372,177 @@ class ContactSheetDialog(QDialog):
     def _on_frame_clicked(self, index: int) -> None:
         self._left_out ^= {index}
         self._schedule_render()
+
+    def _on_pick_toggled(self, checked: bool) -> None:
+        if checked and self._mark_tool is not None:
+            self.mark_tool_btn.blockSignals(True)
+            self.mark_tool_btn.setCurrentIndex(0)
+            self.mark_tool_btn.blockSignals(False)
+            self.mark_edit_btn.blockSignals(True)
+            self.mark_edit_btn.setCurrentIndex(0)
+            self.mark_edit_btn.blockSignals(False)
+            self._mark_tool = None
+            self.canvas.set_marking(None, self._mark_color)
+        self._schedule_render()
+
+    def _on_mark_tool_changed(self, index: int) -> None:
+        tool = _MARK_TOOLS[index][0] if 0 <= index < len(_MARK_TOOLS) else None
+        if tool is not None:
+            self.mark_edit_btn.blockSignals(True)
+            self.mark_edit_btn.setCurrentIndex(0)
+            self.mark_edit_btn.blockSignals(False)
+        self._mark_tool = tool
+        if self._mark_tool is not None and self.pick_btn.isChecked():
+            self.pick_btn.blockSignals(True)
+            self.pick_btn.setChecked(False)
+            self.pick_btn.blockSignals(False)
+            self._schedule_render()
+        self.canvas.set_marking(self._mark_tool, self._mark_color)
+        if self._zoom_index is not None:
+            self._update_zoom_view()
+
+    def _on_mark_edit_changed(self, index: int) -> None:
+        tool = _MARK_EDIT_TOOLS[index][0] if 0 <= index < len(_MARK_EDIT_TOOLS) else None
+        if tool is not None:
+            self.mark_tool_btn.blockSignals(True)
+            self.mark_tool_btn.setCurrentIndex(0)
+            self.mark_tool_btn.blockSignals(False)
+        self._mark_tool = tool
+        if self._mark_tool is not None and self.pick_btn.isChecked():
+            self.pick_btn.blockSignals(True)
+            self.pick_btn.setChecked(False)
+            self.pick_btn.blockSignals(False)
+            self._schedule_render()
+        self.canvas.set_marking(self._mark_tool, self._mark_color)
+        if self._zoom_index is not None:
+            self._update_zoom_view()
+
+    def _set_mark_color(self, color: str) -> None:
+        self._mark_color = color
+        self._refresh_color_buttons()
+        self.canvas.set_marking(self._mark_tool, self._mark_color)
+        if self._zoom_index is not None:
+            self._update_zoom_view()
+
+    def _refresh_color_buttons(self) -> None:
+        for key, btn in self._color_btns.items():
+            r, g, b = GREASE_COLORS[key]
+            selected = key == self._mark_color
+            btn.blockSignals(True)
+            btn.setChecked(selected)
+            btn.blockSignals(False)
+            ring = THEME.text_primary if selected else THEME.text_hint
+            ring_w = 2 if selected else 1
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: rgb({r},{g},{b}); border: {ring_w}px solid {ring}; border-radius: 11px; padding: 0px; }}"
+            )
+
+    def _set_annotation(self, index: int, ann: FrameAnnotation) -> None:
+        if ann.is_empty():
+            self._annotations.pop(index, None)
+        else:
+            self._annotations[index] = ann
+        self.canvas.set_annotations(self._annotations)
+        self._schedule_render()
+
+    def _on_frame_mark_deleted(self, index: int, target: str) -> None:
+        ann = self._annotations.get(index)
+        if ann is None:
+            return
+        if target == "note":
+            self._set_annotation(index, replace(ann, note="", note_offset=(0.0, 0.0)))
+            return
+        if target.startswith("mark:"):
+            try:
+                mark_idx = int(target.split(":", 1)[1])
+            except ValueError:
+                return
+            if 0 <= mark_idx < len(ann.marks):
+                remaining = ann.marks[:mark_idx] + ann.marks[mark_idx + 1 :]
+                self._set_annotation(index, replace(ann, marks=remaining))
+
+    def _on_frame_mark_moved(self, index: int, target: str, dx: float, dy: float) -> None:
+        ann = self._annotations.get(index)
+        if ann is None:
+            return
+        if target == "note":
+            ox, oy = ann.note_offset
+            new_off = (round(max(-0.85, min(0.85, ox + dx)), 4), round(max(-0.85, min(0.85, oy + dy)), 4))
+            self._set_annotation(index, replace(ann, note_offset=new_off))
+            return
+        if target.startswith("mark:"):
+            try:
+                mark_idx = int(target.split(":", 1)[1])
+            except ValueError:
+                return
+            if 0 <= mark_idx < len(ann.marks):
+                m = ann.marks[mark_idx]
+                ox, oy = m.offset
+                new_off = (round(max(-0.85, min(0.85, ox + dx)), 4), round(max(-0.85, min(0.85, oy + dy)), 4))
+                updated = ann.marks[:mark_idx] + (replace(m, offset=new_off),) + ann.marks[mark_idx + 1 :]
+                self._set_annotation(index, replace(ann, marks=updated))
+
+    def _on_frame_marked(self, index: int) -> None:
+        tool = self._mark_tool
+        if tool is None:
+            return
+        ann = self._annotations.get(index, FrameAnnotation())
+        if tool == "erase":
+            self._on_frame_cleared(index)
+            return
+        if tool == "note":
+            text, ok = QInputDialog.getText(
+                self,
+                tr("Print Note"),
+                tr("Darkroom note for frame (leave empty to clear):"),
+                QLineEdit.EchoMode.Normal,
+                ann.note,
+            )
+            if not ok:
+                return
+            self._set_annotation(index, replace(ann, note=text.strip(), note_color=self._mark_color))
+            return
+        if tool == "crop":
+            existing = [m for m in ann.marks if m.kind == "crop"]
+            if existing:
+                remaining = tuple(m for m in ann.marks if m.kind != "crop")
+                self._set_annotation(index, replace(ann, marks=remaining))
+            else:
+                mark_obj = FrameMark(kind="crop", color=self._mark_color, rect=DEFAULT_CROP_RECT)
+                self._set_annotation(index, replace(ann, marks=(*ann.marks, mark_obj)))
+            return
+        # Toggle mark kind on/off (circle, cross, check, star).
+        if any(m.kind == tool for m in ann.marks):
+            remaining = tuple(m for m in ann.marks if m.kind != tool)
+            self._set_annotation(index, replace(ann, marks=remaining))
+        else:
+            mark_obj = FrameMark(kind=tool, color=self._mark_color)
+            self._set_annotation(index, replace(ann, marks=(*ann.marks, mark_obj)))
+
+    def _on_frame_crop_drawn(self, index: int, rect: tuple[float, float, float, float]) -> None:
+        ann = self._annotations.get(index, FrameAnnotation())
+        remaining = tuple(m for m in ann.marks if m.kind != "crop")
+        mark_obj = FrameMark(kind="crop", color=self._mark_color, rect=rect)
+        self._set_annotation(index, replace(ann, marks=(*remaining, mark_obj)))
+
+    def _on_frame_stroke_drawn(self, index: int, pts: tuple[tuple[float, float], ...]) -> None:
+        ann = self._annotations.get(index, FrameAnnotation())
+        other_marks = [m for m in ann.marks if not (m.kind == "freehand" and m.color == self._mark_color)]
+        prev_strokes = tuple(s for m in ann.marks if m.kind == "freehand" and m.color == self._mark_color for s in m.strokes)
+        merged = FrameMark(kind="freehand", color=self._mark_color, strokes=(*prev_strokes, pts))
+        self._set_annotation(index, replace(ann, marks=(*other_marks, merged)))
+
+    def _on_frame_cleared(self, index: int) -> None:
+        if index in self._annotations:
+            self._annotations.pop(index, None)
+            self.canvas.set_annotations(self._annotations)
+            self._schedule_render()
+
+    def _on_clear_all_marks(self) -> None:
+        if self._annotations:
+            self._annotations.clear()
+            self.canvas.set_annotations(self._annotations)
+            self._schedule_render()
 
     def _shown(self) -> list[int]:
         if self.pick_btn.isChecked():
@@ -732,12 +1664,127 @@ class ContactSheetDialog(QDialog):
         px_per_mm = self.canvas.px_per_mm() * dpr
         tiles = [self._tiles[i] for i in shown]
         turns = [self._turns[i] for i in shown]
-        sheet = ContactSheetService.render_sheet(plan, self._page, tiles, turns, px_per_mm, self.look(), draft=True, numbers=shown)
+        annotations = [self._annotations.get(i) for i in shown]
+        sheet = ContactSheetService.render_sheet(
+            plan,
+            self._page,
+            tiles,
+            turns,
+            px_per_mm,
+            self.look(),
+            draft=True,
+            numbers=shown,
+            annotations=annotations if any(annotations) else None,
+        )
         sheet = np.ascontiguousarray(sheet)
         image = QImage(sheet.data, sheet.shape[1], sheet.shape[0], sheet.strides[0], QImage.Format.Format_RGB888).copy()
         image.setDevicePixelRatio(dpr)
         self.canvas.set_image(image)
-        self.canvas.set_frames(self._frame_windows(plan, shown), self._left_out, self.pick_btn.isChecked())
+        windows = self._frame_windows(plan, shown)
+        self.canvas.set_frames(windows, self._left_out, self.pick_btn.isChecked())
+        if self._zoom_index is not None:
+            self._mini_canvas.set_paper(*self._paper)
+            self._mini_canvas.set_image(image)
+            self._mini_canvas.set_frames(windows, self._left_out, False)
+            self._mini_canvas.set_focus_frame(self._zoom_index, mini=True)
+            self._update_zoom_view()
+
+    def enter_zoom(self, index: int) -> None:
+        """Open the zoomed-in SD preview view for frame `index`."""
+        if not 0 <= index < len(self._frames):
+            return
+        self._zoom_index = index
+        self._sheet_top_controls.setVisible(False)
+        self._sheet_bottom_controls.setVisible(False)
+        self._footer_widget.setVisible(False)
+        self._zoom_header.setVisible(True)
+        self._view_stack.setCurrentIndex(1)
+        self._render()
+
+    def exit_zoom(self) -> None:
+        """Return from the zoomed-in frame view to the full contact sheet."""
+        if self._zoom_index is None:
+            return
+        self._zoom_index = None
+        self._zoom_header.setVisible(False)
+        self._sheet_top_controls.setVisible(True)
+        self._sheet_bottom_controls.setVisible(True)
+        self._footer_widget.setVisible(True)
+        self._view_stack.setCurrentIndex(0)
+        self._schedule_render()
+
+    def _step_zoom(self, delta: int) -> None:
+        if self._zoom_index is None:
+            return
+        shown = self._shown()
+        if not shown:
+            return
+        try:
+            pos = shown.index(self._zoom_index)
+        except ValueError:
+            pos = 0
+        new_pos = max(0, min(len(shown) - 1, pos + delta))
+        if shown[new_pos] != self._zoom_index:
+            self.enter_zoom(shown[new_pos])
+
+    def _update_zoom_view(self) -> None:
+        if self._zoom_index is None:
+            return
+        idx = self._zoom_index
+        shown = self._shown()
+        pos = shown.index(idx) if idx in shown else 0
+        name = self._frames[idx].asset.get("name") or f"Frame {idx + 1}"
+        self._zoom_title.setText(name)
+        self.frame_pos_label.setText(tr("Frame {value} of {total}", value=pos + 1, total=len(shown)))
+        self.frame_prev_btn.setEnabled(pos > 0)
+        self.frame_next_btn.setEnabled(pos < len(shown) - 1)
+        tile = self._tiles[idx]
+        turn = self._turns[idx] if self.film_edges_btn.isChecked() else 0
+        show_edges_opt = self.film_edges_btn.isChecked()
+        self._zoom_edges_btn.setVisible(show_edges_opt)
+        rendered_slice: Optional[tuple[np.ndarray, tuple[float, float, float, float]]] = None
+        if show_edges_opt and self._zoom_edges_btn.isChecked() and self._plan is not None:
+            geo = self._plan.geometry
+            slot = shown.index(idx) if idx in shown else 0
+            px_per_mm = max(6.0, 480.0 / max(10.0, geo.width))
+            rendered_slice = ContactSheetService.render_frame_with_edges(
+                self._plan,
+                slot,
+                tile,
+                turn,
+                px_per_mm,
+                self.look(),
+                draft=True,
+                numbers=shown,
+                annotation=self._annotations.get(idx),
+            )
+        self.frame_canvas.set_frame(
+            idx,
+            tile,
+            turn,
+            self._annotations.get(idx),
+            idx in self._left_out,
+            self.pick_btn.isChecked(),
+            self._mark_tool,
+            self._mark_color,
+            rendered_slice=rendered_slice,
+        )
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self._zoom_index is not None:
+            if event.key() == Qt.Key.Key_Escape:
+                self.exit_zoom()
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Left:
+                self._step_zoom(-1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Right:
+                self._step_zoom(1)
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def _frame_windows(self, plan: SheetPlan, shown: list[int]) -> list[tuple[int, QRectF]]:
         if not plan.pages:
@@ -877,6 +1924,10 @@ class ContactSheetDialog(QDialog):
     def numbers(self) -> tuple[int, ...]:
         """Each kept frame's place on the roll, in sheet order."""
         return tuple(i for i in self._display if i not in self._left_out)
+
+    def annotations(self) -> tuple[Optional[FrameAnnotation], ...]:
+        """Grease-pencil annotations for kept frames, in sheet order."""
+        return tuple(self._annotations.get(i) for i in self.numbers())
 
     def breaks(self) -> tuple[int, ...]:
         return tuple(self._breaks(self.numbers()))
