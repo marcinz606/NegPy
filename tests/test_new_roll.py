@@ -348,6 +348,19 @@ def test_the_next_steps_follow_the_scanner(qapp, repo, tmp_path):
     assert "Scanlight" not in dlg.next_steps.text()
 
 
+def test_a_hint_starts_under_its_field(qapp, repo, tmp_path):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+
+    dlg = _dialog(repo, str(tmp_path), NewRollPlan(NewRollSettings(look="preset", edit_preset="Gone")))
+    dlg.show()
+    QTest.qWait(50)
+    left = lambda w: w.mapTo(dlg, QPoint(0, 0)).x()  # noqa: E731
+    for hint, field in ((dlg.target_hint, dlg.name_edit), (dlg.light_hint, dlg.source_btn), (dlg.look_hint, dlg.look_combo)):
+        assert hint.isVisible() and left(hint) == left(field)
+    dlg.close()
+
+
 def test_a_roll_preset_holds_the_choices_without_the_date(qapp, repo, tmp_path, monkeypatch):
     from negpy.desktop.view.widgets import new_roll_dialog
 

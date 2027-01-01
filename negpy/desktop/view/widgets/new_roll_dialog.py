@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLayout,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -103,6 +104,7 @@ class NewRollDialog(MetadataFields, QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(THEME.space_2xl, THEME.space_2xl, THEME.space_2xl, THEME.space_2xl)
         root.setSpacing(THEME.space_lg)
+        self._hint_rows: list[QHBoxLayout] = []
         root.addLayout(self._build_preset_row())
 
         body = QWidget()
@@ -127,6 +129,8 @@ class NewRollDialog(MetadataFields, QDialog):
         width = max(c.sizeHint().width() for c in captions)
         for caption in captions:
             caption.setFixedWidth(width)
+        for row in self._hint_rows:
+            row.setContentsMargins(width + THEME.space_md, 0, 0, 0)
 
         self._show_settings(plan.settings)
         for widget in (self.name_edit, self.next_name_btn, self.folder_edit, self.browse_btn, self.source_btn, self.half_frame_btn):
@@ -160,6 +164,13 @@ class NewRollDialog(MetadataFields, QDialog):
         row.setSpacing(THEME.space_2xl)
         row.addLayout(left, 1)
         row.addLayout(right, 1)
+        return row
+
+    def _under_field(self, hint: QLabel) -> QHBoxLayout:
+        """A row whose inset puts the hint under the field. A hint sets its own margins for its icon, so the row holds the inset."""
+        row = QHBoxLayout()
+        row.addWidget(hint)
+        self._hint_rows.append(row)
         return row
 
     def _build_preset_row(self) -> QHBoxLayout:
@@ -208,12 +219,12 @@ class NewRollDialog(MetadataFields, QDialog):
             section_subheader(tr("Roll")),
             field_row(tr("Name"), self.name_edit, self.next_name_btn),
             field_row(tr("Folder"), self.folder_edit, self.browse_btn),
-            self.target_hint,
+            self._under_field(self.target_hint),
             section_subheader(tr("Setup")),
             field_row(tr("Film"), self.film_btn),
             field_row(tr("Scanned with"), self.source_btn),
             self.light_row,
-            self.light_hint,
+            self._under_field(self.light_hint),
             field_row("", self.half_frame_btn),
         )
 
@@ -310,7 +321,7 @@ class NewRollDialog(MetadataFields, QDialog):
             field_row(tr("Crop"), crop),
             field_row(tr("Ratio"), self.ratio_combo),
             field_row(tr("Edit preset"), self.look_combo),
-            self.look_hint,
+            self._under_field(self.look_hint),
         )
 
     def _build_footer(self) -> QHBoxLayout:
