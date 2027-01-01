@@ -91,7 +91,7 @@ In a new roll, the first frame that clearly shows slide film or a color negative
 *   **Grain Focuser** (`Shift+L`, **Overlays** menu): a magnifier at the pointer that shows the exported pixels at their true size, with a sharpness number.
 *   **Reference View** (`Shift+R`): pins this frame beside the canvas, to match other frames to it.
 *   **Probe at Cursor** (`Shift+I`, **Overlays** menu): shows the density and zone under the pointer.
-*   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**).
+*   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**). A command that turns something on or off also shows if it is **On** or **Off** now. It shows neither if the photo or the device has no use for it.
 
 `Esc` closes any peek or split. In a proof it puts back the edit you started with. While you type in a box, the first `Esc` leaves the box. In a search or filter box it also clears the search.
 
