@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 from negpy.kernel.system.memory import available_system_memory_bytes
 from negpy.kernel.system.text import count_of, plural
 from negpy.kernel.image.logic import apply_exif_orientation, apply_geometry_orientation, working_oetf_encode
+from negpy.desktop import new_roll
 from negpy.desktop.auto_sliders import record_meters, shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.file_manager import move_to_trash
@@ -731,6 +732,7 @@ class AppController(QObject):
     library_index_scan_requested = pyqtSignal(list)  # library_roots(), for whole-library indexing
     library_search_finished = pyqtSignal(int)  # frames found (0 = nothing matched)
     library_cleared = pyqtSignal()  # the library changed elsewhere; the panel re-reads it
+    new_roll_changed = pyqtSignal()  # the New Roll plan was saved, dropped or given to a roll
     first_scene_created = pyqtSignal()  # the loaded roll's first scene: the Film Strip sorts by scene
     scenes_detected = pyqtSignal()  # Detect Scenes found groups: the Light Table shows them by scene
     stitch_requested = pyqtSignal(object)
@@ -2797,7 +2799,7 @@ class AppController(QObject):
             self.session.settings_saved.emit()
             self.session.frames_edited_offscreen.emit(changed_hashes)
 
-    _HALF_FRAME_MODE_BY_ROLL_KEY = "half_frame_mode_by_roll"
+    _HALF_FRAME_MODE_BY_ROLL_KEY = new_roll.HALF_FRAME_MODE_BY_ROLL_KEY
     _RGB_SCAN_MODE_BY_ROLL_KEY = "rgbscan_mode_by_roll"
 
     def _announce_roll_modes(self, roll_id: Optional[str]) -> None:
@@ -7003,10 +7005,10 @@ class AppController(QObject):
         """Queue every loaded frame that Auto Orient never looked at and that has no saved edit, and a trichrome
         that it only knows as an unclear red exposure. The open frame reads its own (_first_look_input), and the
         background takes the rest. A frame closed before its look still waits when it comes back, edited or not."""
-        if not self.state.auto_orient_new:
-            return
         repo = self.session.repo
-        loaded = {f["hash"]: f for f in self.state.uploaded_files if f.get("hash") and self.diptych_pair(f) is None}
+        loaded = {f["hash"]: f for f in self._frames_to_orient() if f.get("hash") and self.diptych_pair(f) is None}
+        if not loaded:
+            return
         known = repo.saved_hashes(list(loaded))
         looked = repo.load_upright_turns([key for h in loaded for key in (rolls.unforked_hash(h), trichrome_doubt(rolls.unforked_hash(h)))])
         for file_hash, asset in loaded.items():
@@ -7017,8 +7019,22 @@ class AppController(QObject):
                 new = looked[key] is None and is_plain_triplet(asset) and trichrome_doubt(key) not in looked
             if new:
                 self._orient_unseen.add(file_hash)
-        if self._orient_unseen & loaded.keys() and not orient_model_available():
+        # New Roll asks for the model itself, and a No here turns the preference off, not the roll's choice.
+        if self.state.auto_orient_new and self._orient_unseen & loaded.keys() and not orient_model_available():
             self.orient_model_needed.emit(None)
+
+    def _frames_to_orient(self) -> List[dict]:
+        """The loaded frames whose roll takes Auto Orient: the choice New Roll started it with, else the preference."""
+        repo, wanted = self.session.repo, {}
+
+        def wants(asset: dict) -> bool:
+            roll_id = rolls.frame_roll(repo, self.state.active_roll_id, asset)
+            if roll_id not in wanted:
+                plan = new_roll.started_plan(repo, roll_id)
+                wanted[roll_id] = self.state.auto_orient_new if plan is None else plan.settings.auto_orient
+            return wanted[roll_id]
+
+        return [f for f in self.state.uploaded_files if wants(f)]
 
     def _waiting_frames(self) -> set[str]:
         """The loaded frames that get their first look now. One turned by hand gets none, unless Undo takes that turn back."""
@@ -7033,13 +7049,17 @@ class AppController(QObject):
         if old_hash in self._orient_unseen:
             self._orient_unseen.add(new_hash)
 
-    def _on_auto_orient_new_changed(self, on: bool) -> None:
-        if on:
+    def _on_auto_orient_new_changed(self, *_args) -> None:
+        """The preference, or the open roll's own choice, changed."""
+        wanted = {f.get("hash") for f in self._frames_to_orient()}
+        # While the preference is on, a closed frame of another roll waits on.
+        asked = {f.get("hash") for f in self.state.uploaded_files} if self.state.auto_orient_new else self._orient_unseen
+        if dropped := (self._orient_unseen & asked) - wanted:
+            self._orient_unseen -= dropped
+            self._cancel_first_orient()
+        if wanted:
             self._note_unseen_frames()
             self._background_baseline_timer.start()
-        else:
-            self._orient_unseen.clear()
-            self._cancel_first_orient()
 
     def _first_look_input(self) -> Optional[BatchOrientInput]:
         """What the open photo's load reads for Auto Orient, or None when it is not new."""
@@ -8386,6 +8406,42 @@ class AppController(QObject):
     def cancel_scan(self) -> None:
         self.scan_worker.cancel()
 
+    def start_new_roll(self, plan: "new_roll.NewRollPlan") -> None:
+        """Save *plan* for the roll the next scan creates, and empty the Film Strip. The open roll
+        stays in the Library."""
+        repo = self.session.repo
+        new_roll.save_plan(repo, plan)
+        repo.save_global_setting("scan_setup", {"light": plan.settings.light})
+        self.session.save_open_frame()
+        self.session.clear_files()
+        self._announce_roll_modes(None)
+        self.new_roll_changed.emit()
+        self.config_updated.emit()
+
+    def update_started_roll(self, roll_id: str, plan: "new_roll.NewRollPlan") -> None:
+        """Give a roll that New Roll started changed choices. Film and metadata reach every frame that
+        follows the roll; the frame seed reaches the frames with no saved edit. Opening a frame saves one."""
+        repo = self.session.repo
+        before = new_roll.current_plan(repo, roll_id)
+        new_roll.save_settings(repo, plan.settings)
+        repo.save_global_setting("scan_setup", {"light": plan.settings.light})
+        self.session.save_open_frame()
+        cards = new_roll.write_to_roll(repo, roll_id, plan, before)
+        if roll_id == self.state.active_roll_id:
+            # The frame seed changes the look of the unopened frames, which lock no card.
+            self._roll_defaults_changed(roll_id, cards | {"film"})
+            idx = self.state.selected_file_idx
+            if self.state.current_file_hash and 0 <= idx < len(self.state.uploaded_files):
+                # Opened again, not written: an unedited frame must stay without an edit of its own.
+                self.session.select_file(idx, selection_override=list(self.state.selected_indices))
+            self._on_auto_orient_new_changed()
+        self.new_roll_changed.emit()
+        self.config_updated.emit()
+
+    def drop_new_roll_plan(self) -> None:
+        new_roll.drop_plan(self.session.repo)
+        self.new_roll_changed.emit()
+
     def _name_scan_setups(self, paths: List[str], setup: "scan_setups.ScanSetup") -> None:
         """Hold *setup* for *paths* until discovery hashes them and stores it."""
         for path in paths:
@@ -8418,7 +8474,9 @@ class AppController(QObject):
         record_capture_facts(self.session.repo, path, roll, frame, film_type, film_format)
         mode = scan_process_mode(film_type)
         folder = os.path.dirname(path)
-        if self._scan_as_roll and mode is not None and rolls.folder_roll_id_for_path(self.session.repo, folder) is None:
+        # A waiting New Roll plan holds the film, and _discover_scanned gives it to the roll this scan creates.
+        waiting = new_roll.load_plan(self.session.repo) is not None
+        if self._scan_as_roll and mode is not None and not waiting and rolls.folder_roll_id_for_path(self.session.repo, folder) is None:
             roll_id = rolls.recognize_folder(self.session.repo, folder)
             config = with_scanner_positive_default(with_process_mode(DEFAULT_WORKSPACE_CONFIG, mode), path)
             self._set_roll_cards(roll_id, config, process_mode=mode, positive_source=config.process.positive_source)
@@ -8448,8 +8506,9 @@ class AppController(QObject):
             return
         if as_roll:
             folder = os.path.dirname(selected)
-            roll_id = rolls.recognize_folder(repo, folder)
+            roll_id = new_roll.open_scan_roll(repo, folder, scan_setups.SCANNER)
             if roll_id != self.state.active_roll_id:
+                self.new_roll_changed.emit()
                 self.state.active_roll_id = roll_id
                 self._announce_roll_modes(roll_id)
                 self._register_library_roots([folder])
@@ -9405,10 +9464,17 @@ class AppController(QObject):
         # A Blend frame is one RAW lit by all three LEDs, so it enters as a single capture does.
         single = bool(req is not None and (getattr(req, "single_capture", False) or getattr(req, "blend_capture", False)))
         channels = tuple(getattr(req, "channels", ("R", "G", "B")) or ()) if req is not None else ("R", "G", "B")
-        light = scan_setups.NARROWBAND if rgb and not white else scan_setups.WHITE
+        if req is None or white:
+            light = scan_setups.WHITE
+        elif rgb:
+            light = scan_setups.NARROWBAND
+        else:  # a light NegPy does not control: the Setup card or New Roll says which
+            light = scan_setups.default_light(self.session.repo)
         self._name_scan_setups(main, scan_setups.rig(scan_setups.CAMERA, light, scan_setups.ORIGIN_CAPTURE))
         if rgb and not white and single:
             record_capture_mode(self.session.repo, main[0], BLEND if getattr(req, "blend_capture", False) else SINGLE)
+        if bool(getattr(req, "as_roll", False)):
+            new_roll.open_scan_roll(self.session.repo, os.path.dirname(paths[0]), scan_setups.CAMERA)
         if rgb and not white and not single and channels != ("R", "G", "B"):
             # A subset of the frame's exposures. Once the frame's three visible files exist it
             # re-enters discovery as one triplet, with its saved record dropped first: a re-shot
@@ -9439,34 +9505,40 @@ class AppController(QObject):
             self._set_roll_sensor_profile(target_roll, sensor_profile, sensor_matrix)
         capture_roll = getattr(req, "roll_name", "") if req is not None else ""
         capture_frame = getattr(req, "frame_number", None) if req is not None else None
+        # A New Roll plan sets the film and the print stock, so the capture brings only its decode.
+        roll_decides = new_roll.started_plan(self.session.repo, target_roll) is not None
+
+        def rig_fields(under: str) -> dict:
+            return {**_rig_fields(under), **({"paper_profile": None} if roll_decides else {})}
+
         if white:  # slides / B&W negatives force a positive process
             mode = WhiteCaptureMode(req.white_process_mode)
             target = {WhiteCaptureMode.E6: ProcessMode.E6, WhiteCaptureMode.BW: ProcessMode.BW, WhiteCaptureMode.C41: ProcessMode.C41}.get(
                 mode
             )
             self._pending_capture_imports[_capture_import_key(main[0])] = _PendingCaptureImport(
-                process_mode=target,
-                detect_mode=target is None,
+                process_mode=None if roll_decides else target,
+                detect_mode=target is None and not roll_decides,
                 capture_roll=capture_roll,
                 capture_frame=capture_frame,
-                **_rig_fields("white"),
+                **rig_fields("white"),
             )
         elif rgb:
             # Narrowband RGB exposures carry no broadband orange-mask signal for the classifier,
             # so they import as C-41 unless capture metadata says otherwise.
             self._pending_capture_imports[_capture_import_key(main[0])] = _PendingCaptureImport(
-                process_mode=ProcessMode.C41,
+                process_mode=None if roll_decides else ProcessMode.C41,
                 capture_roll=capture_roll,
                 capture_frame=capture_frame,
                 sensor_profile=sensor_profile if sensor_matrix is not None else "",
                 sensor_matrix=sensor_matrix,
-                **_rig_fields("narrowband"),
+                **rig_fields("narrowband"),
             )
         elif req is not None:
             self._pending_capture_imports[_capture_import_key(main[0])] = _PendingCaptureImport(
                 capture_roll=capture_roll,
                 capture_frame=capture_frame,
-                **_rig_fields("white"),
+                **rig_fields(light),
             )
         # The capture shot these three exposures for one frame, in red/green/blue order
         # (CaptureResult.paths), so hand discovery the triplet instead of asking it to
