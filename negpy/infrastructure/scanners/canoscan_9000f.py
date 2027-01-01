@@ -10,6 +10,8 @@ generic SANE path:
 - Infrared is a scan `mode` at 600 to 2400 dpi, read in a second pass.
 - The lens draws the infrared image a little smaller than the color image, around the middle of
   the bed, so the distance between the two changes across the film.
+- The carriage does not stop at the same place twice, and it can slip at the start of a pass, so
+  the distance along the film comes from the dust in each scan.
 - The unit ends a scan only when the device closes, so each pass opens the device again.
 
 The unit takes a whole film holder and cannot tell when the film changes. A low-resolution pass
@@ -48,6 +50,14 @@ _IR_SHRINK = 0.0067
 _IR_CENTER_MM = 107.5
 _IR_MARGIN_MM = 0.508  # read beside the frame, a whole number of pixels at every resolution
 _FRAME_PITCH_MM = 38.0
+
+_SLIP_REACH_MM = 0.05
+_SLIP_BAND_MM = 1.0
+_SLIP_EDGE = 0.06  # log step in the infrared that marks the edge of a defect
+_SLIP_EDGES_MIN = 50
+_SLIP_EDGES_MAX = 200_000
+_SLIP_MATCH = 0.2  # a weaker match is film grain or the edge of the film
+_SLIP_CHANGE = 0.2  # match that a change of the slip must gain
 
 _SOURCE = "Transparency Unit"
 _COLOR = "Color"
@@ -144,6 +154,72 @@ def infrared_on_color(
     return np.ascontiguousarray(columns.T), np.outer(row_ok, column_ok)
 
 
+def _log_step(plane: np.ndarray, rows: np.ndarray | slice, columns: np.ndarray | slice, half: int) -> np.ndarray:
+    """The change of log `plane` along the film, from `half` rows before each place to `half` rows after it.
+    `rows` counts from row `half`."""
+    if isinstance(rows, slice):
+        ahead, behind = plane[rows.start + 2 * half : rows.stop + 2 * half, columns], plane[rows, columns]
+    else:
+        ahead, behind = plane[rows + 2 * half, columns], plane[rows, columns]
+    step = np.log(ahead.astype(np.float32) + 1.0) - np.log(behind.astype(np.float32) + 1.0)
+    return np.clip(step, -0.5, 0.5)
+
+
+def carriage_slip(red: np.ndarray, ir: np.ndarray, dpi: int) -> np.ndarray:
+    """How many rows each row of `ir` lies before its place in `red`, from the edges of the defects that both show.
+
+    A band without defects takes the value of the band beside it, and a scan without defects gives 0.
+    """
+    height = len(red)
+    half = max(1, round(dpi / 1200))
+    reach = max(1, int(np.ceil(_SLIP_REACH_MM * dpi / 25.4)))
+    bands = max(1, round(height * 25.4 / dpi / _SLIP_BAND_MM))
+    edges = np.linspace(0, height, bands + 1).astype(int)
+    slips = np.arange(-reach, reach + 1)
+    match = np.zeros((bands, len(slips)))
+    for band in range(bands):
+        first, last = max(edges[band] - half, reach), min(edges[band + 1] - half, height - 2 * half - reach)
+        if last <= first:
+            continue
+        step = _log_step(ir, slice(first, last), slice(None), half)
+        y, x = np.nonzero(np.abs(step) > _SLIP_EDGE)
+        if len(y) < _SLIP_EDGES_MIN:
+            continue
+        thin = slice(None, None, len(y) // _SLIP_EDGES_MAX + 1)
+        y, x = y[thin], x[thin]
+        defect = step[y, x]
+        for at, slip in enumerate(slips):
+            seen = _log_step(red, first + y - slip, x, half)
+            match[band, at] = float(defect @ seen) / (float(np.sqrt((defect @ defect) * (seen @ seen))) + 1e-9)
+    match[match.max(axis=1) < _SLIP_MATCH] = 0.0
+
+    # The path through the bands with the best match, where each change of the slip has a cost.
+    change = _SLIP_CHANGE * (slips[:, None] != slips[None, :])
+    # Without a match, the path stays at no slip.
+    best = match[0] - 1e-6 * np.abs(slips)
+    came_from = []
+    for row in match[1:]:
+        options = best[None, :] - change
+        came_from.append(options.argmax(axis=1))
+        best = options.max(axis=1) + row
+    path = [int(best.argmax())]
+    for previous in reversed(came_from):
+        path.append(int(previous[path[-1]]))
+    return np.repeat(slips[path[::-1]], np.diff(edges))
+
+
+def without_slip(red: np.ndarray, ir: np.ndarray, covered: np.ndarray, dpi: int) -> tuple[np.ndarray, np.ndarray]:
+    """`ir` and its `covered` mask with each row on its place in `red`. It moves whole rows only."""
+    slip = carriage_slip(red, ir, dpi)
+    if not slip.any():
+        return ir, covered
+    logger.info("Infrared moved along the film by %s rows", sorted(set(slip.tolist())))
+    rows = np.arange(len(ir)) + slip
+    inside = (rows >= 0) & (rows < len(ir))
+    rows = np.clip(rows, 0, len(ir) - 1)
+    return ir[rows], covered[rows] & inside[:, None]
+
+
 class CanoScan9000F:
     """The film path of one SaneBackend: it measures a holder and scans its frames.
 
@@ -199,6 +275,7 @@ class CanoScan9000F:
             plane = self._pass(device_id, ir_rect, ir_dpi, _INFRARED, tr("Infrared"), progress, cancel)
             plane = plane[:, :, 0] if plane.ndim == 3 else plane
             ir, covered = infrared_on_color(plane, rgb.shape[:2], dpi=dpi, ir_dpi=ir_dpi, left=rect.left, ir_left=ir_rect.left)
+            ir, covered = without_slip(rgb[:, :, 0], ir, covered, dpi)
         holder.scanned.add(frame)
         # Only a scan with infrared can be cleaned later, which is what reads this.
         info = canoscan_info(params.film_type, dpi) if ir is not None else None

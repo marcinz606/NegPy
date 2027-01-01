@@ -17,7 +17,9 @@ from negpy.infrastructure.scanners.canoscan_9000f import (
     PREVIEW_DPI,
     FrameRect,
     infrared_dpi,
+    carriage_slip,
     infrared_on_color,
+    without_slip,
     is_canoscan_9000f,
     nudged,
 )
@@ -204,6 +206,50 @@ def test_infrared_marks_the_pixels_it_does_not_cover() -> None:
     _, covered = infrared_on_color(np.ones((9, 40), dtype=np.uint16), (10, 20), dpi=600, ir_dpi=600, left=76.5, ir_left=76.5)
     assert not covered[9].any()
     assert not covered[:, 0].any() and covered[:9, 6:].all()
+
+
+def _dusty(slips: list[tuple[int, int]], *, dust: int = 400, shape: tuple[int, int] = (1600, 600)) -> tuple[np.ndarray, np.ndarray]:
+    """A red plane, and its infrared read `slip` rows too early from each `(row, slip)` on."""
+    rng = np.random.default_rng(4)
+    light = np.ones(shape)
+    for y, x in zip(rng.integers(0, shape[0] - 9, dust), rng.integers(0, shape[1] - 9, dust)):
+        light[y : y + rng.integers(4, 9), x : x + rng.integers(4, 9)] = 0.5
+    slip = np.zeros(shape[0], dtype=int)
+    for row, value in slips:
+        slip[row:] = value
+    picture = 0.5 + 0.3 * np.sin(np.arange(shape[0]) / 90.0)[:, None]
+    red = light * picture * rng.normal(1.0, 0.01, shape)
+    ir = light[np.clip(np.arange(shape[0]) - slip, 0, shape[0] - 1)] * rng.normal(1.0, 0.01, shape)
+    return (red * 40000).astype(np.uint16), (ir * 40000).astype(np.uint16)
+
+
+@pytest.mark.parametrize("slips", [[(0, 0)], [(0, 5)], [(0, -4)], [(0, 6), (189, 2)]])
+def test_infrared_follows_the_carriage_along_the_film(slips: list[tuple[int, int]]) -> None:
+    red, ir = _dusty(slips)
+    expected = np.zeros(len(red), dtype=int)
+    for row, value in slips:
+        expected[row:] = value
+    found = carriage_slip(red, ir, 4800)
+    # The change lies at the edge of a band, and a band is 1 mm.
+    assert (found == expected).mean() > 0.98
+    placed, covered = without_slip(red, ir, np.ones(ir.shape, dtype=bool), 4800)
+    straight = _dusty([(0, 0)])[1]
+    settled = slice(400, -10)
+    assert ((placed[settled] < 30000) == (straight[settled] < 30000)).mean() > 0.999
+    last = slips[-1][1]
+    assert covered[:, 0].sum() == len(ir) - max(last, 0) - max(-slips[0][1], 0)
+
+
+def test_infrared_without_dust_keeps_its_place() -> None:
+    red, ir = _dusty([(0, 0)], dust=0)
+    covered = np.ones(ir.shape, dtype=bool)
+    assert not carriage_slip(red, ir, 4800).any()
+    assert without_slip(red, ir, covered, 4800)[0] is ir
+
+
+def test_a_crop_smaller_than_the_search_keeps_its_infrared() -> None:
+    red, ir = _dusty([(0, 0)], dust=1, shape=(12, 40))
+    assert not carriage_slip(red, ir, 4800).any()
 
 
 # ── the device ────────────────────────────────────────────────────────
