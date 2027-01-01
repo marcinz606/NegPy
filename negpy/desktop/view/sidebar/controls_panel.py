@@ -184,12 +184,14 @@ class ControlsPanel(QWidget):
     """
 
     modified_synced = pyqtSignal()
+    synced = pyqtSignal()  # the cards show the edit as it is now, and gray out what it cannot use
 
     def __init__(self, controller: AppController):
         super().__init__()
         self.controller = controller
         self._last_histogram_buf = None
         self._read_only = False
+        self._synced_config = None  # the edit the cards last read
 
         self._init_ui()
         self._connect_signals()
@@ -648,6 +650,12 @@ class ControlsPanel(QWidget):
             self._sync_all_sidebars()
         self._sync_debounce.start()
 
+    def finish_sync(self) -> None:
+        """Show the edit as it is now. A change that decodes the source again says so only when the load ends."""
+        if self._sync_debounce.isActive() or self._synced_config is not self.controller.state.config:
+            self._sync_debounce.stop()
+            self._sync_all_sidebars()
+
     def _show_card_menu(self, key: str, section: CollapsibleSection, pos) -> None:
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
@@ -1105,6 +1113,7 @@ class ControlsPanel(QWidget):
         from negpy.features.process.path import is_mono
 
         self._set_read_only(self.controller.active_diptych() is not None)
+        self._synced_config = self.controller.state.config
         process = self.controller.state.config.process
         self.color_section.setVisible(not is_mono(process) or bool(process.source_color))
         self.altproc_section.setVisible(process.process_mode == ProcessMode.BW)
@@ -1137,6 +1146,7 @@ class ControlsPanel(QWidget):
         self._sync_scope_buttons()
         self._sync_modified_dots()
         self._sync_flat_scan()
+        self.synced.emit()
 
     def _sync_flat_scan(self) -> None:
         """Gray the body of each print-only card and show the hint on its tab while Flat Scan is on.
@@ -1348,6 +1358,7 @@ class ControlsPanel(QWidget):
         enabled = not self.controller.crop_edits_blocked()
         for widget in (self.autocrop_sidebar, self.autocrop_section.reset_btn):
             widget.setEnabled(enabled)
+        self.synced.emit()
 
     def _reset_geometry_fields(self) -> None:
         """Geometry's own fields alone: a plain session.reset_section("geometry") would

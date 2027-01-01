@@ -1,9 +1,10 @@
 from negpy.kernel.system.i18n import tr
 from collections.abc import Callable
+from functools import partial
 from typing import Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QKeyEvent, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QKeyEvent, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QAbstractSpinBox, QApplication, QDockWidget, QLineEdit, QWidget
 
 from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
@@ -36,12 +37,25 @@ from negpy.desktop.view.sidecar_action import load_edit_from_sidecar
 from negpy.desktop.view.file_actions import move_selected_to_trash, show_current_in_folder
 from negpy.desktop.view.slider_targets import slider_widget_map
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
+from negpy.features.altprocess.models import AltProcess
 
 
 def _toggle_if_live(button) -> None:
     """Toggle a panel button only while it can be used: a grayed-out or gated one keeps its setting."""
     if button.isEnabled() and not hidden_by_gating(button):
         button.toggle()
+
+
+def _switch_state(switch, *holders: QWidget) -> Optional[bool]:
+    """Whether a panel's switch is on, or None while the photo or the device has no use for it:
+    the panel hides it then, or grays it out. ``holders`` are what it hides or grays out in the
+    switch's place."""
+    if holders:
+        shown = all(holder.isEnabled() and not holder.isHidden() for holder in holders)
+    else:
+        # A menu action that is hidden is disabled as well.
+        shown = isinstance(switch, QAction) or not hidden_by_gating(switch)
+    return switch.isChecked() if shown and switch.isEnabled() else None
 
 
 def _fire_tab_header(right, action: str) -> None:
@@ -562,6 +576,7 @@ class ShortcutManager:
         self._shortcuts: list[QShortcut] = []
         self.key_repeat = KeyRepeat(window)
         self._actions = self._build_actions()
+        self._states = self._build_states()
         self.key_hold = KeyHold(window)
         self._held_actions = self._build_held_actions()
         self.apply_bindings(self.bindings)
@@ -694,6 +709,7 @@ class ShortcutManager:
                 else None
             ),
             "scan_as_roll": lambda: right.scan_output.set_as_roll(not right.scan_output.as_roll()),
+            "new_roll": self.window.open_new_roll,
             "scan_new_roll": lambda: right.scan_output.new_roll_btn.click(),
             "scanlight_light": lambda: (
                 right.scanlight_sidebar.light_btn.click() if not right.scanlight_sidebar.light_body.isHidden() else None
@@ -891,6 +907,125 @@ class ShortcutManager:
             actions[group.inc_action] = self._slider_adjuster(getter, group.inc_action)
             actions[group.dec_action] = self._slider_adjuster(getter, group.dec_action)
         return actions
+
+    def _build_states(self) -> dict[str, Callable[[], Optional[bool]]]:
+        """Whether each on/off command is on. A command that opens a view, or changes between two
+        named things, has no entry: the window shows which one is there."""
+        state = self.window.controller.state
+        controls = self.window.controls_panel
+        right = self.window.right_panel
+        process, geometry, crop = controls.process_sidebar, controls.geometry_sidebar, controls.autocrop_sidebar
+        retouch, local, tone, fade = controls.retouch_sidebar, controls.local_sidebar, controls.tone_sidebar, controls.fade_sidebar
+        scan, light = right.scan_sidebar, right.scanlight_sidebar
+
+        flags = {
+            "toggle_hq": "hq_preview",
+            "toggle_grain_focuser": "grain_focuser",
+            "toggle_printing_notes": "printing_notes",
+            "toggle_cursor_probe": "cursor_probe",
+            "toggle_soft_proof": "soft_proof_enabled",
+            "toggle_sticky_zoom": "sticky_zoom",
+            "toggle_sticky_settings": "sticky_settings_enabled",
+            "toggle_invert_zoom_scroll": "invert_zoom_scroll",
+            "toggle_canvas_outline": "canvas_outline",
+            "toggle_film_strip_scrollbar": "film_strip_scrollbar",
+            "toggle_shortcut_hints": "shortcut_hints",
+        }
+        tools = {
+            "analysis_draw": process.analysis_region_btn,
+            "dmin_pick": process.dmin_btn,
+            "dmax_pick": process.dmax_btn,
+            "film_base": right.film_base_btn,
+            "pick_wb": controls.color_sidebar.pick_wb_btn,
+            "manual_crop": crop.manual_crop_btn,
+            "straighten": geometry.straighten_btn,
+            "keystone_lines": geometry.keystone_lines_btn,
+            "pick_dust": retouch.pick_dust_btn,
+            "pick_scratch": retouch.pick_scratch_btn,
+            "pick_scratch_line": retouch.pick_line_btn,
+            "clone_tool": retouch.clone_btn,
+            "local_draw": local.draw_btn,
+            "local_oval": local.oval_btn,
+            "local_gradient": local.gradient_btn,
+        }
+        switches = {
+            "lock_bounds_toggle": process.lock_bounds_btn,
+            "cast_average_toggle": process.use_cast_avg_btn,
+            "toggle_positive_source": process.positive_source_btn,
+            "toggle_slide_bw": process.slide_bw_btn,
+            "fade_white_anchor_toggle": fade.fade_white_anchor_btn,
+            "fade_auto_red": fade.fade_auto_red_btn,
+            "auto_crop": crop.auto_frame_btn,
+            "auto_crop_square": crop.square_btn,
+            "auto_crop_orient": crop.orient_btn,
+            "crop_to_valid": geometry.crop_to_valid_btn,
+            "lens_distortion_from_metadata": controls.lens_sidebar.metadata_distortion_btn,
+            "lens_ca_from_metadata": controls.lens_sidebar.metadata_ca_btn,
+            "toggle_flat_field": controls.flatfield_sidebar.enable_btn,
+            "toggle_optical_removal": retouch.auto_dust_btn,
+            "toggle_right_click_excludes": retouch.right_click_btn,
+            "toggle_ir_removal": retouch.ir_dust_btn,
+            "toggle_auto_masking": controls.lab_sidebar.auto_masking_btn,
+            "toggle_parade_overlay": right.parade_overlay_btn,
+            "toggle_scan_parade_base": right.scan_base_btn,
+            "toggle_semantic_search": self.window.file_browser.semantic_action,
+            "toggle_advance_after_mark": self.window.file_browser.act_advance_after_mark,
+            "toggle_gear_catalog": right.gear_panel.items.show_catalog_btn,
+        }
+        # With their holders. A device's switch is its own: its command acts while its card is away.
+        held_switches = {
+            "toggle_auto_density": (tone.auto_density_action, tone.auto_btn),
+            "toggle_auto_grade": (tone.auto_grade_action, tone.auto_btn),
+            "toggle_auto_both": (tone.auto_both_action, tone.auto_btn),
+            "toggle_hold_black": (tone.hold_black_action, tone.auto_btn),
+            "scan_grain_dissolver": (scan.grain_dissolver_btn, scan.grain_dissolver_btn),
+            "scan_wb_lock": (scan.wb_lock_btn, scan.wb_lock_btn),
+            "scanlight_keep_light_on": (light.keep_light_btn, light.keep_light_btn),
+            "scanlight_light": (light.light_btn, light.light_body),
+            "scanlight_infrared": (light.ir_toggle, light._ir_exposure_widget),
+            "lento_strip_flat": (light.strip_flat_btn, light.dock_body, light.strip_flat_btn),
+        }
+
+        def overlay(flag: str) -> Optional[bool]:
+            # Flat Scan draws none of them.
+            return None if state.flat_peek else getattr(state, flag)
+
+        def tool_state(button) -> Optional[bool]:
+            # An armed tool stays armed while its card is out of view.
+            return button.isChecked() or _switch_state(button)
+
+        def alt_process(process: AltProcess) -> Optional[bool]:
+            card = controls.altproc_section
+            if card.isHidden() or not card.content_area.isEnabled():
+                return None
+            return state.config.altproc.alt_process == process
+
+        return {
+            **{action_id: partial(getattr, state, flag) for action_id, flag in flags.items()},
+            **{action_id: partial(tool_state, button) for action_id, button in tools.items()},
+            **{action_id: partial(_switch_state, switch) for action_id, switch in switches.items()},
+            **{action_id: partial(_switch_state, *parts) for action_id, parts in held_switches.items()},
+            "toggle_lith": partial(alt_process, AltProcess.LITH),
+            "toggle_cyanotype": partial(alt_process, AltProcess.CYANOTYPE),
+            "toggle_sabattier": partial(alt_process, AltProcess.SABATTIER),
+            "toggle_zones": partial(overlay, "zones_overlay"),
+            "toggle_clipping_overlay": partial(overlay, "clipping_overlay"),
+            "toggle_zone_hover_highlight": partial(overlay, "zone_hover_highlight"),
+            "toggle_proof_scopes": lambda: state.proof_scopes if state.soft_proof_enabled else None,
+            "toggle_right_panel": lambda: self.window.drawer.isVisible(),
+            # These two act while their button is out of view, too.
+            "toggle_analysis_overlay": right.analysis_overlay_btn.isChecked,
+            "apply_work_print_metadata": right.history_panel.apply_metadata_btn.isChecked,
+        }
+
+    def state_for(self, action_id: str) -> Optional[bool]:
+        """Whether an on/off command is on now; None for any other command, and for one the frame
+        or the device cannot use."""
+        state = self._states.get(action_id)
+        if state is None:
+            return None
+        self.window.controls_panel.finish_sync()
+        return state()
 
     def action_for(self, action_id: str) -> Optional[Callable[[], None]]:
         """The handler a shortcut runs. The macOS menu bar dispatches through this, so a

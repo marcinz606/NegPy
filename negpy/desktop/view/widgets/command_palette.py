@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -23,7 +24,7 @@ from negpy.desktop.view.shortcut_editor_search import HIGHLIGHT_MS
 from negpy.desktop.view.shortcut_registry import REGISTRY, display_key, key_for
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.slider_shortcut_groups import SLIDER_GROUPS
-from negpy.desktop.view.styles.templates import TOOLBAR_BUTTON_HEIGHT, header_button, hint_label
+from negpy.desktop.view.styles.templates import TOOLBAR_BUTTON_HEIGHT, header_button, hint_label, set_hint_kind
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, hidden_by_gating
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
@@ -281,6 +282,15 @@ def open_entry(window, entry: Entry) -> None:
     QTimer.singleShot(0, lambda: flash_widget(flash))
 
 
+def _word_width(label: QLabel) -> int:
+    """The room for On or Off, so that nothing moves when one becomes the other."""
+    widths = []
+    for word in (tr("On"), tr("Off")):
+        label.setText(word)
+        widths.append(label.sizeHint().width())
+    return max(widths)
+
+
 class CommandPalette(QDialog):
     def __init__(self, window):
         super().__init__(
@@ -294,6 +304,7 @@ class CommandPalette(QDialog):
         self._window = window
         self._watching_app = False
         self._entries = build_index(window)
+        self._states: list[tuple[QLabel, str]] = []
 
         root = QVBoxLayout(self)
         margin = SHADOW + THEME.space_lg
@@ -364,11 +375,14 @@ class CommandPalette(QDialog):
         # Spontaneous show and hide events do not pair up, so the flag keeps one connection.
         if not self._watching_app:
             QApplication.instance().applicationStateChanged.connect(self._on_app_state)
+            # A slider of the list, or a load that ends, can change a state: Lith's sliders pick Lith.
+            self._window.controls_panel.synced.connect(self._show_states)
             self._watching_app = True
 
     def hideEvent(self, event) -> None:
         if self._watching_app:
             QApplication.instance().applicationStateChanged.disconnect(self._on_app_state)
+            self._window.controls_panel.synced.disconnect(self._show_states)
             self._watching_app = False
         super().hideEvent(event)
 
@@ -381,8 +395,8 @@ class CommandPalette(QDialog):
         self.results.clear()
         hits = rank(self._entries, text)[:_MAX_ROWS]
         rows = [self._row(entry) for entry in hits]
-        height = max([_ROW_HEIGHT, *(row.sizeHint().height() for row, _ in rows)])
-        for entry, (row, _) in zip(hits, rows):
+        height = max([_ROW_HEIGHT, *(row.sizeHint().height() for row, *_ in rows)])
+        for entry, (row, *_) in zip(hits, rows):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, entry)
             # The list's width, not the row's: a long name gives way instead of widening the list.
@@ -390,10 +404,20 @@ class CommandPalette(QDialog):
             self.results.addItem(item)
             self.results.setItemWidget(item, row)
         align_slider_columns(self.results)
-        places = [end for entry, (_, end) in zip(hits, rows) if entry.kind == "slider"]
+        places = [end for entry, (_, _, end) in zip(hits, rows) if entry.kind == "slider"]
         widest = max((place.sizeHint().width() for place in places), default=0)
         for place in places:
             place.setMinimumWidth(widest)
+        states = [(state, end, entry.target) for entry, (_, state, end) in zip(hits, rows) if state is not None]
+        if states:
+            # The words start at one edge, left of the keys.
+            keys = max((end.sizeHint().width() for *_, end in rows if isinstance(end, KeyCap)), default=0)
+            words = _word_width(states[0][0])
+            for state, end, _ in states:
+                end.setVisible(keys > 0)
+                state.setMinimumWidth(words + (keys - end.sizeHint().width() if keys else 0))
+        self._states = [(state, action_id) for state, _, action_id in states]
+        self._show_states()
         if hits:
             self.results.setCurrentRow(0)
             self.results.setFixedHeight(min(len(hits), _VISIBLE_ROWS) * height + 2 * self.results.frameWidth())
@@ -405,8 +429,8 @@ class CommandPalette(QDialog):
         height = layout.totalHeightForWidth(self.width()) if layout.hasHeightForWidth() else layout.totalSizeHint().height()
         self.resize(self.width(), height)
 
-    def _row(self, entry: Entry) -> tuple[QWidget, QWidget]:
-        """The row, and what closes it: where the control is, or an action's key."""
+    def _row(self, entry: Entry) -> tuple[QWidget, QWidget | None, QWidget]:
+        """The row, the place of a command's On or Off, and what closes the row: where the control is, or an action's key."""
         row = QWidget()
         row.setObjectName("palette_row")
         layout = QHBoxLayout(row)
@@ -428,6 +452,11 @@ class CommandPalette(QDialog):
             layout.addWidget(mirror, 1)
         else:
             layout.addWidget(ElidedLabel(entry.name), 1)
+        state = None
+        if entry.kind == "action":
+            state = hint_label()
+            state.setWordWrap(False)
+            layout.addWidget(state)
         if entry.kind == "action" and entry.where:
             end = KeyCap(entry.where)
         else:
@@ -436,7 +465,14 @@ class CommandPalette(QDialog):
             end.setWordWrap(False)
             end.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(end)
-        return row, end
+        return row, state, end
+
+    def _show_states(self) -> None:
+        for label, action_id in self._states:
+            on = self._window.shortcut_manager.state_for(action_id)
+            label.setVisible(on is not None)
+            label.setText(tr("On") if on else tr("Off"))
+            set_hint_kind(label, "on" if on else "off")
 
     def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.KeyPress and obj is self.query:

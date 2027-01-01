@@ -36,7 +36,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### The workflow
 
-1.  On the **Library** tab, import a folder as a roll and open it.
+1.  On the **Library** tab, import a folder as a roll and open it. To scan a film with NegPy, click **Scan New Roll…** (§13).
 2.  On the **Roll** tab, check **Setup** (film type and scanner).
 3.  On **Frame › Geometry**, crop and straighten. Then run **Roll Analysis** on the Roll tab, so the frames match.
 4.  On **Frame › Basic**, set brightness, contrast and color. Most frames need no more. The other **Frame** tabs have every control: **Exposure**, the look (**Look**), and dust removal (**Finish**).
@@ -74,7 +74,7 @@ Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on
 
 ### What carries to the next frame
 
-A new frame gets the roll's film type, and the crop, print stock and Lab settings of the last frame you edited. The look (brightness, color, dodge and burn, toning) starts clean. **Preferences → Frames & Edits → Persistent Settings…** sets what carries. Optics, Recovery, the sensor profile and Hue Trim carry to camera RAW frames only.
+A new frame gets the roll's film type, and the crop, print stock and Lab settings of the last frame you edited. The look (brightness, color, dodge and burn, toning) starts clean. **Preferences → Frames & Edits → Persistent Settings…** sets what carries. Optics, Recovery, the sensor profile and Hue Trim carry to camera RAW frames only. A roll that **Scan New Roll…** starts takes the film, crop and look you chose in its window instead.
 
 In a new roll, the first frame that clearly shows slide film or a color negative sets the Film Mode of the whole roll. The line under the photo says so, and **Undo** takes it back. A roll with an edited frame or a Film Mode of its own never changes. In no roll, NegPy checks each frame as you open it.
 
@@ -91,7 +91,7 @@ In a new roll, the first frame that clearly shows slide film or a color negative
 *   **Grain Focuser** (`Shift+L`, **Overlays** menu): a magnifier at the pointer that shows the exported pixels at their true size, with a sharpness number.
 *   **Reference View** (`Shift+R`): pins this frame beside the canvas, to match other frames to it.
 *   **Probe at Cursor** (`Shift+I`, **Overlays** menu): shows the density and zone under the pointer.
-*   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**).
+*   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**). A command that turns something on or off also shows if it is **On** or **Off** now. It shows neither if the photo or the device has no use for it.
 
 `Esc` closes any peek or split. In a proof it puts back the edit you started with. While you type in a box, the first `Esc` leaves the box. In a search or filter box it also clears the search.
 
@@ -167,7 +167,8 @@ For such a frame, the Export tab hides the settings that the command set and lis
 
 The **Library** tab (`Ctrl+L`) lists your **rolls**. A roll is a named group of frames, usually one film: a **folder roll** or a **virtual roll**. NegPy never moves, renames or deletes your files.
 
-*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. You can also drop folders on the Library.
+*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Or drop folders here.
+*   **Scan New Roll…**: prepares a scan.
 *   **Click** a roll to see its facts and a few photos above the list. **Double-click** it (or press Enter) to open it.
 *   **⋮** or right-click shows what you can do with a roll now: **Open**, **Unload All…**, **Roll Analysis**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** and **Delete…**. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
 *   **Filter rolls…** (`Ctrl+F`) finds rolls by name, folder or film. **Sort** orders them by name or by date added. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). A filter hides a roll it skips, with its settings kept.
@@ -867,6 +868,24 @@ The **Proof** tab shows on screen how the picture will look when printed on a gi
 
 Scan film straight into NegPy. The card at the top picks the scanner and holds the **Scan** button. Below it are that scanner's cards and the shared **Output** card.
 
+### Scan New Roll
+
+**Scan New Roll…** (Library tab, or **Load Scans…** on the empty canvas; **New Roll…** on the Output card) sets up a roll before you scan it. The window opens with the choices of your last roll. **Start Roll** empties the Film Strip, saves the choices and opens the Scan tab with the folder, the roll name and the film filled in. The open roll stays in the Library. The first scan creates the new roll.
+
+*   **Roll preset**: fills in the window from a saved set of choices. **Save Preset…** saves the choices you see, without the name, folder, date and place. When you change a choice, the preset shows as **(edited)**: pick its name again to go back to it, or save it again to update it.
+*   **Name** and **Folder**: the scans go into a subfolder with the roll's name. **+** steps to the next free name.
+*   **Film**: Color, B&W or Slide. Every frame of the roll opens as this film, whichever Scanlight preset takes the picture.
+*   **Scanned with**, **Light** and **Half Frame**: the same choices as on the Setup card (§10.1). Light is for a light that NegPy does not control: a Scanlight sets its own, also when you connect it later.
+*   **Metadata**: film stock, camera, lens, film format, and more under **More**. The film stock is a label only: it does not change Film. The date and the place are for one roll and do not come back for the next.
+*   **Rotate** and **Flip**: turn every frame, so you do not do it frame by frame.
+*   **Auto Orient**: turns each photo of this roll upright once (§4.2), whatever **Auto Orient New Photos** in Preferences says. **Rotate** then turns only the photos that Auto Orient is not sure about.
+*   **Auto Crop**, **Square First** and **Ratio**: how each new frame is cropped (§4.1).
+*   **Edit preset**: the look of each new frame. **Same as Last Edit** carries your last settings, **NegPy Defaults** starts clean, and a saved preset applies its look. The film, the metadata and the crop always come from this window. The light of each scan picks between the print stocks Digital and Pakon. Any other stock in the preset stays.
+
+The window lists what to check on the Scan tab for your scanner. **Start Roll** also clears the frame picks, the crops and the exposure lock of the last film in a film scanner.
+
+To change a roll that you already scan, click the pen on the Output card. Film and metadata change every frame that follows the roll. Rotation, flips, Auto Orient, crop and edit preset change new frames and the frames you have not opened yet. A value you set on the roll itself stays, unless you change it in this window.
+
 <!-- panel:scan_source -->
 ### Scanner
 
@@ -954,6 +973,7 @@ Shared by both scanners.
 *   **Scans are**: **Separate Photos** go into the folder and inherit no roll settings, as for a box of mixed slides. **One Roll** opens the scans as a roll, and its frames can share settings.
 *   **Roll** (One Roll): the roll's name and its subfolder. Leave it empty to make the folder itself the roll. **+** steps to the next unused name (`Roll001` to `Roll002`).
 *   The line below shows where the next scan goes. It warns when Separate Photos would land in a folder that is already a roll.
+*   **New Roll…**: sets up the next roll in one window. A line below shows what the next roll, or the roll you scan now, starts with. The pen changes it. **×** drops it before the first scan.
 *   **Format** and **Filename** (film scanner): TIFF, or TIFF (mono) for B&W, and the file name pattern (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip -->
@@ -1015,7 +1035,7 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 ### ML Models
 
 *   **Search by Meaning**: find frames by description (§2).
-*   **Auto Orient New Photos**: turns each photo upright once, when you first load it (§4.2). On is the default.
+*   **Auto Orient New Photos**: turns each photo upright once, when you first load it (§4.2). On is the default. A roll that **Scan New Roll…** starts has its own choice.
 *   **Auto Orient Model**: **Full** (43 MB) is sure about a few more photos. **Lite** (10 MB) is faster on most computers.
 
 ### Startup override (`override.toml`)
