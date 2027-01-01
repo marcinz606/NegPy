@@ -19,6 +19,7 @@ from negpy.infrastructure.scanners.canoscan_9000f import (
     infrared_dpi,
     carriage_slip,
     infrared_on_color,
+    without_holder,
     without_slip,
     is_canoscan_9000f,
     nudged,
@@ -157,14 +158,55 @@ def test_cuts_a_120_strip_at_its_rebates() -> None:
     assert all(f.height == pytest.approx(57.0, abs=1.0) for f in frames)
 
 
-def test_each_mounted_slide_is_one_frame() -> None:
+def _mounts(places: str) -> tuple[np.ndarray, list[tuple[float, float, float, float]]]:
+    """A holder with one place for each letter: a (L)andscape or (U)pright slide, an (E)mpty place, a mount with no (F)ilm."""
     bed = _bed()
-    for x in (72.0, 110.0):
+    pictures = []
+    for seed, place in enumerate(places):
+        x, y = 108.0, 52.0 + 56.0 * seed
+        _fill(bed, x - 37.0, y - 15.0, x + 37.0, y + 15.0, 1.0)
+        _fill(bed, x - 25.5, y - 25.5, x + 25.5, y + 25.5, 1.0)
+        if place == "E":
+            continue
+        _fill(bed, x - 25.0, y - 25.0, x + 25.0, y + 25.0, 0.01)
+        for side in (-1, 1):
+            _fill(bed, x + side * 22.0 - 2.0, y - 24.0, x + side * 22.0 + 2.0, y + 24.0, 0.045)
+        half_x, half_y = (11.2, 17.2) if place == "U" else (17.2, 11.2)
+        box = (x - half_x, y - half_y, x + half_x, y + half_y)
+        if place == "F":
+            _fill(bed, *box, 1.0)
+            continue
+        _picture(bed, *box, 0.7, seed)
+        pictures.append(box)
+    return _uint16(bed), pictures
+
+
+@pytest.mark.parametrize("positive", [True, False])
+@pytest.mark.parametrize("places", ["LLLL", "UUUU", "LUUU", "ULUL", "LEEE", "EEUE", "LFFL", "FFFF"])
+def test_each_mounted_slide_is_one_frame_in_any_place_and_direction(places: str, positive: bool) -> None:
+    scan, pictures = _mounts(places)
+    frames = find_frames(scan, PREVIEW_DPI, positive=positive)
+    assert len(frames) == len(pictures)
+    for frame, (left, top, right, bottom) in zip(frames, pictures):
+        edges = (left - frame.left, top - frame.top, frame.right - right, frame.bottom - bottom)
+        assert all(0.2 < edge < 1.0 for edge in edges)
+
+
+def test_mounted_slides_count_column_by_column() -> None:
+    bed = _bed()
+    for x in (110.0, 60.0):
         for seed, y in enumerate((30.0, 90.0)):
-            _picture(bed, x, y, x + 35.0, y + 23.0, 0.7, seed)
+            _picture(bed, x, y, x + 34.4, y + 22.4, 0.7, seed)
     frames = find_frames(_uint16(bed), PREVIEW_DPI, positive=True)
-    assert len(frames) == 4
-    assert all(f.width == pytest.approx(35.0, abs=0.5) and f.height == pytest.approx(23.0, abs=1.0) for f in frames)
+    assert [(f.left > 100, f.top > 80) for f in frames] == [(False, False), (False, True), (True, False), (True, True)]
+
+
+def test_a_slide_with_a_black_side_keeps_its_whole_opening() -> None:
+    scan, [(left, top, right, bottom)] = _mounts("LEEE")
+    mm = PREVIEW_DPI / 25.4
+    scan[int(top * mm) : int(bottom * mm), int(left * mm) : int((left + 12.0) * mm)] = 600
+    [frame] = find_frames(scan, PREVIEW_DPI, positive=True)
+    assert frame.left < left and frame.top < top and frame.right > right and frame.bottom > bottom
 
 
 def test_an_empty_holder_has_no_frames() -> None:
@@ -250,6 +292,25 @@ def test_infrared_without_dust_keeps_its_place() -> None:
 def test_a_crop_smaller_than_the_search_keeps_its_infrared() -> None:
     red, ir = _dusty([(0, 0)], dust=1, shape=(12, 40))
     assert not carriage_slip(red, ir, 4800).any()
+
+
+@pytest.mark.parametrize("dpi", [600, 2400])
+def test_infrared_is_black_under_a_mount_and_keeps_the_dust(dpi: int) -> None:
+    edge = dpi // 50
+    ir = np.full((dpi, dpi + 1), 50000, dtype=np.uint16)
+    ir[:edge], ir[-edge:], ir[:, :edge], ir[:, -edge:] = 2600, 2600, 2600, 2600
+    middle = dpi // 2
+    ir[middle : middle + edge, middle : middle + edge] = 9000
+    cleaned = without_holder(ir, dpi)
+    assert not cleaned[:edge].any() and not cleaned[:, -edge:].any()
+    inside = slice(2 * edge, -2 * edge)
+    assert np.array_equal(cleaned[inside, inside], ir[inside, inside])
+
+
+def test_a_hair_at_the_edge_of_the_scan_is_not_a_mount() -> None:
+    ir = np.full((600, 800), 50000, dtype=np.uint16)
+    ir[:200, 300:306] = 9000
+    assert without_holder(ir, 600) is ir
 
 
 # ── the device ────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import negpy_core
 import numpy as np
 
 _SKIP_TOP_MM = 8.0  # the calibration slot of the holder
@@ -33,6 +34,12 @@ _ORANGE_MIN_MM = 37.0  # a shorter orange part between slides is one warm pictur
 _SMOOTH_MM = 3.0
 _SLIDE_REBATE = (0.016, 0.033)  # the light through a slide rebate, from dense to faded film
 _REBATE_PROOF_MM = 1.0  # dark rebate that makes a strip a slide strip, whatever film the user set
+_MOUNT_LIT = 0.022  # above the dark opening of a mount and below most of a dark slide
+_MOUNT_DARK = 0.08  # above the light through the plastic of a mount
+_MOUNT_BORDER_MM = (1.0, 5.0)  # dark on all sides of a mounted picture; a frame of a strip has a neighbor here
+_MOUNT_SIDE_MM = (15.0, 42.0)
+_MOUNT_OPENING_MM = (34.5, 22.5)
+_COLUMN_GAP_MM = 20.0
 _MARGIN_MM = 0.5  # rebate kept at each end, so that Auto Crop sees the frame edge
 
 
@@ -192,11 +199,78 @@ def _film_segments(window: np.ndarray, mm: float) -> list[tuple[int, int]]:
     return _runs(~empty)
 
 
+def _is_mounted(level: np.ndarray, box: tuple[int, int, int, int], mm: float) -> bool:
+    """True if the picture in `box` (left, top, right, bottom) has a dark border on all four sides."""
+    left, top, right, bottom = box
+    near, far = (int(round(v * mm)) for v in _MOUNT_BORDER_MM)
+    sides = (
+        level[max(0, top - far) : max(0, top - near), left:right],
+        level[bottom + near : bottom + far, left:right],
+        level[top:bottom, max(0, left - far) : max(0, left - near)],
+        level[top:bottom, right + near : right + far],
+    )
+    return all(side.size > 0 and float(np.percentile(side, 95)) < _MOUNT_DARK for side in sides)
+
+
+def _mounted_frames(bed: np.ndarray, mm: float) -> list[FrameRect]:
+    """The pictures of mounted slides, in any place and direction. Empty if the holder holds strips."""
+    level = bed.max(axis=2)
+    count, labels, stats, _ = negpy_core.connected_components_with_stats((level > _MOUNT_LIT).astype(np.uint8), 8)
+    shortest, longest = (v * mm for v in _MOUNT_SIDE_MM)
+    boxes: list[tuple[int, int, int, int]] = []
+    mounted = strips = 0
+    for label in range(1, count):
+        left, top, width, height, area = (int(v) for v in stats[label])
+        if min(width, height) < shortest:
+            continue
+        box = (left, top, left + width, top + height)
+        inside = labels[top : box[3], left : box[2]] == label
+        picture = bed[top : box[3], left : box[2]][inside]
+        if float(np.median(picture, axis=0).min()) > _EMPTY:
+            continue
+        if max(width, height) <= longest and _is_mounted(level, box, mm):
+            boxes.append(box)
+            mounted += area
+        elif float(np.median(picture.max(axis=1))) > _MOUNT_DARK:
+            strips += area
+    if mounted <= strips:
+        return []
+
+    frames = []
+    for left, top, right, bottom in boxes:
+        opening = _MOUNT_OPENING_MM if right - left >= bottom - top else _MOUNT_OPENING_MM[::-1]
+        # A picture that is black at one side looks too small, and the side is not known.
+        across = max(0.0, opening[0] - (right - left) / mm) + _MARGIN_MM
+        along = max(0.0, opening[1] - (bottom - top) / mm) + _MARGIN_MM
+        frames.append(
+            FrameRect(
+                left=max(0.0, left / mm - across),
+                top=max(0.0, top / mm - along),
+                right=min(bed.shape[1] / mm, right / mm + across),
+                bottom=min(bed.shape[0] / mm, bottom / mm + along),
+            )
+        )
+    return _by_column(frames)
+
+
+def _by_column(frames: list[FrameRect]) -> list[FrameRect]:
+    """`frames` column by column from the left, each from the top."""
+    columns: list[list[FrameRect]] = []
+    center = -np.inf
+    for frame in sorted(frames, key=lambda f: f.left + f.right):
+        middle = (frame.left + frame.right) / 2
+        if middle - center > _COLUMN_GAP_MM:
+            columns.append([])
+        columns[-1].append(frame)
+        center = middle
+    return [frame for column in columns for frame in sorted(column, key=lambda f: f.top)]
+
+
 def find_frames(scan: np.ndarray, dpi: int, *, positive: bool = False) -> list[FrameRect]:
     """Every frame in a scan of the whole holder: strip by strip from the left, each from the top.
 
-    35mm strips and 120 strips are cut into frames. Any other window, such as a mounted slide,
-    is one frame. `positive` is the film the user set. It decides only where the strip does not show
+    Mounted slides are one frame each. 35mm strips and 120 strips are cut into frames, and any other
+    window is one frame. `positive` is the film the user set. It decides only where the strip does not show
     what it is.
     """
     if scan.ndim != 3 or scan.shape[2] < 3:
@@ -206,6 +280,8 @@ def find_frames(scan: np.ndarray, dpi: int, *, positive: bool = False) -> list[F
     if float(light.min()) <= 0:
         return []
     bed = scan[:, :, :3].astype(np.float32) / light
+    if mounted := _mounted_frames(bed, mm):
+        return mounted
     skip = int(round(_SKIP_TOP_MM * mm))
     red = bed[skip:, :, 0]  # the color that the base of a color negative passes best
 

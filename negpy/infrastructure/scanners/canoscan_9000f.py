@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
+import negpy_core
 import numpy as np
 
 from negpy.infrastructure.loaders.coolscan import canoscan_info
@@ -62,6 +63,11 @@ _SLIP_CHANGE = 0.2  # match that a change of the slip must gain
 _SOURCE = "Transparency Unit"
 _COLOR = "Color"
 _INFRARED = "Infrared"
+
+
+_OPAQUE = 0.5  # of the infrared through clear film; only a mount or the holder is darker over an area
+_OPAQUE_CONTACT = 0.1  # of the outline of the scan, more than a hair at the edge covers
+_OPAQUE_BLUR_MM = 0.2
 
 
 def is_canoscan_9000f(device_id: str) -> bool:
@@ -220,6 +226,24 @@ def without_slip(red: np.ndarray, ir: np.ndarray, covered: np.ndarray, dpi: int)
     return ir[rows], covered[rows] & inside[:, None]
 
 
+def without_holder(ir: np.ndarray, dpi: int) -> np.ndarray:
+    """`ir` with the mount or the holder at its edge at 0, which dust detection reads as no film."""
+    step = max(1, dpi // 600)
+    small = ir[::step, ::step]
+    dark = (small < _OPAQUE * float(np.percentile(small, 95))).astype(np.uint8)
+    count, labels, _, _ = negpy_core.connected_components_with_stats(np.ascontiguousarray(dark), 8)
+    outline = np.concatenate([labels[0], labels[-1], labels[1:-1, 0], labels[1:-1, -1]])
+    contact = np.bincount(outline, minlength=count) / len(outline)
+    contact[0] = 0.0
+    opaque = (contact > _OPAQUE_CONTACT)[labels]
+    if not opaque.any():
+        return ir
+    blur = _OPAQUE_BLUR_MM * dpi / step / 25.4
+    film = negpy_core.distance_transform(np.ascontiguousarray(~opaque, dtype=np.uint8), 2, 5) > blur
+    whole = np.repeat(np.repeat(film, step, axis=0), step, axis=1)[: ir.shape[0], : ir.shape[1]]
+    return np.where(whole, ir, ir.dtype.type(0))
+
+
 class CanoScan9000F:
     """The film path of one SaneBackend: it measures a holder and scans its frames.
 
@@ -276,6 +300,7 @@ class CanoScan9000F:
             plane = plane[:, :, 0] if plane.ndim == 3 else plane
             ir, covered = infrared_on_color(plane, rgb.shape[:2], dpi=dpi, ir_dpi=ir_dpi, left=rect.left, ir_left=ir_rect.left)
             ir, covered = without_slip(rgb[:, :, 0], ir, covered, dpi)
+            ir = without_holder(ir, dpi)
         holder.scanned.add(frame)
         # Only a scan with infrared can be cleaned later, which is what reads this.
         info = canoscan_info(params.film_type, dpi) if ir is not None else None
