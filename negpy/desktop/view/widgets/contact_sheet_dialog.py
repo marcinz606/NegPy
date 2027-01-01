@@ -1375,7 +1375,7 @@ class ContactSheetDialog(QDialog):
             ),
         )
         self.mark_tool_btn.currentIndexChanged.connect(self._on_mark_tool_changed)
-        col.addLayout(field_row(tr("Frame Mark(s)"), self.mark_tool_btn))
+        col.addLayout(field_row(tr("Frame Marks"), self.mark_tool_btn))
 
         self.mark_edit_btn = StepCombo.of(
             [tr(label) for _kind, label in _MARK_EDIT_TOOLS],
@@ -1667,10 +1667,11 @@ class ContactSheetDialog(QDialog):
             tr("Print Note"),
             tr("Erase Frame Marks"),
         ]
+        count = len(self._batch_selected)
         choice, ok = QInputDialog.getItem(
             self,
             tr("Batch Action"),
-            tr("Apply to {count} selected frame(s):", count=len(self._batch_selected)),
+            tr("Apply to {count} selected {frame_word}:", count=count, frame_word=plural(count, "frame")),
             choices,
             0,
             False,
