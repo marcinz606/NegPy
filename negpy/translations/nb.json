@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "Roter retningen på beskjæringshjelpen",
   "Rotate the guide orientation (spiral, triangles)": "Roter retningen på hjelpen (spiral, trekanter)",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "Roter: drei hvert bilde i rullen, mot eller med klokken.",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "Roter: drei bildene som Autoroter ikke er sikker på.",
   "Rotated {total} {frame_word}": "Roterte {total} {frame_word}",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "Roterer alle fargetoner, for et lys som gjør gult oransje eller grønt olivenfarget; behold 0 for hvitt lys.",
   "Rotation": "Rotasjon",

@@ -133,6 +133,7 @@ class NewRollDialog(MetadataFields, QDialog):
             row.setContentsMargins(width + THEME.space_md, 0, 0, 0)
 
         self._show_settings(plan.settings)
+        self._set_rotate_tooltip(self.auto_orient_btn.isChecked())
         for widget in (self.name_edit, self.next_name_btn, self.folder_edit, self.browse_btn, self.source_btn, self.half_frame_btn):
             widget.setEnabled(not started)
         self._connect_signals()
@@ -270,8 +271,6 @@ class NewRollDialog(MetadataFields, QDialog):
             tr("Rotate: turn every frame of the roll, counter-clockwise or clockwise."),
             data=(0, 1, 2, 3),
         )
-        self.rotate_btn.set_choice_tooltip(1, tr("Rotate 90° counter-clockwise."))
-        self.rotate_btn.set_choice_tooltip(3, tr("Rotate 90° clockwise."))
         self.flip_h_btn = labeled_toggle(
             "np.flip-horizontal", tr("Flip Horizontal"), False, tr("Flip every frame left to right, for film scanned from the wrong side.")
         )
@@ -288,6 +287,14 @@ class NewRollDialog(MetadataFields, QDialog):
         row.addWidget(self.flip_h_btn, 1)
         row.addWidget(self.flip_v_btn, 1)
         return self._column(field_row(tr("Rotate"), self.rotate_btn), field_row(tr("Flip"), flips), field_row("", self.auto_orient_btn))
+
+    def _set_rotate_tooltip(self, auto_orient: bool) -> None:
+        """Under Auto Orient, the 90° choices drop their own tips, which would hide what Rotate then does."""
+        self.rotate_btn.set_choice_tooltip(1, "" if auto_orient else tr("Rotate 90° counter-clockwise."))
+        self.rotate_btn.set_choice_tooltip(3, "" if auto_orient else tr("Rotate 90° clockwise."))
+        every = tr("Rotate: turn every frame of the roll, counter-clockwise or clockwise.")
+        unsure = tr("Rotate: turn the photos that Auto Orient is not sure about.")
+        self.rotate_btn.setToolTip(wrap_tooltip(unsure if auto_orient else every))
 
     def _build_look(self) -> QVBoxLayout:
         self.auto_crop_btn = labeled_toggle(
@@ -346,6 +353,7 @@ class NewRollDialog(MetadataFields, QDialog):
         self.film_btn.currentChanged.connect(lambda _i: self._sync_light())
         self.source_btn.currentChanged.connect(lambda _i: self._sync_light())
         self.source_btn.currentChanged.connect(lambda _i: self._sync_next_steps())
+        self.auto_orient_btn.toggled.connect(self._set_rotate_tooltip)
         self.auto_orient_btn.clicked.connect(lambda on: on and self._get_orient_model())
         self.auto_crop_btn.toggled.connect(self.square_btn.setEnabled)
         self.look_combo.currentIndexChanged.connect(lambda _i: self.look_hint.setVisible(False))

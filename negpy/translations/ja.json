@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "トリミングガイドの方向を回転する",
   "Rotate the guide orientation (spiral, triangles)": "ガイドの方向を回転します (スパイラル、三角形)",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "回転：ロールのすべてのフレームを反時計回りまたは時計回りに回します。",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "回転：自動向き補正が判断できない写真を回します。",
   "Rotated {total} {frame_word}": "{total} {frame_word} 回転しました",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "すべての色相を回転させ、黄色がオレンジに、緑がオリーブ色になる光源に使います。白色光では 0 のままにします。",
   "Rotation": "回転",

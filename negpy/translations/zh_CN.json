@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "旋转裁切参考线方向",
   "Rotate the guide orientation (spiral, triangles)": "旋转参考线方向，如螺旋和三角形",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "旋转：逆时针或顺时针转动胶卷的每一帧。",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "旋转：转动自动转正无法确定的照片。",
   "Rotated {total} {frame_word}": "已旋转 {total} {frame_word}",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "旋转所有色相，用于让黄色偏橙、绿色偏橄榄色的光源；白光下保持 0。",
   "Rotation": "旋转",

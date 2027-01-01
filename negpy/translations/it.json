@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "Ruota l'orientamento della guida di ritaglio",
   "Rotate the guide orientation (spiral, triangles)": "Ruota l'orientamento della guida (spirale, triangoli)",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "Ruota: gira ogni fotogramma del rullino, in senso antiorario o orario.",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "Ruota: gira le foto di cui Orientamento automatico non è sicuro.",
   "Rotated {total} {frame_word}": "{total} {frame_word} ruotati",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "Ruota tutte le tinte, per una luce che rende arancioni i gialli o oliva i verdi; lascia 0 per la luce bianca.",
   "Rotation": "Rotazione",

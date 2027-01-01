@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "Ausrichtung der Zuschnitthilfe drehen",
   "Rotate the guide orientation (spiral, triangles)": "Die Ausrichtung der Hilfslinien drehen (Spirale, Dreiecke)",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "Drehen: jedes Bild der Rolle gegen den oder im Uhrzeigersinn drehen.",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "Drehen: dreht die Fotos, bei denen Auto-Aufrichten nicht sicher ist.",
   "Rotated {total} {frame_word}": "{total} {frame_word} gedreht",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "Dreht alle Farbtöne, für ein Licht, das Gelb orange oder Grün oliv färbt. Behalte 0 für weißes Licht.",
   "Rotation": "Drehung",

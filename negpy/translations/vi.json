@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "Xoay hướng đường lưới cắt",
   "Rotate the guide orientation (spiral, triangles)": "Xoay hướng đường lưới (xoắn ốc, tam giác)",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "Xoay: xoay mọi khung của cuộn, ngược hoặc theo chiều kim đồng hồ.",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "Xoay: xoay những ảnh mà Tự xoay chiều không chắc chắn.",
   "Rotated {total} {frame_word}": "Đã xoay {total} {frame_word}",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "Xoay mọi sắc màu, cho nguồn sáng làm màu vàng thành cam hoặc màu lục thành ô liu; để 0 với ánh sáng trắng.",
   "Rotation": "Xoay",

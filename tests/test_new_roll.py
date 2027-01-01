@@ -315,6 +315,15 @@ def test_auto_orient_gets_its_model_or_goes_off(qapp, repo, tmp_path, monkeypatc
     assert bool(dlg.result()) is downloads
 
 
+def test_the_rotate_tooltip_follows_auto_orient(qapp, repo, tmp_path):
+    dlg = _dialog(repo, str(tmp_path), NewRollPlan(NewRollSettings(auto_orient=True)))
+    for on in (True, False, True):
+        dlg.auto_orient_btn.setChecked(on)
+        assert ("not sure about" in dlg.rotate_btn.toolTip()) is on
+        assert ("every frame" in dlg.rotate_btn.toolTip()) is not on
+        assert any(dlg.rotate_btn._tips) is not on
+
+
 def test_start_waits_for_a_real_folder_and_a_free_name(qapp, repo, tmp_path):
     (tmp_path / "Roll001").mkdir()
     (tmp_path / "Roll001" / "a.tif").touch()

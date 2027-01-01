@@ -2763,6 +2763,7 @@
   "Rotate crop guide orientation": "자르기 가이드 방향 회전",
   "Rotate the guide orientation (spiral, triangles)": "가이드 방향 회전(나선형, 삼각형)",
   "Rotate: turn every frame of the roll, counter-clockwise or clockwise.": "회전: 롤의 모든 프레임을 시계 반대 방향이나 시계 방향으로 돌립니다.",
+  "Rotate: turn the photos that Auto Orient is not sure about.": "회전: 자동 방향 맞춤이 확신하지 못하는 사진을 돌립니다.",
   "Rotated {total} {frame_word}": "회전됨 {total} {frame_word}",
   "Rotates all hues, for a light that turns yellows orange or greens olive; keep 0 for white light.": "모든 색조를 회전합니다. 노랑이 주황으로, 초록이 올리브색으로 보이는 광원에 쓰고, 백색광에서는 0으로 두세요.",
   "Rotation": "회전",
