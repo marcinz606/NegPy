@@ -45,9 +45,12 @@ from negpy.services.export.contact_sheet_marks import (
     GREASE_COLORS,
     FrameAnnotation,
     FrameMark,
+    PaperMark,
     grease_rgb,
     hit_test_annotation,
+    hit_test_paper_marks,
     paint_frame_annotation,
+    paper_mark_norm_bounds,
     target_norm_bounds,
 )
 from negpy.services.export.contact_sheet_layout import (
@@ -171,6 +174,10 @@ class SheetCanvas(QWidget):
     frame_crop_drawn = pyqtSignal(int, tuple)
     frame_stroke_drawn = pyqtSignal(int, tuple)
     frame_cleared = pyqtSignal(int)
+    paper_marked = pyqtSignal(float, float)
+    paper_stroke_drawn = pyqtSignal(tuple)
+    paper_mark_deleted = pyqtSignal(int)
+    paper_mark_moved = pyqtSignal(int, float, float)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -188,6 +195,15 @@ class SheetCanvas(QWidget):
         self._frames: list[tuple[int, QRectF]] = []
         self._left_out: set[int] = set()
         self._picking = False
+        self._batch_mode = False
+        self._batch_selected: set[int] = set()
+        self._paper_mode = False
+        self._paper_tool: Optional[str] = None
+        self._paper_marks_list: list[PaperMark] = []
+        self._paper_page = 0
+        self._paper_stroke_drag: Optional[list[QPointF]] = None
+        self._paper_move_drag: Optional[tuple[int, QPointF, QPointF]] = None
+        self._hover_paper_idx: Optional[int] = None
         self._mark_tool: Optional[str] = None
         self._mark_color = "red"
         self._annotations_map: dict[int, FrameAnnotation] = {}
@@ -208,13 +224,39 @@ class SheetCanvas(QWidget):
         self._image = image
         self.update()
 
-    def set_frames(self, frames: list[tuple[int, QRectF]], left_out: set[int], picking: bool) -> None:
+    def set_frames(
+        self,
+        frames: list[tuple[int, QRectF]],
+        left_out: set[int],
+        picking: bool,
+        batch_mode: bool = False,
+        batch_selected: Optional[set[int]] = None,
+    ) -> None:
         """`frames` are (frame index, window in paper mm)."""
         self._frames = frames
         self._left_out = set(left_out)
         self._picking = picking
+        self._batch_mode = batch_mode
+        self._batch_selected = set(batch_selected or ())
         if not self._interactive():
             self._hover = None
+        self.update()
+
+    def set_paper_marking(
+        self,
+        enabled: bool,
+        page: int,
+        paper_marks: Sequence[PaperMark],
+        tool: Optional[str] = None,
+    ) -> None:
+        """Configure blank-paper marking mode, active paper tool, and current page marks."""
+        self._paper_mode = enabled
+        self._paper_tool = tool
+        self._paper_page = page
+        self._paper_marks_list = list(paper_marks)
+        self._paper_stroke_drag = None
+        self._paper_move_drag = None
+        self._hover_paper_idx = None
         self.update()
 
     def set_marking(self, tool: Optional[str], color: str) -> None:
@@ -251,7 +293,7 @@ class SheetCanvas(QWidget):
         self.update()
 
     def _interactive(self) -> bool:
-        return self._picking or self._mark_tool is not None or self._mini_mode
+        return self._picking or self._batch_mode or self._mark_tool is not None or self._mini_mode
 
     def dragging(self) -> bool:
         return self._drag is not None
@@ -333,6 +375,22 @@ class SheetCanvas(QWidget):
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.setPen(QPen(QColor(THEME.text_hint), 1.5))
                     painter.drawRect(r)
+        elif self._batch_mode:
+            for index, rect_mm in self._frames:
+                r = self._frame_rect(rect_mm)
+                if index in self._left_out:
+                    painter.fillRect(r, with_alpha(THEME.mark_shadow, 170))
+                    draw_mark_badge(painter, r, check=False)
+                if index in self._batch_selected:
+                    painter.fillRect(r, QColor(80, 165, 255, 65))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(80, 165, 255), 2.5))
+                    painter.drawRect(r)
+                    draw_mark_badge(painter, r, check=True)
+                elif index == self._hover:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(THEME.text_hint), 2))
+                    painter.drawRect(r)
         elif self._picking:
             for index, rect_mm in self._frames:
                 rect = self._frame_rect(rect_mm)
@@ -396,6 +454,49 @@ class SheetCanvas(QWidget):
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.setPen(QPen(pencil, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
                     painter.drawPath(path)
+        if self._paper_mode or (self._paper_tool in ("move", "erase_mark") and self._paper_marks_list):
+            r_c, g_c, b_c = grease_rgb(self._mark_color)
+            pencil = QColor(r_c, g_c, b_c)
+            if self._paper_stroke_drag is not None and len(self._paper_stroke_drag) >= 2:
+                path = QPainterPath(self._paper_stroke_drag[0])
+                for pt in self._paper_stroke_drag[1:]:
+                    path.lineTo(pt)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(pencil, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.drawPath(path)
+            if self._paper_move_drag is not None:
+                pm_idx, p0, p1 = self._paper_move_drag
+                if 0 <= pm_idx < len(self._paper_marks_list):
+                    nx0, ny0, nx1, ny1 = paper_mark_norm_bounds(self._paper_marks_list[pm_idx])
+                    sr = self.sheet_rect()
+                    pr = QRectF(
+                        sr.left() + nx0 * sr.width() + (p1.x() - p0.x()),
+                        sr.top() + ny0 * sr.height() + (p1.y() - p0.y()),
+                        (nx1 - nx0) * sr.width(),
+                        (ny1 - ny0) * sr.height(),
+                    )
+                    painter.setBrush(QColor(255, 255, 255, 28))
+                    painter.setPen(QPen(QColor(THEME.text_primary), 2))
+                    painter.drawRect(pr)
+            elif self._hover_paper_idx is not None and 0 <= self._hover_paper_idx < len(self._paper_marks_list):
+                nx0, ny0, nx1, ny1 = paper_mark_norm_bounds(self._paper_marks_list[self._hover_paper_idx])
+                sr = self.sheet_rect()
+                pr = QRectF(
+                    sr.left() + nx0 * sr.width(),
+                    sr.top() + ny0 * sr.height(),
+                    (nx1 - nx0) * sr.width(),
+                    (ny1 - ny0) * sr.height(),
+                )
+                is_erase = self._paper_tool == "erase_mark"
+                painter.setBrush(QColor(255, 86, 70, 42) if is_erase else QColor(255, 255, 255, 28))
+                painter.setPen(
+                    QPen(
+                        QColor(255, 86, 70) if is_erase else QColor(THEME.text_primary),
+                        2,
+                        Qt.PenStyle.DashLine if is_erase else Qt.PenStyle.SolidLine,
+                    )
+                )
+                painter.drawRect(pr)
         if not self._mini_mode:
             corners, edges = self._handles()
             draw_resize_handles(painter, corners, edges)
@@ -457,10 +558,52 @@ class SheetCanvas(QWidget):
             self.frame_clicked.emit(frame)
             event.accept()
             return
+        sr = self.sheet_rect()
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and sr.contains(event.position())
+            and (self._paper_mode or (frame is None and self._paper_tool in ("move", "erase_mark")))
+        ):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            nx = (event.position().x() - sr.left()) / max(1.0, sr.width())
+            ny = (event.position().y() - sr.top()) / max(1.0, sr.height())
+            if self._paper_tool == "move":
+                pm_idx = hit_test_paper_marks(self._paper_marks_list, self._paper_page, nx, ny)
+                if pm_idx is not None:
+                    self._paper_move_drag = (pm_idx, event.position(), event.position())
+                    self.update()
+                    event.accept()
+                    return
+            elif self._paper_tool == "erase_mark":
+                pm_idx = hit_test_paper_marks(self._paper_marks_list, self._paper_page, nx, ny)
+                if pm_idx is not None:
+                    self.paper_mark_deleted.emit(pm_idx)
+                    self._hover_paper_idx = None
+                    self.update()
+                    event.accept()
+                    return
+            if self._paper_mode and self._any_frame_at(event.position()) is None:
+                if self._paper_tool == "freehand":
+                    self._paper_stroke_drag = [event.position()]
+                    self.update()
+                elif self._paper_tool is not None and self._paper_tool not in ("move", "erase_mark", "erase"):
+                    self.paper_marked.emit(nx, ny)
+                event.accept()
+                return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position()
+        if self._paper_move_drag is not None:
+            pm_idx, p0, _ = self._paper_move_drag
+            self._paper_move_drag = (pm_idx, p0, pos)
+            self.update()
+            return
+        if self._paper_stroke_drag is not None:
+            if not self._paper_stroke_drag or (pos - self._paper_stroke_drag[-1]).manhattanLength() >= 2.0:
+                self._paper_stroke_drag.append(pos)
+                self.update()
+            return
         if self._move_drag is not None:
             f_idx, tgt, p0, _ = self._move_drag
             self._move_drag = (f_idx, tgt, p0, pos)
@@ -481,18 +624,32 @@ class SheetCanvas(QWidget):
             handle = self._handle_at(pos)
             frame = None if handle is not None else self._frame_at(pos)
             new_target: Optional[tuple[int, str]] = None
+            new_paper_idx: Optional[int] = None
             if frame is not None and self._mark_tool in ("move", "erase_mark"):
                 hit = self._hit_target(frame, pos)
                 if hit is not None:
                     new_target = (frame, hit)
-            if frame != self._hover or new_target != self._hover_target:
+            elif frame is None and self._paper_tool in ("move", "erase_mark") and self.sheet_rect().contains(pos):
+                sr = self.sheet_rect()
+                new_paper_idx = hit_test_paper_marks(
+                    self._paper_marks_list,
+                    self._paper_page,
+                    (pos.x() - sr.left()) / max(1.0, sr.width()),
+                    (pos.y() - sr.top()) / max(1.0, sr.height()),
+                )
+            if frame != self._hover or new_target != self._hover_target or new_paper_idx != self._hover_paper_idx:
                 self._hover = frame
                 self._hover_target = new_target
+                self._hover_paper_idx = new_paper_idx
                 self.update()
             if handle is not None:
                 self.setCursor(resize_cursor(handle))
             elif new_target is not None:
                 self.setCursor(Qt.CursorShape.OpenHandCursor if self._mark_tool == "move" else Qt.CursorShape.PointingHandCursor)
+            elif new_paper_idx is not None:
+                self.setCursor(Qt.CursorShape.OpenHandCursor if self._paper_tool == "move" else Qt.CursorShape.PointingHandCursor)
+            elif self._paper_mode and self._any_frame_at(pos) is None and self.sheet_rect().contains(pos):
+                self.setCursor(Qt.CursorShape.CrossCursor if self._paper_tool == "freehand" else Qt.CursorShape.PointingHandCursor)
             elif frame is not None:
                 if self._mark_tool in ("crop", "freehand"):
                     self.setCursor(Qt.CursorShape.CrossCursor)
@@ -531,6 +688,32 @@ class SheetCanvas(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._paper_move_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            pm_idx, p0, p1 = self._paper_move_drag
+            self._paper_move_drag = None
+            sr = self.sheet_rect()
+            if sr.width() > 0 and sr.height() > 0:
+                dx = (p1.x() - p0.x()) / sr.width()
+                dy = (p1.y() - p0.y()) / sr.height()
+                if abs(dx) >= 0.004 or abs(dy) >= 0.004:
+                    self.paper_mark_moved.emit(pm_idx, dx, dy)
+            self.update()
+            return
+        if self._paper_stroke_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            pts = self._paper_stroke_drag
+            self._paper_stroke_drag = None
+            sr = self.sheet_rect()
+            if sr.width() > 0 and sr.height() > 0 and len(pts) >= 2:
+                norm_pts = tuple(
+                    (
+                        round(max(0.0, min(1.0, (pt.x() - sr.left()) / sr.width())), 4),
+                        round(max(0.0, min(1.0, (pt.y() - sr.top()) / sr.height())), 4),
+                    )
+                    for pt in pts
+                )
+                self.paper_stroke_drawn.emit(norm_pts)
+            self.update()
+            return
         if self._move_drag is not None and event.button() == Qt.MouseButton.LeftButton:
             f_idx, tgt, p0, p1 = self._move_drag
             self._move_drag = None
@@ -938,6 +1121,9 @@ class ContactSheetDialog(QDialog):
         self._look = look_for(film_format)
         self._left_out: set[int] = {i for i, frame in enumerate(self._frames) if frame.asset.get("excluded")}
         self._annotations: dict[int, FrameAnnotation] = {}
+        self._paper_marks: list[PaperMark] = []
+        self._paper_tool: Optional[str] = None
+        self._batch_selected: set[int] = set()
         self._mark_tool: Optional[str] = None
         self._mark_color = "red"
         self._zoom_index: Optional[int] = None
@@ -967,6 +1153,10 @@ class ContactSheetDialog(QDialog):
         self.canvas.frame_crop_drawn.connect(self._on_frame_crop_drawn)
         self.canvas.frame_stroke_drawn.connect(self._on_frame_stroke_drawn)
         self.canvas.frame_cleared.connect(self._on_frame_cleared)
+        self.canvas.paper_marked.connect(self._on_paper_marked)
+        self.canvas.paper_stroke_drawn.connect(self._on_paper_stroke_drawn)
+        self.canvas.paper_mark_deleted.connect(self._on_paper_mark_deleted)
+        self.canvas.paper_mark_moved.connect(self._on_paper_mark_moved)
         left.addWidget(self.canvas, 1)
         nav = QHBoxLayout()
         nav.addStretch()
@@ -1047,6 +1237,7 @@ class ContactSheetDialog(QDialog):
 
     def _build_controls(self, settings: ContactSheetSettings) -> QWidget:
         panel = QWidget()
+        self._controls_panel = panel
         panel.setFixedWidth(340)
         col = QVBoxLayout(panel)
         col.setContentsMargins(0, 0, 0, 0)
@@ -1147,13 +1338,35 @@ class ContactSheetDialog(QDialog):
         self._zoom_header.setVisible(False)
         col.addWidget(self._zoom_header)
 
+        self.batch_btn = tool_toggle(
+            "ph.selection-plus",
+            tr("Batch select: Pick / Mark several frames at once"),
+            tr("Select multiple frames on the sheet, then reject them or apply a marking to all of them at once."),
+        )
+        self.batch_btn.toggled.connect(self._on_batch_toggled)
+        col.addWidget(self.batch_btn)
+
+        self._batch_bar = QWidget()
+        batch_row = QHBoxLayout(self._batch_bar)
+        batch_row.setContentsMargins(0, 0, 0, 0)
+        batch_row.setSpacing(THEME.space_sm)
+        self._batch_apply_btn = QPushButton(tr("Apply to Selected (0)"))
+        self._batch_apply_btn.clicked.connect(self._apply_batch)
+        self._batch_clear_btn = QPushButton(tr("Clear"))
+        self._batch_clear_btn.clicked.connect(self._clear_batch)
+        batch_row.addWidget(self._batch_apply_btn, 1)
+        batch_row.addWidget(self._batch_clear_btn)
+        self._batch_bar.setVisible(False)
+        col.addWidget(self._batch_bar)
+
         self.pick_btn = tool_toggle(
             "ph.x-circle",
             tr("Pick Frames"),
             tr("Show every frame, and click one to leave it out or put it back."),
         )
         self.pick_btn.toggled.connect(self._on_pick_toggled)
-        col.addWidget(self.pick_btn)
+        # Kept off-layout: Batch select supersedes Pick Frames in the UI while preserving internal pick state.
+        self.pick_btn.setVisible(False)
 
         self.mark_tool_btn = StepCombo.of(
             [tr(label) for _kind, label in _MARK_TOOLS],
@@ -1189,6 +1402,43 @@ class ContactSheetDialog(QDialog):
         color_row.addStretch()
         col.addLayout(field_row(tr("Pencil"), color_widget))
         self._refresh_color_buttons()
+
+        paper_row = QHBoxLayout()
+        paper_row.setContentsMargins(0, 0, 0, 0)
+        paper_row.setSpacing(THEME.space_sm)
+
+        self.paper_notes_btn = tool_toggle(
+            "ph.note-pencil",
+            tr("Paper Notes/Marks"),
+            tr("Add grease-pencil notes or markings on the blank paper space outside the picture area."),
+        )
+        self.paper_notes_btn.toggled.connect(self._on_paper_notes_toggled)
+        paper_row.addWidget(self.paper_notes_btn, 1, Qt.AlignmentFlag.AlignTop)
+
+        self._paper_controls_widget = QWidget()
+        paper_col = QVBoxLayout(self._paper_controls_widget)
+        paper_col.setContentsMargins(0, 0, 0, 0)
+        paper_col.setSpacing(THEME.space_sm)
+
+        self.paper_mark_tool_btn = StepCombo.of(
+            [tr(label) for _kind, label in _MARK_TOOLS],
+            tr("Choose a marking or note to place on the blank paper area."),
+        )
+        self.paper_mark_tool_btn.currentIndexChanged.connect(self._on_paper_mark_tool_changed)
+        paper_col.addLayout(field_row(tr("Mark"), self.paper_mark_tool_btn))
+
+        self.paper_mark_edit_btn = StepCombo.of(
+            [tr(label) for _kind, label in _MARK_EDIT_TOOLS],
+            tr("Move or remove markings on the blank paper area"),
+        )
+        self.paper_mark_edit_btn.currentIndexChanged.connect(self._on_paper_mark_edit_changed)
+        self.clear_paper_marks_btn = icon_button("ph.eraser", tr("Clear all markings from the blank paper area"))
+        self.clear_paper_marks_btn.clicked.connect(self._on_clear_paper_marks)
+        paper_col.addLayout(field_row(tr("Mark tools/options"), self.paper_mark_edit_btn, self.clear_paper_marks_btn))
+
+        self._paper_controls_widget.setVisible(False)
+        paper_row.addWidget(self._paper_controls_widget, 2)
+        col.addLayout(paper_row)
 
         self._sheet_bottom_controls = QWidget()
         bot_col = QVBoxLayout(self._sheet_bottom_controls)
@@ -1370,19 +1620,245 @@ class ContactSheetDialog(QDialog):
         self._schedule_render()
 
     def _on_frame_clicked(self, index: int) -> None:
+        if self.batch_btn.isChecked() and self._zoom_index is None:
+            self._batch_selected ^= {index}
+            self._update_batch_ui()
+            self._schedule_render()
+            return
         self._left_out ^= {index}
         self._schedule_render()
 
+    def _update_batch_ui(self) -> None:
+        count = len(self._batch_selected)
+        self._batch_apply_btn.setText(tr("Apply to Selected ({count})", count=count))
+        self._batch_apply_btn.setEnabled(count > 0)
+        self._batch_clear_btn.setEnabled(count > 0)
+
+    def _on_batch_toggled(self, checked: bool) -> None:
+        self._batch_bar.setVisible(checked)
+        if checked:
+            for btn in (self.pick_btn, self.paper_notes_btn):
+                if btn.isChecked():
+                    btn.blockSignals(True)
+                    btn.setChecked(False)
+                    btn.blockSignals(False)
+            self._reset_mark_tools()
+        else:
+            self._batch_selected.clear()
+        self._update_batch_ui()
+        self._schedule_render()
+
+    def _clear_batch(self) -> None:
+        if self._batch_selected:
+            self._batch_selected.clear()
+            self._update_batch_ui()
+            self._schedule_render()
+
+    def _apply_batch(self) -> None:
+        if not self._batch_selected:
+            return
+        choices = [
+            tr("Reject / Restore (Pick Frames)"),
+            tr("Circle"),
+            tr("Crop Box"),
+            tr("Cross (X)"),
+            tr("Check"),
+            tr("Star"),
+            tr("Print Note"),
+            tr("Erase Frame Marks"),
+        ]
+        choice, ok = QInputDialog.getItem(
+            self,
+            tr("Batch Action"),
+            tr("Apply to {count} selected frame(s):", count=len(self._batch_selected)),
+            choices,
+            0,
+            False,
+        )
+        if not ok or not choice:
+            return
+        action_idx = choices.index(choice)
+        targets = sorted(self._batch_selected)
+        if action_idx == 0:
+            for idx in targets:
+                self._left_out ^= {idx}
+        elif action_idx == 6:
+            text, text_ok = QInputDialog.getText(
+                self,
+                tr("Print Note"),
+                tr("Darkroom note for selected frames (leave empty to clear):"),
+            )
+            if not text_ok:
+                return
+            for idx in targets:
+                ann = self._annotations.get(idx, FrameAnnotation())
+                self._annotations[idx] = replace(ann, note=text.strip(), note_color=self._mark_color)
+                if self._annotations[idx].is_empty():
+                    self._annotations.pop(idx, None)
+        elif action_idx == 7:
+            for idx in targets:
+                self._annotations.pop(idx, None)
+        else:
+            kind_map = {1: "circle", 2: "crop", 3: "cross", 4: "check", 5: "star"}
+            kind = kind_map[action_idx]
+            for idx in targets:
+                ann = self._annotations.get(idx, FrameAnnotation())
+                if not any(m.kind == kind for m in ann.marks):
+                    mark_obj = FrameMark(
+                        kind=kind,
+                        color=self._mark_color,
+                        rect=DEFAULT_CROP_RECT if kind == "crop" else None,
+                    )
+                    self._annotations[idx] = replace(ann, marks=(*ann.marks, mark_obj))
+        self.canvas.set_annotations(self._annotations)
+        self._batch_selected.clear()
+        self.batch_btn.setChecked(False)
+        self._schedule_render()
+
+    def _reset_mark_tools(self) -> None:
+        self.mark_tool_btn.blockSignals(True)
+        self.mark_tool_btn.setCurrentIndex(0)
+        self.mark_tool_btn.blockSignals(False)
+        self.mark_edit_btn.blockSignals(True)
+        self.mark_edit_btn.setCurrentIndex(0)
+        self.mark_edit_btn.blockSignals(False)
+        self._mark_tool = None
+        self.canvas.set_marking(None, self._mark_color)
+
+    def _reset_paper_tools(self) -> None:
+        self.paper_mark_tool_btn.blockSignals(True)
+        self.paper_mark_tool_btn.setCurrentIndex(0)
+        self.paper_mark_tool_btn.blockSignals(False)
+        self.paper_mark_edit_btn.blockSignals(True)
+        self.paper_mark_edit_btn.setCurrentIndex(0)
+        self.paper_mark_edit_btn.blockSignals(False)
+        self._paper_tool = None
+
+    def _refresh_paper_controls(self) -> None:
+        show = self._zoom_index is None and (self.paper_notes_btn.isChecked() or bool(self._paper_marks))
+        self._paper_controls_widget.setVisible(show)
+        self._controls_panel.setFixedWidth(580 if show else 340)
+
+    def _on_paper_notes_toggled(self, checked: bool) -> None:
+        if checked:
+            for btn in (self.pick_btn, self.batch_btn):
+                if btn.isChecked():
+                    btn.blockSignals(True)
+                    btn.setChecked(False)
+                    btn.blockSignals(False)
+            self._batch_bar.setVisible(False)
+            self._batch_selected.clear()
+            self._reset_mark_tools()
+            if self._paper_tool is None:
+                # Default to Print Note when Paper Notes/Marks is first toggled on.
+                self.paper_mark_tool_btn.blockSignals(True)
+                self.paper_mark_tool_btn.setCurrentIndex(len(_MARK_TOOLS) - 1)
+                self.paper_mark_tool_btn.blockSignals(False)
+                self._paper_tool = "note"
+        else:
+            self._reset_paper_tools()
+        self._refresh_paper_controls()
+        self._schedule_render()
+
+    def _on_paper_mark_tool_changed(self, index: int) -> None:
+        tool = _MARK_TOOLS[index][0] if 0 <= index < len(_MARK_TOOLS) else None
+        if tool is not None:
+            self.paper_mark_edit_btn.blockSignals(True)
+            self.paper_mark_edit_btn.setCurrentIndex(0)
+            self.paper_mark_edit_btn.blockSignals(False)
+            self._reset_mark_tools()
+            if not self.paper_notes_btn.isChecked():
+                self.paper_notes_btn.blockSignals(True)
+                self.paper_notes_btn.setChecked(True)
+                self.paper_notes_btn.blockSignals(False)
+        self._paper_tool = tool
+        self._refresh_paper_controls()
+        self._schedule_render()
+
+    def _on_paper_mark_edit_changed(self, index: int) -> None:
+        tool = _MARK_EDIT_TOOLS[index][0] if 0 <= index < len(_MARK_EDIT_TOOLS) else None
+        if tool == "erase":
+            self._on_clear_paper_marks()
+            self.paper_mark_edit_btn.blockSignals(True)
+            self.paper_mark_edit_btn.setCurrentIndex(0)
+            self.paper_mark_edit_btn.blockSignals(False)
+            self._paper_tool = None
+            self._refresh_paper_controls()
+            self._schedule_render()
+            return
+        if tool is not None:
+            self.paper_mark_tool_btn.blockSignals(True)
+            self.paper_mark_tool_btn.setCurrentIndex(0)
+            self.paper_mark_tool_btn.blockSignals(False)
+            self._reset_mark_tools()
+        self._paper_tool = tool
+        self._refresh_paper_controls()
+        self._schedule_render()
+
+    def _on_clear_paper_marks(self) -> None:
+        if self._paper_marks:
+            self._paper_marks.clear()
+        self._refresh_paper_controls()
+        self._schedule_render()
+
+    def _on_paper_marked(self, nx: float, ny: float) -> None:
+        tool = self._paper_tool if self._paper_tool in ("circle", "crop", "cross", "check", "star", "note") else "note"
+        if tool == "note":
+            text, ok = QInputDialog.getText(
+                self,
+                tr("Paper Note"),
+                tr("Darkroom note for blank paper area:"),
+            )
+            if not ok or not text.strip():
+                return
+            self._paper_marks.append(
+                PaperMark(page=self._page, kind="note", color=self._mark_color, pos=(round(nx, 4), round(ny, 4)), note=text.strip())
+            )
+        else:
+            self._paper_marks.append(PaperMark(page=self._page, kind=tool, color=self._mark_color, pos=(round(nx, 4), round(ny, 4))))
+        self._refresh_paper_controls()
+        self._schedule_render()
+
+    def _on_paper_stroke_drawn(self, pts: tuple[tuple[float, float], ...]) -> None:
+        self._paper_marks.append(PaperMark(page=self._page, kind="freehand", color=self._mark_color, strokes=(pts,)))
+        self._refresh_paper_controls()
+        self._schedule_render()
+
+    def _on_paper_mark_deleted(self, idx: int) -> None:
+        if 0 <= idx < len(self._paper_marks):
+            self._paper_marks.pop(idx)
+            self._refresh_paper_controls()
+            self._schedule_render()
+
+    def _on_paper_mark_moved(self, idx: int, dx: float, dy: float) -> None:
+        if not 0 <= idx < len(self._paper_marks):
+            return
+        pm = self._paper_marks[idx]
+        if pm.kind == "freehand":
+            moved_strokes = tuple(
+                tuple((round(max(0.0, min(1.0, px + dx)), 4), round(max(0.0, min(1.0, py + dy)), 4)) for px, py in stroke)
+                for stroke in pm.strokes
+            )
+            self._paper_marks[idx] = replace(pm, strokes=moved_strokes)
+        else:
+            px, py = pm.pos
+            self._paper_marks[idx] = replace(pm, pos=(round(max(0.02, min(0.98, px + dx)), 4), round(max(0.02, min(0.98, py + dy)), 4)))
+        self._schedule_render()
+
     def _on_pick_toggled(self, checked: bool) -> None:
-        if checked and self._mark_tool is not None:
-            self.mark_tool_btn.blockSignals(True)
-            self.mark_tool_btn.setCurrentIndex(0)
-            self.mark_tool_btn.blockSignals(False)
-            self.mark_edit_btn.blockSignals(True)
-            self.mark_edit_btn.setCurrentIndex(0)
-            self.mark_edit_btn.blockSignals(False)
-            self._mark_tool = None
-            self.canvas.set_marking(None, self._mark_color)
+        if checked:
+            if self.batch_btn.isChecked():
+                self.batch_btn.blockSignals(True)
+                self.batch_btn.setChecked(False)
+                self.batch_btn.blockSignals(False)
+                self._batch_bar.setVisible(False)
+                self._batch_selected.clear()
+            if self.paper_notes_btn.isChecked():
+                self.paper_notes_btn.blockSignals(True)
+                self.paper_notes_btn.setChecked(False)
+                self.paper_notes_btn.blockSignals(False)
+            if self._mark_tool is not None:
+                self._reset_mark_tools()
         self._schedule_render()
 
     def _on_mark_tool_changed(self, index: int) -> None:
@@ -1391,6 +1867,18 @@ class ContactSheetDialog(QDialog):
             self.mark_edit_btn.blockSignals(True)
             self.mark_edit_btn.setCurrentIndex(0)
             self.mark_edit_btn.blockSignals(False)
+            self._reset_paper_tools()
+            if self.paper_notes_btn.isChecked():
+                self.paper_notes_btn.blockSignals(True)
+                self.paper_notes_btn.setChecked(False)
+                self.paper_notes_btn.blockSignals(False)
+            self._refresh_paper_controls()
+            if self.batch_btn.isChecked():
+                self.batch_btn.blockSignals(True)
+                self.batch_btn.setChecked(False)
+                self.batch_btn.blockSignals(False)
+                self._batch_bar.setVisible(False)
+                self._batch_selected.clear()
         self._mark_tool = tool
         if self._mark_tool is not None and self.pick_btn.isChecked():
             self.pick_btn.blockSignals(True)
@@ -1407,6 +1895,17 @@ class ContactSheetDialog(QDialog):
             self.mark_tool_btn.blockSignals(True)
             self.mark_tool_btn.setCurrentIndex(0)
             self.mark_tool_btn.blockSignals(False)
+            self._reset_paper_tools()
+            if self.batch_btn.isChecked():
+                self.batch_btn.blockSignals(True)
+                self.batch_btn.setChecked(False)
+                self.batch_btn.blockSignals(False)
+                self._batch_bar.setVisible(False)
+                self._batch_selected.clear()
+            if self.paper_notes_btn.isChecked():
+                self.paper_notes_btn.blockSignals(True)
+                self.paper_notes_btn.setChecked(False)
+                self.paper_notes_btn.blockSignals(False)
         self._mark_tool = tool
         if self._mark_tool is not None and self.pick_btn.isChecked():
             self.pick_btn.blockSignals(True)
@@ -1539,13 +2038,15 @@ class ContactSheetDialog(QDialog):
             self._schedule_render()
 
     def _on_clear_all_marks(self) -> None:
-        if self._annotations:
+        if self._annotations or self._paper_marks:
             self._annotations.clear()
+            self._paper_marks.clear()
             self.canvas.set_annotations(self._annotations)
+            self._refresh_paper_controls()
             self._schedule_render()
 
     def _shown(self) -> list[int]:
-        if self.pick_btn.isChecked():
+        if self.pick_btn.isChecked() or self.batch_btn.isChecked():
             return list(self._display)
         return [i for i in self._display if i not in self._left_out]
 
@@ -1675,13 +2176,26 @@ class ContactSheetDialog(QDialog):
             draft=True,
             numbers=shown,
             annotations=annotations if any(annotations) else None,
+            paper_marks=self._paper_marks or None,
         )
         sheet = np.ascontiguousarray(sheet)
         image = QImage(sheet.data, sheet.shape[1], sheet.shape[0], sheet.strides[0], QImage.Format.Format_RGB888).copy()
         image.setDevicePixelRatio(dpr)
         self.canvas.set_image(image)
         windows = self._frame_windows(plan, shown)
-        self.canvas.set_frames(windows, self._left_out, self.pick_btn.isChecked())
+        self.canvas.set_frames(
+            windows,
+            self._left_out,
+            self.pick_btn.isChecked(),
+            batch_mode=self.batch_btn.isChecked(),
+            batch_selected=self._batch_selected,
+        )
+        self.canvas.set_paper_marking(
+            self.paper_notes_btn.isChecked(),
+            self._page,
+            self._paper_marks,
+            tool=self._paper_tool,
+        )
         if self._zoom_index is not None:
             self._mini_canvas.set_paper(*self._paper)
             self._mini_canvas.set_image(image)
@@ -1697,6 +2211,10 @@ class ContactSheetDialog(QDialog):
         self._sheet_top_controls.setVisible(False)
         self._sheet_bottom_controls.setVisible(False)
         self._footer_widget.setVisible(False)
+        self.batch_btn.setVisible(False)
+        self._batch_bar.setVisible(False)
+        self.paper_notes_btn.setVisible(False)
+        self._paper_controls_widget.setVisible(False)
         self._zoom_header.setVisible(True)
         self._view_stack.setCurrentIndex(1)
         self._render()
@@ -1710,6 +2228,10 @@ class ContactSheetDialog(QDialog):
         self._sheet_top_controls.setVisible(True)
         self._sheet_bottom_controls.setVisible(True)
         self._footer_widget.setVisible(True)
+        self.batch_btn.setVisible(True)
+        self._batch_bar.setVisible(self.batch_btn.isChecked())
+        self.paper_notes_btn.setVisible(True)
+        self._refresh_paper_controls()
         self._view_stack.setCurrentIndex(0)
         self._schedule_render()
 
@@ -1928,6 +2450,10 @@ class ContactSheetDialog(QDialog):
     def annotations(self) -> tuple[Optional[FrameAnnotation], ...]:
         """Grease-pencil annotations for kept frames, in sheet order."""
         return tuple(self._annotations.get(i) for i in self.numbers())
+
+    def paper_marks(self) -> tuple[PaperMark, ...]:
+        """Grease-pencil marks and notes placed on the blank paper area."""
+        return tuple(self._paper_marks)
 
     def breaks(self) -> tuple[int, ...]:
         return tuple(self._breaks(self.numbers()))

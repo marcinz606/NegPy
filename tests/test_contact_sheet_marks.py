@@ -259,3 +259,99 @@ def test_hit_test_move_and_selective_erase(qapp) -> None:
     assert dlg._annotations[0].note == ""
     assert len(dlg._annotations[0].marks) == 1
     dlg.close()
+
+
+def test_batch_select_and_paper_marks(qapp, monkeypatch) -> None:
+    _ = qapp
+    from PyQt6.QtWidgets import QInputDialog
+    from negpy.services.export.contact_sheet_marks import PaperMark, hit_test_paper_marks
+
+    frames = [
+        SheetFrame(
+            {"path": f"/r/{i}.tif", "name": f"frame_{i:02d}.tif", "hash": str(i), "excluded": False},
+            WorkspaceConfig(),
+            FrameFacts(scan_size=(3000, 2000)),
+        )
+        for i in range(6)
+    ]
+    dlg = ContactSheetDialog(
+        frames,
+        SheetFormat.FULL_FRAME,
+        "6×6",
+        ContactSheetSettings(),
+        lambda _fmt: _look(),
+        "ROLL 1",
+        "",
+    )
+
+    # Batch select is off (unchecked) by default.
+    assert not dlg.batch_btn.isChecked()
+    assert dlg._batch_bar.isHidden()
+
+    # Toggle batch select on and click frames 1 and 3.
+    dlg.batch_btn.setChecked(True)
+    assert not dlg._batch_bar.isHidden()
+    dlg._on_frame_clicked(1)
+    dlg._on_frame_clicked(3)
+    assert dlg._batch_selected == {1, 3}
+
+    # Apply "Star" to selected frames via mocked QInputDialog.getItem.
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *_args, **_kw: ("Star", True)))
+    dlg._apply_batch()
+    assert dlg._annotations[1].marks[0].kind == "star"
+    assert dlg._annotations[3].marks[0].kind == "star"
+    assert not dlg.batch_btn.isChecked()
+
+    # Batch reject (Pick Frames) on frame 0 and 2.
+    dlg.batch_btn.setChecked(True)
+    dlg._on_frame_clicked(0)
+    dlg._on_frame_clicked(2)
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *_args, **_kw: ("Reject / Restore (Pick Frames)", True)))
+    dlg._apply_batch()
+    assert {0, 2}.issubset(dlg._left_out)
+
+    # Paper notes/marks controls are hidden when inactive and empty.
+    assert dlg._paper_controls_widget.isHidden()
+
+    # Toggling Paper Notes/Marks shows its independent Mark and Mark tools/options rows.
+    dlg.paper_notes_btn.setChecked(True)
+    assert not dlg._paper_controls_widget.isHidden()
+    assert dlg._paper_tool == "note"
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *_args, **_kw: ("ROLL 1 TEST", True)))
+    dlg._on_paper_marked(0.5, 0.94)
+    dlg._on_paper_stroke_drawn(((0.1, 0.92), (0.2, 0.94)))
+    assert len(dlg.paper_marks()) == 2
+    assert hit_test_paper_marks(dlg.paper_marks(), 0, 0.5, 0.94) == 0
+
+    # Unchecking keeps controls visible because paper marks still exist.
+    dlg.paper_notes_btn.setChecked(False)
+    assert not dlg._paper_controls_widget.isHidden()
+
+    dlg._on_paper_mark_moved(0, -0.1, -0.02)
+    assert dlg.paper_marks()[0].pos == (0.4, 0.92)
+
+    geo = film_geometry(SheetFormat.FULL_FRAME, "6×6")
+    plan = plan_sheets(DEFAULT_PAPER.width, DEFAULT_PAPER.height, geo, 6, label=False)
+    tiles = _dark_tiles(6)
+    base = ContactSheetService.render_sheet(plan, 0, tiles, [0] * 6, 4.0, _look(), draft=True)
+    with_paper = ContactSheetService.render_sheet(plan, 0, tiles, [0] * 6, 4.0, _look(), draft=True, paper_marks=dlg.paper_marks())
+    assert not np.array_equal(with_paper, base)
+
+    dlg._on_paper_mark_deleted(1)
+    assert len(dlg.paper_marks()) == 1
+    assert isinstance(dlg.paper_marks()[0], PaperMark)
+
+    # On White Paper, white paper marks automatically render in black for visibility.
+    white_pm = (PaperMark(page=0, kind="note", color="white", pos=(0.5, 0.92), note="TEST"),)
+    white_base = ContactSheetService.render_sheet(plan, 0, tiles, [0] * 6, 4.0, _look(white_paper=True), draft=True)
+    white_with_note = ContactSheetService.render_sheet(
+        plan, 0, tiles, [0] * 6, 4.0, _look(white_paper=True), draft=True, paper_marks=white_pm
+    )
+    assert not np.array_equal(white_with_note, white_base)
+    diff_mask = np.any(white_with_note != white_base, axis=2)
+    assert white_with_note[diff_mask].mean() < 160
+
+    # Deleting the last paper mark while inactive hides the controls again.
+    dlg._on_paper_mark_deleted(0)
+    assert dlg._paper_controls_widget.isHidden()
+    dlg.close()

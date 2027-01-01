@@ -36,7 +36,7 @@ from negpy.services.export.print import PrintService
 from negpy.services.export.templating import render_export_filename
 from negpy.services.export.contact_sheet import ContactSheetService
 from negpy.services.export.contact_sheet_layout import MM_PER_INCH, ContactSheetSettings, best_dpi, plan_rows, plan_sheets
-from negpy.services.export.contact_sheet_marks import FrameAnnotation
+from negpy.services.export.contact_sheet_marks import FrameAnnotation, PaperMark
 from negpy.services.film_edge.geometry import SheetFormat, film_geometry
 from negpy.services.export.contact_sheet_roll import SheetFrame, SheetLook, tile_params, turns_for
 from negpy.services.export.encoders import encode_jpeg
@@ -120,6 +120,8 @@ class ContactSheetJob:
     aspects: tuple[float, ...] = ()
     # Magnum-style grease-pencil markings and notes, aligned to `frames`.
     annotations: tuple[Optional[FrameAnnotation], ...] = ()
+    # Grease-pencil marks and notes placed on the blank paper space.
+    paper_marks: tuple[PaperMark, ...] = ()
 
 
 def contact_sheet_paths(out_dir: str, count: int) -> list[str]:
@@ -637,6 +639,7 @@ class ExportWorker(QObject):
                     job.look,
                     numbers=job.numbers or None,
                     annotations=job.annotations or None,
+                    paper_marks=job.paper_marks or None,
                 )
                 del tiles
                 if self._cancel.is_set():

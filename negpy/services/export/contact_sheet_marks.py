@@ -50,6 +50,18 @@ class FrameAnnotation:
         return not self.marks and not self.note.strip()
 
 
+@dataclass(frozen=True)
+class PaperMark:
+    """Grease-pencil mark or note placed on the blank paper area in normalized [0, 1] sheet coordinates."""
+
+    page: int = 0
+    kind: str = "note"
+    color: str = "red"
+    pos: tuple[float, float] = (0.5, 0.5)
+    strokes: tuple[tuple[tuple[float, float], ...], ...] = ()
+    note: str = ""
+
+
 def mark_norm_bounds(mark: FrameMark) -> tuple[float, float, float, float]:
     """Return normalized `(x0, y0, x1, y1)` bounding box of `mark` including its offset."""
     ox, oy = mark.offset
@@ -482,3 +494,100 @@ def paint_sheet_annotations(
         if slot >= len(annotations):
             continue
         paint_frame_annotation(canvas, box, annotations[slot], slot=slot, s=s)
+
+
+def paper_mark_norm_bounds(mark: PaperMark) -> tuple[float, float, float, float]:
+    """Return normalized `(x0, y0, x1, y1)` sheet bounds for a `PaperMark`."""
+    if mark.kind == "freehand" and mark.strokes:
+        xs = [p[0] for s in mark.strokes for p in s]
+        ys = [p[1] for s in mark.strokes for p in s]
+        if xs and ys:
+            return (min(xs) - 0.02, min(ys) - 0.02, max(xs) + 0.02, max(ys) + 0.02)
+    px, py = mark.pos
+    if mark.kind == "note":
+        hw = min(0.25, max(0.06, len(mark.note.strip()) * 0.014))
+        hh = 0.032
+        return (px - hw, py - hh, px + hw, py + hh)
+    return (px - 0.06, py - 0.04, px + 0.06, py + 0.04)
+
+
+def hit_test_paper_marks(paper_marks: Sequence[PaperMark], page: int, nx: float, ny: float) -> Optional[int]:
+    """Return index into `paper_marks` for the topmost mark on `page` at normalized `(nx, ny)`."""
+    for idx in range(len(paper_marks) - 1, -1, -1):
+        pm = paper_marks[idx]
+        if pm.page != page:
+            continue
+        x0, y0, x1, y1 = paper_mark_norm_bounds(pm)
+        if x0 - 0.015 <= nx <= x1 + 0.015 and y0 - 0.015 <= ny <= y1 + 0.015:
+            return idx
+    return None
+
+
+def paint_paper_marks(
+    canvas: np.ndarray,
+    page: int,
+    s: float,
+    paper_marks: Sequence[PaperMark],
+    *,
+    white_paper: bool = False,
+) -> None:
+    """Render grease-pencil notes and marks placed on the blank paper area."""
+    h_img, w_img = canvas.shape[:2]
+    if h_img <= 0 or w_img <= 0:
+        return
+    stroke_w = max(1.6, 1.15 * s)
+    stamp_w, stamp_h = 26.0 * s, 18.0 * s
+    for idx, pm in enumerate(paper_marks):
+        if pm.page != page:
+            continue
+        effective_color = "black" if (white_paper and pm.color == "white") else pm.color
+        rgb = grease_rgb(effective_color)
+        rng = random.Random(_seed_for(9000 + page * 100, idx, pm.kind))
+        if pm.kind == "freehand":
+            _paint_freehand(canvas, (0.0, 0.0, float(w_img), float(h_img)), pm.strokes, stroke_w, rgb, rng)
+            continue
+        if pm.kind == "note":
+            text = pm.note.strip()
+            if not text:
+                continue
+            font_size = max(10, int(round(3.6 * s / EDGE_CAP_EM)))
+            font = _note_font(font_size)
+            probe = Image.new("L", (1, 1), 0)
+            tw = ImageDraw.Draw(probe).textlength(text, font=font)
+            sw = max(0, int(round(font_size * 0.03)))
+            pad_x = max(4, int(round(font_size * 0.35)))
+            pad_y = max(2, int(round(font_size * 0.2)))
+            bw = int(math.ceil(tw)) + 2 * pad_x + 2 * sw
+            bh = int(math.ceil(font_size * 1.45)) + 2 * pad_y
+            tx = int(round(pm.pos[0] * w_img - bw * 0.5))
+            ty = int(round(pm.pos[1] * h_img - bh * 0.5))
+            bx0, by0 = max(0, tx), max(0, ty)
+            bx1, by1 = min(w_img, tx + bw), min(h_img, ty + bh)
+            rw, rh = bx1 - bx0, by1 - by0
+            if rw <= 0 or rh <= 0:
+                continue
+            layer = Image.new("L", (rw, rh), 0)
+            ImageDraw.Draw(layer).text(
+                (pad_x + (tx - bx0), pad_y + (ty - by0)),
+                text,
+                font=font,
+                fill=242,
+                stroke_width=sw,
+                stroke_fill=242,
+            )
+            alpha = np.asarray(layer, dtype=np.float32) / 255.0
+            grain_rng = np.random.default_rng(_seed_for(9000 + page, idx, "pnote") & 0x7FFFFFFF)
+            grain = grain_rng.uniform(0.74, 1.0, size=alpha.shape).astype(np.float32)
+            blend(canvas[by0:by1, bx0:bx1], np.clip(alpha * grain, 0.0, 0.94), rgb)
+            continue
+        box = (pm.pos[0] * w_img - stamp_w * 0.5, pm.pos[1] * h_img - stamp_h * 0.5, stamp_w, stamp_h)
+        if pm.kind == "circle":
+            _paint_circle(canvas, box, stroke_w, rgb, rng)
+        elif pm.kind == "crop":
+            _paint_crop(canvas, box, DEFAULT_CROP_RECT, stroke_w, rgb, rng)
+        elif pm.kind == "cross":
+            _paint_cross(canvas, box, stroke_w, rgb, rng)
+        elif pm.kind == "check":
+            _paint_check(canvas, box, stroke_w, rgb, rng)
+        elif pm.kind == "star":
+            _paint_star(canvas, box, stroke_w, rgb, rng)

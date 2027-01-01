@@ -9,7 +9,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from negpy.services.export.contact_sheet_layout import STRIP_GAP, RowPlacement, SheetPlan, StripPlacement
-from negpy.services.export.contact_sheet_marks import FrameAnnotation, paint_frame_annotation, paint_sheet_annotations
+from negpy.services.export.contact_sheet_marks import (
+    FrameAnnotation,
+    PaperMark,
+    paint_frame_annotation,
+    paint_paper_marks,
+    paint_sheet_annotations,
+)
 from negpy.services.export.contact_sheet_roll import SheetLook
 from negpy.services.film_edge.edge import ascii_upper
 from negpy.services.film_edge.paint import RGB, EDGE_CAP_EM, Palette, blend, clip_box, edge_font, paint_strip, px
@@ -163,6 +169,7 @@ class ContactSheetService:
         draft: bool = False,
         numbers: Optional[Sequence[int]] = None,
         annotations: Optional[Sequence[Optional[FrameAnnotation]]] = None,
+        paper_marks: Optional[Sequence[PaperMark]] = None,
     ) -> np.ndarray:
         """uint8 sRGB sheet. `tiles` and `turns` are indexed by frame slot; a None tile prints unexposed.
         A row plan (Film Edges off) prints its tiles upright and ignores `turns`."""
@@ -180,6 +187,8 @@ class ContactSheetService:
             _draw_label(canvas, plan, page, s, look, pal)
         if annotations:
             paint_sheet_annotations(canvas, plan, page, s, annotations, pal)
+        if paper_marks:
+            paint_paper_marks(canvas, page, s, paper_marks, white_paper=look.white_paper)
         return canvas
 
     @staticmethod
