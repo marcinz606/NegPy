@@ -636,6 +636,32 @@ def test_single_capture_trim_recovers_the_channel_the_clip_guard_left_under():
         assert ch.linearity_fraction <= MAX_LINEARITY_FRACTION
 
 
+def test_single_capture_trim_restores_a_channel_dimmed_while_another_still_clipped():
+    # A Nikon D610 run: blue is half again as bright as its probe says and leaks into green, so both clip on
+    # the first shot. Green is clean after one guard step, blue only after two.
+    light, cam = FakeLight(), FakeCamera()
+    m = np.array([[3478.27, 495.0, 215.79], [381.06, 4197.99, 1328.06], [95.32, 1008.46, 3999.8]])
+    shots = []
+
+    def signal():
+        r, g, b = light.last
+        return m @ np.array([r, g, b * (1.55 if r and g else 1.0)]) * true_seconds(cam.last_shutter, SHUTTER_CANDIDATES)
+
+    def demosaic(_path):
+        shots.append(light.last)
+        return np.broadcast_to(np.clip(signal(), 0, 65535), (16, 16, 3)).copy()
+
+    def clip(_path, channel, _roi):
+        return (1.0, 1.0) if signal()[channel] > 65535 else (0.0, 0.0)
+
+    service = CalibrationService(light, cam, demosaic, source_clip=clip, sleep=lambda _s: None)
+    result = service.calibrate(Roi(0, 0, 1, 1), "/tmp/_negpy_cal.raw", single_capture=True)
+    assert sum(all(color) for color in shots) >= 4  # the run did go through the guard and a trim
+    for ch in result.channels.values():
+        assert ch.signal == pytest.approx(target_signal(), rel=0.08)
+        assert ch.clip_fraction == 0.0
+
+
 def test_single_capture_calibration_measures_the_sensor_unmix():
     light, cam = FakeLight(), FakeCamera()
     result = _service(light, cam, crosstalk=0.15).calibrate(Roi(0, 0, 1, 1), "/tmp/_negpy_cal.raw", single_capture=True)
