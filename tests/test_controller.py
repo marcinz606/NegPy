@@ -7009,6 +7009,17 @@ class TestFlatFieldPeek(unittest.TestCase):
         self.assertGreater(view[h // 2, w // 2].mean(), view[1, 1].mean())
         self.assertIn("saved before the check", seen[-1])
 
+    def test_a_profile_from_a_roll_shows_its_light_and_says_where_it_comes_from(self):
+        self._select(self._stored(with_reference=False)._replace(from_roll=True))
+        seen = self._status()
+        self.controller.toggle_flatfield_peek(force=True)
+
+        view = self.controller.state.peek_frame["base_positive"]
+        h, w = view.shape[:2]
+        self.assertGreater(view[h // 2, w // 2].mean(), view[h // 5, w // 5].mean())
+        self.assertIn("comes from the roll", seen[-1])
+        self.assertNotIn("saved before the check", seen[-1])
+
     def test_it_turns_with_the_frame_orientation_unless_the_profile_is_still_as_baked(self):
         for sensor_layout, portrait in ((True, True), (False, False)):
             with self.subTest(sensor_layout=sensor_layout):

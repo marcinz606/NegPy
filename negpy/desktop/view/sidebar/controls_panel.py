@@ -692,6 +692,7 @@ class ControlsPanel(QWidget):
             (self.auto_masking_mirror_btn, "toggle_auto_masking"),
             (self.flatfield_sidebar.enable_btn, "toggle_flat_field"),
             (self.flatfield_sidebar.check_btn, "toggle_flatfield_peek"),
+            (self.flatfield_sidebar.estimate_btn, "estimate_flatfield_roll"),
             (self.autocrop_sidebar.auto_frame_btn, "auto_crop"),
             (self.autocrop_sidebar.square_btn, "auto_crop_square"),
             (self.autocrop_sidebar.orient_btn, "auto_crop_orient"),

@@ -531,7 +531,7 @@ class StorageRepository(IRepository):
             )
         return True
 
-    def rewrite_edits(self, file_hash: str, transform: Callable[[WorkspaceConfig], WorkspaceConfig]) -> None:
+    def rewrite_edits(self, file_hash: str, transform: Callable[[WorkspaceConfig], WorkspaceConfig], *, work_prints: bool = True) -> None:
         """Pass the photo's saved edit, undo history and work prints through *transform*. An unreadable one stays as it is."""
 
         def rewritten(settings: str) -> Optional[str]:
@@ -543,7 +543,7 @@ class StorageRepository(IRepository):
 
         self._edit_writes.add(file_hash)
         with self._connect(self.edits_db_path) as conn:
-            for table in ("file_settings", "edit_history", "work_prints"):
+            for table in ("file_settings", "edit_history", "work_prints") if work_prints else ("file_settings", "edit_history"):
                 rows = conn.execute(f"SELECT rowid, settings_json FROM {table} WHERE file_hash = ?", (file_hash,)).fetchall()
                 edits = [(rewritten(settings), rowid) for rowid, settings in rows]
                 conn.executemany(f"UPDATE {table} SET settings_json = ? WHERE rowid = ?", [e for e in edits if e[0] is not None])

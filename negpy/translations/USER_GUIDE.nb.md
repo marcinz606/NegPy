@@ -432,7 +432,7 @@ Hvordan en kamera-RAW-fil gjøres om til piksler. Vises for et kamera.
 *   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **NegPy** ved eksport. **NegPy** er laget for filmskanninger og gir renere farge i kornet. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
 *   **Gjenoppretting** (dias): gjenoppbygger utbrente høylys i en kamera-RAW. **Blanding** passer sol og himmel. **Rekonstruer** er sterkere, men kan gi feil farge. Et nytt bilde fra filmskanneren starter med Gjenoppretting av. En advarsel vises under Gjenoppretting når bildet har klippede høylys, som kan bli rosa.
 
-<!-- panel:optics src:33b2d330 -->
+<!-- panel:optics src:f1a38786 -->
 ### 10.7 Optikk
 
 Korreksjoner for objektivet og lyset, de samme for hvert bilde du skanner med dette oppsettet. Vises for et kamera.
@@ -444,11 +444,12 @@ Korreksjoner for objektivet og lyset, de samme for hvert bilde du skanner med de
 
 #### Flatfeltkorreksjon: jevn ut lyset
 
-Fjerner ujevnt lys, for eksempel mørkere hjørner, med et bilde av den bare lyskilden.
+Fjerner ujevnt lys, for eksempel mørkere hjørner, med et bilde av den bare lyskilden eller en beregning fra rullen.
 
 *   **Profil**: **+** lagrer et bilde av det bare lyset som en navngitt profil. Papirkurvknappen sletter den, og hvert bilde som bruker den, mister korreksjonen sin.
+*   **Beregn fra rull**: lager en profil fra den klare filmen i kanten av rullens negativer. Skann med den kanten synlig på minst to motstående sider og ikke overeksponert, og hold kamera og lys i ro. Et bilde av det bare lyset er mer nøyaktig.
 *   **Bruk flatfelt**: bruker den valgte profilen på denne rullen.
-*   **Kontroller flatfelt**: viser hvor godt profilen jevner ut sitt eget bilde. Jevnt grått er bra; et bånd eller en flekk viser hvor den avviker.
+*   **Kontroller flatfelt**: viser hvor godt profilen jevner ut sitt eget bilde. Jevnt grått er bra; et bånd eller en flekk viser hvor den avviker. En profil beregnet fra rullen viser i stedet lyset den korrigerer.
 
 Et bilde beholder sin egen profil med mindre det følger rullen, så hvert lys og filmformat kan ha én. Et nytt kamerabilde, eller et kamerabilde der profilen mangler, får den siste profilen du valgte på et kamerabilde. Et nytt bilde fra filmskanneren starter uten Optikk-korreksjoner. Med Filmskanner valgt vises dette kortet bare på et bilde som har en korreksjon.
 

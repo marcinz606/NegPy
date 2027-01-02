@@ -767,6 +767,7 @@ class ShortcutManager:
             "toggle_average_peek": controller.toggle_average_peek,
             "toggle_embedded_peek": controller.toggle_embedded_peek,
             "toggle_flatfield_peek": controller.toggle_flatfield_peek,
+            "estimate_flatfield_roll": controller.estimate_flatfield_from_roll,
             "toggle_export_size_view": controller.toggle_export_size_view,
             "toggle_zones": controller.toggle_zones_overlay,
             "toggle_clipping_overlay": controller.toggle_clipping_overlay,

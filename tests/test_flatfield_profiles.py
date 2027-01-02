@@ -160,6 +160,11 @@ def test_an_imported_gain_has_no_reference_copy(store_dir):
     assert stored is not None and stored.reference is None and stored.check is None
 
 
+def test_a_profile_from_a_roll_says_so(store_dir):
+    roll, other = (FlatFieldProfiles.import_gain(_gain(), name=str(r), from_roll=r) for r in (True, False))
+    assert FlatFieldProfiles.load_check(roll).from_roll and not FlatFieldProfiles.load_check(other).from_roll
+
+
 def test_load_check_of_a_missing_profile_is_none(store_dir):
     assert FlatFieldProfiles.load_check("ghost") is None
 

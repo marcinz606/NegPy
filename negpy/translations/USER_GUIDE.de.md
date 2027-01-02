@@ -432,7 +432,7 @@ Wie eine Kamera-RAW-Datei in Pixel umgewandelt wird. Wird bei einer Kamera angez
 *   **Vorschau** / **Export**: die Demosaicing-Methode, die die Farben ergänzt, die ein Sensorpixel nicht sieht. **Auto** ist am Bildschirm schnell und nutzt für den Export **NegPy**. **NegPy** ist für Filmscans gemacht und gibt dem Korn sauberere Farben. **VNG** ist glatt und **PPG** schnell. **DCB** und **DHT** erhalten mehr feine Details, können aber Korn in Muster verwandeln. **AAHD** macht Kanten weicher. Es werden nur die Methoden deines LibRaw-Builds aufgeführt.
 *   **Wiederherstellung** (Dias): rekonstruiert ausgebrannte Lichter in einer Kamera-RAW-Datei. **Mischen** passt zu Sonne und Himmel. **Rekonstruieren** ist stärker, kann aber die Farbe falsch treffen. Ein neues Bild vom Filmscanner beginnt mit ausgeschalteter Wiederherstellung. Unter Wiederherstellung erscheint eine Warnung, wenn das Bild ausgefressene Lichter hat, die rosa werden können.
 
-<!-- panel:optics src:33b2d330 -->
+<!-- panel:optics src:f1a38786 -->
 ### 10.7 Optik
 
 Korrekturen für Objektiv und Licht, gleich für jedes Bild, das du mit diesem Aufbau scannst. Wird bei einer Kamera angezeigt.
@@ -444,11 +444,12 @@ Korrekturen für Objektiv und Licht, gleich für jedes Bild, das du mit diesem A
 
 #### Flat-Field-Korrektur: gleichmäßiges Licht
 
-Entfernt ungleichmäßiges Licht, zum Beispiel dunklere Ecken, mit einer Aufnahme der freien Lichtquelle.
+Entfernt ungleichmäßiges Licht, zum Beispiel dunklere Ecken, mit einer Aufnahme der freien Lichtquelle oder einer Schätzung aus der Rolle.
 
 *   **Profil**: **+** speichert eine Aufnahme der freien Lichtquelle als benanntes Profil. Die Papierkorb-Schaltfläche löscht es, und jedes Bild, das es nutzt, verliert seine Korrektur.
+*   **Aus Rolle schätzen**: erstellt ein Profil aus dem klaren Film am Rand der Negative dieser Rolle. Scanne so, dass dieser Rand an mindestens zwei gegenüberliegenden Seiten zu sehen und nicht überbelichtet ist, und lass Kamera und Licht unverändert. Eine Aufnahme der freien Lichtquelle ist genauer.
 *   **Flat Field anwenden**: wendet das gewählte Profil auf diese Rolle an.
-*   **Flat Field prüfen**: zeigt, wie gut das Profil seine eigene Aufnahme ausgleicht. Gleichmäßiges Grau ist gut. Ein Streifen oder Fleck zeigt, wo es abweicht.
+*   **Flat Field prüfen**: zeigt, wie gut das Profil seine eigene Aufnahme ausgleicht. Gleichmäßiges Grau ist gut. Ein Streifen oder Fleck zeigt, wo es abweicht. Ein aus der Rolle geschätztes Profil zeigt stattdessen das Licht, das es korrigiert.
 
 Ein Bild behält sein eigenes Profil, solange es nicht seiner Rolle folgt. So kann jedes Licht und jedes Filmformat eines haben. Ein neues Kamerabild oder ein Kamerabild mit fehlendem Profil nimmt das Profil, das du zuletzt bei einem Kamerabild gewählt hast. Ein neues Bild vom Filmscanner beginnt ohne Optik-Korrekturen. Mit der Einstellung Filmscanner erscheint diese Karte nur bei einem Bild, das eine Korrektur hat.
 
