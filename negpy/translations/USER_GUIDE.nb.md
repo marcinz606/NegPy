@@ -2,12 +2,13 @@
 
 NegPy gjør skanninger av filmnegativer og dias til ferdige bilder. Originalfilene dine endres aldri. NegPy lagrer redigeringene dine i en lokal database. Velg språk under Innstillinger → Grensesnitt → Språk, og start NegPy på nytt. Systemstandard følger systemspråket og bruker engelsk når NegPy ikke har det språket. Når et panel mangler oversettelse, viser NegPy den engelske teksten.
 
-<!-- panel:library src:74dc18b4 -->
+<!-- panel:library src:317279f5 -->
 ### Bibliotek
 
 Fanen **Bibliotek** (`Ctrl+L`) viser **rullene** dine. En rull er en navngitt gruppe bilder, vanligvis én film: en **mapperull** eller en **virtuell rull**. Importen husker mappen. NegPy flytter, gir nytt navn til eller sletter aldri filene dine.
 
 *   **+**: **Importer mappe som rull…** gjør en mappe til én rull og åpner den. **Importer undermapper som ruller…** gjør hver undermappe med bilder til en rull. Mapper du slipper på Biblioteket, importeres også.
+*   **Skann ny rull…**: setter opp neste rull som skal skannes.
 *   **Klikk** en rull for å se noen av fotoene og opplysningene over listen. **Dobbeltklikk** den (eller trykk Enter) for å åpne den.
 *   **⋮** eller høyreklikk viser hva du kan gjøre med en rull nå: **Åpne**, **Merk som ferdig** (en hake og et svakere navn), **Last ut alle…**, **Rullanalyse**, **Gi nytt navn…**, **Finn mappe…**, **Fjern manglende bilder…**, **Lagre i mapperull**, **Gjenopprett fjernede bilder…**, **Tilbakestill rull…** og **Slett…**. Slett beholder filene og de delte redigeringene deres og glemmer resten. Oppdater legger ikke til en slettet mapperull igjen.
 *   **Filtrer ruller…** (`Ctrl+F`) finner ruller etter navn, mappe eller film. **Sorter** ordner dem etter navn eller etter datoen du la dem til, og **Skjul ferdige ruller** der skjuler de ferdige. **⋮ → Oppdater** finner nye undermapper og teller bildene på nytt. **⋮ → Søkefiltre…** viser mappenavn som hoppes over (først `export`). Et filter skjuler en rull det hopper over, og innstillingene beholdes.
@@ -212,7 +213,7 @@ Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (e
 
 **Kopieringsnotater** (`Shift+N`) markerer maskene på bildet med numre og verdier, slik notatene til en kopist gjør.
 
-<!-- panel:lab src:766bce62 -->
+<!-- panel:lab src:83649d68 -->
 ### 6.1 Lab: farge og detaljer
 
 Justeringene en laboratorieskanner gjør etter kopien.
@@ -223,7 +224,7 @@ Justeringene en laboratorieskanner gjør etter kopien.
 *   **Skarphet**: gjør detaljer skarpere uten fargede kanter. Folden inneholder **Metode** (Uskarp maske gjør kantene skarpere; Dekonvolusjon opphever skannerens uskarphet), **Radius** (størrelsen på detaljene, i eksporterte piksler; vurder den i **Eksportstørrelse** eller med **Kornfokuserer**) og **Maskering** (gjør bare kanter skarpere, så himmel og hud holder seg jevne).
 *   **Automaskering** (tryllestaven ved siden av Metode, også i fanehodet): angir Maskering ut fra kornet i hvert bilde. Maskering viser verdien som brukes, og en dragning flytter den opp eller ned derfra. En eksport måler kornet på nytt i sin egen størrelse.
 *   **CLAHE**: lokal kontrast, for å få frem detaljer. Sterke verdier kan se unaturlige ut.
-*   **Kornreduksjon**: jevner ut filmkornet og beholder kantene. Den måler kornet i hver skanning, så én verdi passer til enhver film og skanner. En liten forhåndsvisning viser ikke effekten: bruk **Eksportstørrelse**, **Kornfokuserer** eller **HQ-forhåndsvisning**. Den er av ved 0.
+*   **Kornreduksjon**: jevner ut filmkornet og beholder kantene. Den måler kornet i hver skanning, så én verdi passer til enhver film og skanner. Effekten vises ved 100 % zoom. Når GPU-akselerasjon er av, bruker du **Eksportstørrelse** eller **Kornfokuserer**. Den er av ved 0.
 *   **Glød** (folden Effekter): en myk glød rundt lyse områder, som den myke fokusen i en minilab-skanner.
 *   **Halasjon** (folden Effekter): en rød glød rundt lyse områder, slik noen filmer gir.
 
@@ -685,7 +686,7 @@ Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysniv�
 *   **IR-lukker** og **Infrarød** (lys med infrarøde LED-er): legger til en infrarød eksponering i hver skanning for IR-fjerning, lagret som en `_IR`-fil som filmstripen skjuler. Det krever et kamera som ser infrarødt (fullspekter eller konvertert) og manuell fokus. Bare fargefilm.
 *   **Kanalforsinkelse**: en pause mellom eksponeringene i én skanning eller kalibrering, også før den infrarøde, for kameraer som trenger det.
 
-<!-- panel:scan_output src:f8215929 -->
+<!-- panel:scan_output src:70f23d78 -->
 ### Utdata
 
 Felles for begge skannerne.
@@ -694,6 +695,7 @@ Felles for begge skannerne.
 *   **Skanninger er**: **Separate bilder** legges i mappen og arver ingen rullinnstillinger, som for en eske med blandede lysbilder. **Én rull** åpner skanningene som en rull, og bildene i den kan dele innstillinger.
 *   **Rull** (Én rull): rullens navn og undermappe. La feltet stå tomt for å gjøre selve mappen til rullen. **+** går til neste ubrukte navn (`Roll001` til `Roll002`).
 *   Linjen under viser hvor neste skanning lagres. Den advarer når separate bilder ville havnet i en mappe som allerede er en rull.
+*   **Ny rull…**: setter opp neste rull i ett vindu. Linjen under viser hva neste rull, eller rullen du skanner nå, starter med. Pennen endrer det. **×** forkaster det før første skanning.
 *   **Format** og **Filnavn** (filmskanner): TIFF, eller TIFF (mono) for S/H, og filnavnmønsteret (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:582c41f0 -->

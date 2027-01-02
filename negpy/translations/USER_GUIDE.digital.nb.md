@@ -127,7 +127,7 @@ Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (e
 
 **Kopieringsnotater** (`Shift+N`) markerer maskene på bildet med numre og verdier, slik notatene til en kopist gjør.
 
-<!-- panel:lab src:1f40a052 -->
+<!-- panel:lab src:4714795f -->
 ## 6.1 Lab: farge og detaljer
 
 Justeringene en laboratorieskanner gjør etter kopien.
@@ -138,7 +138,7 @@ Justeringene en laboratorieskanner gjør etter kopien.
 *   **Skarphet**: gjør detaljer skarpere uten fargede kanter. Folden inneholder **Metode** (Uskarp maske gjør kantene skarpere; Dekonvolusjon opphever skannerens uskarphet), **Radius** (størrelsen på detaljene, i eksporterte piksler; vurder den i **Eksportstørrelse** eller med **Kornfokuserer**) og **Maskering** (gjør bare kanter skarpere, så himmel og hud holder seg jevne).
 *   **Automaskering** (tryllestaven ved siden av Metode, også i fanehodet): angir Maskering ut fra kornet i hvert bilde. Maskering viser verdien som brukes, og en dragning flytter den opp eller ned derfra. En eksport måler kornet på nytt i sin egen størrelse.
 *   **Klarhet** (Mørkerom: CLAHE): lokal kontrast, for å få frem detaljer. Sterke verdier kan se unaturlige ut.
-*   **Kornreduksjon**: jevner ut filmkornet og beholder kantene. Den måler kornet i hver skanning, så én verdi passer til enhver film og skanner. En liten forhåndsvisning viser ikke effekten: bruk **Eksportstørrelse**, **Kornfokuserer** eller **HQ-forhåndsvisning**. Den er av ved 0.
+*   **Kornreduksjon**: jevner ut filmkornet og beholder kantene. Den måler kornet i hver skanning, så én verdi passer til enhver film og skanner. Effekten vises ved 100 % zoom. Når GPU-akselerasjon er av, bruker du **Eksportstørrelse** eller **Kornfokuserer**. Den er av ved 0.
 *   **Glød** (folden Effekter): en myk glød rundt lyse områder, som den myke fokusen i en minilab-skanner.
 *   **Halasjon** (folden Effekter): en rød glød rundt lyse områder, slik noen filmer gir.
 

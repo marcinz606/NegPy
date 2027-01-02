@@ -534,6 +534,7 @@ class GPUEngine:
             "pack": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "pack.wgsl")),
             "paper": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "paper.wgsl")),
             "display": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "display.wgsl")),
+            "shrink": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "shrink.wgsl")),
         }
         self._pipelines: Dict[str, Any] = {}
         self._scope_lut_ref: Optional[np.ndarray] = None
@@ -830,7 +831,7 @@ class GPUEngine:
         # Sharpen blur taps (gaussian_kernel_1d): 1024 f32 covers radius <= 511.
         self._buffers["sharpen_k"] = GPUBuffer(4096, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST)
         # Auto Masking: the gradient histogram, then (masking, auto share) for the lab pass.
-        self._buffers["grain_hist"] = GPUBuffer(4096, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST)
+        self._buffers["grain_hist"] = GPUBuffer(4096, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.COPY_SRC)
         self._buffers["auto_mask"] = GPUBuffer(256, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
         # Chroma Denoise low-pass taps, the same helper's.
         self._buffers["chroma_k"] = GPUBuffer(4096, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST)
@@ -2114,6 +2115,7 @@ class GPUEngine:
             "base_positive": tex_final,
             "normalized_log": tex_norm,
             "content_rect": content_rect,
+            "print_scale": content_rect[2] / crop_w,
             "log_bounds": bounds,
             "final_bounds": final_bounds,
             "log_bounds_base": base_bounds,
@@ -3038,18 +3040,24 @@ class GPUEngine:
 
     def _readback_clahe_cdf(self) -> np.ndarray:
         """Reads back the CLAHE CDF buffer from GPU."""
+        return self._read_buffer("clahe_c", 64 * HISTOGRAM_BINS * 4, np.float32)
+
+    def read_grain_histogram(self) -> np.ndarray:
+        """What Auto Masking counted in the last frame."""
+        return self._read_buffer("grain_hist", 4096, np.uint32)
+
+    def _read_buffer(self, name: str, nbytes: int, dtype: Any) -> np.ndarray:
         device = self.gpu.device
         assert device is not None
-        nbytes = 64 * HISTOGRAM_BINS * 4
         read_buf = device.create_buffer(
             size=nbytes,
             usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ,
         )
         encoder = device.create_command_encoder()
-        encoder.copy_buffer_to_buffer(self._buffers["clahe_c"].buffer, 0, read_buf, 0, nbytes)
+        encoder.copy_buffer_to_buffer(self._buffers[name].buffer, 0, read_buf, 0, nbytes)
         device.queue.submit([encoder.finish()])
         read_buf.map_sync(wgpu.MapMode.READ)
-        data = np.frombuffer(read_buf.read_mapped(), dtype=np.float32).copy()
+        data = np.frombuffer(read_buf.read_mapped(), dtype=dtype).copy()
         read_buf.unmap()
         read_buf.destroy()
         return data
@@ -3458,6 +3466,8 @@ class GPUEngine:
         # This render meters the whole frame for the tiles; the CLAHE CDF it leaves behind
         # is the one they share. Taken from here rather than from the last preview, which
         # may belong to another image or to settings the export has since moved past.
+        # Without an analysis_key, those of another photo fit too.
+        self._mask_plane = self._diffusion_grid = self._diffusion_plane = None
         with timing.step("reference pass"):
             _, metrics_ref = self.process_to_texture(
                 img_small,
@@ -3788,6 +3798,7 @@ class GPUEngine:
         color = tuple(int(color_hex[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
         # metrics_ref comes from the preview-size metering render; the rect must describe this buffer.
         metrics_ref["content_rect"] = (off_x, off_y, content_w, content_h)
+        metrics_ref["print_scale"] = content_w / crop_w
         if frames is not None:
             content, frame = frames
             if frame is not content:

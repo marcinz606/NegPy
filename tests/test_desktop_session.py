@@ -2153,7 +2153,7 @@ class TestSessionEmptied(unittest.TestCase):
         self.assertIsNone(state.current_file_hash)
         self.assertIsNone(state.preview_raw)
         self.assertEqual(state.last_metrics, {})
-        self.assertEqual(state.config, self.session._empty_session_config())
+        self.assertEqual(state.config, self.session.carried_config())
 
     def test_remove_current_last_file_emits_and_resets(self):
         self.session.remove_current_file()

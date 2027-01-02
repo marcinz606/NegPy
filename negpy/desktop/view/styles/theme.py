@@ -66,6 +66,8 @@ class ThemeConfig:
     # hint = readable secondary copy (6.8:1 on bg_panel); muted = disabled widgets only, and
     # too dim (4:1, less on a card) for text a user must read.
     text_hint: str = "#A4A4A4"
+    # The Off of a command in Find: as dim as a hint, but 4.5:1 on a selected row too.
+    text_off: str = "#A4A4A4"
     text_muted: str = "#7A7A7A"
     text_unit: str = "#8B8B8B"
     warn_amber: str = "#C79A3A"
@@ -184,6 +186,7 @@ SCHEMES: Dict[str, Dict[str, str]] = {
         "border_primary": "#4C4C4C",
         "border_color": "#595959",
         "border_hover": "#606060",
+        "text_off": "#BCBCBC",
         "warn_amber": "#D0A243",
         "error_text": "#FF8080",
     },

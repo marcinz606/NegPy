@@ -1,7 +1,7 @@
 """The proof view while it is open. Session state only: the edit itself follows the center."""
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from PyQt6.QtGui import QImage
 
@@ -20,6 +20,7 @@ class ProofSession:
     cells: List[ProofCell] = field(default_factory=list)
     # Each picture in the colors of `display`, then its halves as far as they were needed.
     frames: Dict[ExposureConfig, List[QImage]] = field(default_factory=dict)
+    sharp: Set[ExposureConfig] = field(default_factory=set)  # those of `frames` printed from the whole scan
     display: Optional[tuple] = None  # AppController.display_transform_params
     # (exposure, progress) before each pick.
     picks: List[Tuple[ExposureConfig, Optional[PickBetterProgress]]] = field(default_factory=list)

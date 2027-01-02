@@ -72,6 +72,8 @@ def test_real_sidebar_slider_commits_keep_separate_undo_steps(session, qapp) -> 
         apply_config=apply_config,
         image_updated=SimpleNamespace(connect=lambda _slot: None),
         export_size_view_changed=SimpleNamespace(connect=lambda _slot: None),
+        zoom_changed=SimpleNamespace(connect=lambda _slot: None),
+        sharp_viewer=SimpleNamespace(failed_changed=SimpleNamespace(connect=lambda _slot: None)),
     )
     lab = LabSidebar(controller)
     finish = FinishSidebar(controller)

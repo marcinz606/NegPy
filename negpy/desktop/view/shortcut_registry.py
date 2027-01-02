@@ -117,7 +117,6 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_scan_parade_base": ShortcutEntry(
         "", tr("Base Relative: the scan Parade's density above each channel's film base"), tr("Tools")
     ),
-    "toggle_hq": ShortcutEntry("", tr("Toggle high-quality (full-resolution) preview"), tr("View")),
     "toggle_export_size_view": ShortcutEntry("", tr("Show the frame at its export size, to judge sharpening and grain"), tr("View")),
     "toggle_optical_removal": ShortcutEntry("", tr("Toggle Optical Removal"), tr("Retouch")),
     "toggle_right_click_excludes": ShortcutEntry("", tr("Toggle right-click excludes from Optical Removal"), tr("Retouch")),
@@ -207,7 +206,8 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "scan_calibrate": ShortcutEntry("", tr("Calibrate the scanner (Coolscan)"), tr("Process")),
     "scan_wb_lock": ShortcutEntry("", tr("Toggle Lock White Balance (Coolscan)"), tr("Process")),
     "scan_as_roll": ShortcutEntry("", tr("Switch scans between Separate Photos and One Roll"), tr("Process")),
-    "scan_new_roll": ShortcutEntry("", tr("Start the next scan roll"), tr("Process")),
+    "new_roll": ShortcutEntry("", tr("Scan New Roll: set up the next roll to scan"), tr("Process")),
+    "scan_new_roll": ShortcutEntry("", tr("Step the scan Roll name to the next one"), tr("Process")),
     "scanlight_light": ShortcutEntry("", tr("Turn the Scanlight on or off"), tr("Process")),
     "scanlight_keep_light_on": ShortcutEntry("", tr("Toggle Keep Light On (Scanlight)"), tr("Process")),
     "lento_film_off": ShortcutEntry("", tr("Film: Off (Lento Dock)"), tr("Process")),

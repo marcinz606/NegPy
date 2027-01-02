@@ -86,22 +86,19 @@ qt_rhi_backend = "auto"
 qt_platform = "auto"
 
 [performance]
-# Override HQ preview on startup. Uncomment to force a value.
-# force_hq_preview = false
-
 # Smaller tiles and no readback pipelining during export, at some cost to export speed.
 # Off by default. Turn on if exporting crashes on your GPU (typically an older or
 # memory-constrained integrated one) -- also available in Preferences.
 # low_vram_export_tiling = true
 
-# Cap GPU texture dimensions in pixels, including the HQ/full-resolution preview load.
+# Cap GPU texture dimensions in pixels, including the full-resolution load of half-frame pairs.
 # "auto" lets wgpu/hardware decide the maximum -- except on an integrated GPU, where NegPy
 # applies a conservative default (currently 6144px) since shared VRAM can't be queried
 # reliably up front. Set a number (e.g. 4096) to override either default.
 max_texture_size = "auto"
 
-# Long edge of the interactive preview, in pixels. Higher is a sharper canvas at 100%
-# zoom and more VRAM and CPU per frame. Clamped to 512-8192.
+# Long edge of the small preview, in pixels. An edit shows on it first. Higher is slower
+# and uses more VRAM. Clamped to 512-8192.
 # preview_render_size = 1600
 
 # Preview cache size. Larger keeps more recently-viewed photos in memory for instant
@@ -109,13 +106,13 @@ max_texture_size = "auto"
 # preview_cache_max_bytes = 1200000000
 # preview_cache_max_entries = 8
 
-# How many full-resolution (HQ preview) buffers to keep in memory. Each is large
+# How many full-resolution buffers (of half-frame pairs) to keep in memory. Each is large
 # (a 60 MP scan is ~700 MB), but keeping the previous frame makes navigating back
 # instant. Raise on high-RAM machines together with preview_cache_max_bytes.
 # preview_cache_max_full_res_entries = 2
 
 # How many rendered frames to keep for instant navigate-back (no spinner, no re-render).
-# A preview-size frame is ~27 MB of VRAM; HQ frames follow the full-res budget above.
+# A preview-size frame is ~27 MB of VRAM; full-resolution frames follow the budget above.
 # render_memo_max_entries = 8
 
 [logging]
@@ -135,7 +132,6 @@ class OverrideConfig:
     backend: str = "auto"
     qt_rhi_backend: str = "auto"
     qt_platform: str = "auto"
-    force_hq_preview: bool | None = None
     low_vram_export_tiling: bool | None = None
     max_texture_size: int | None = None
     preview_render_size: int | None = None
@@ -198,9 +194,6 @@ def _parse(data: dict) -> OverrideConfig:
     if qt_platform not in ("auto", "xcb", "wayland"):
         qt_platform = "auto"
 
-    raw_hq = performance.get("force_hq_preview")
-    force_hq: bool | None = bool(raw_hq) if isinstance(raw_hq, bool) else None
-
     raw_low_vram = performance.get("low_vram_export_tiling")
     low_vram_tiling: bool | None = bool(raw_low_vram) if isinstance(raw_low_vram, bool) else None
 
@@ -230,7 +223,6 @@ def _parse(data: dict) -> OverrideConfig:
         backend=backend,
         qt_rhi_backend=qt_rhi,
         qt_platform=qt_platform,
-        force_hq_preview=force_hq,
         low_vram_export_tiling=low_vram_tiling,
         max_texture_size=max_tex,
         preview_render_size=prev_size,
@@ -291,9 +283,6 @@ def apply(cfg: OverrideConfig, app_config: AppConfig) -> None:
 
     if cfg.max_texture_size is not None:
         app_config.max_texture_size = cfg.max_texture_size
-
-    if cfg.force_hq_preview is not None:
-        app_config.force_hq_preview = cfg.force_hq_preview
 
     if cfg.low_vram_export_tiling is not None:
         app_config.low_vram_export_tiling = cfg.low_vram_export_tiling

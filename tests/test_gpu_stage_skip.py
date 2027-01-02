@@ -369,15 +369,15 @@ class TestSourcePreCorrectionCache(unittest.TestCase):
         self.assertEqual(self._count_corrections(change), 2)
 
     def test_resolution_change_recorrects(self):
-        """HQ preview re-decodes the same file larger under an unchanged source hash."""
+        """The same file can come back larger under an unchanged source hash."""
         rng = np.random.default_rng(5)
         big = rng.random((512, 640, 3), dtype=np.float32) * 0.5 + 0.2
 
-        def toggle_hq():
+        def enlarge():
             self._render(self.cfg)
             self._render(self.cfg, img=big)
 
-        self.assertEqual(self._count_corrections(toggle_hq), 2)
+        self.assertEqual(self._count_corrections(enlarge), 2)
 
     def test_hq_drag_roundtrip_keeps_both_resolutions_warm(self):
         """Alternating HQ full-res and interactive proxy for one frame corrects each once."""

@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from conftest import FakeRepo, shut_window
 from PyQt6.QtCore import QPoint, Qt
@@ -295,3 +296,24 @@ def test_a_film_reading_says_what_it_set_with_undo_beside_it(win):
         session.asset_model.refresh()
         hud.withdraw_undo()
         hud.clear_message(hud.message.text())
+
+
+def test_the_sharp_view_looks_at_a_comparison_after_the_canvas_has_it(win, monkeypatch):
+    seen = []
+    monkeypatch.setattr(win.canvas, "refresh_compare", lambda: seen.append("canvas"))
+    monkeypatch.setattr(win.controller.sharp_viewer, "refresh", lambda: seen.append("sharp view"))
+    win.controller.compare_hold_changed.emit(False)
+    win.controller.compare_changed.emit(False)
+    assert seen == ["canvas", "sharp view"] * 2
+
+
+@pytest.mark.parametrize("busy", (False, True))
+def test_a_print_that_is_there_keeps_the_zoom_in_its_limits(win, monkeypatch, busy):
+    """While a newer one is on its way, the size of the scan can be that of the next photo."""
+    calls = []
+    monkeypatch.setattr(win.canvas, "limit_zoom", lambda: calls.append(1))
+    monkeypatch.setattr(win.controller, "is_rendering_or_loading", lambda: busy)
+    monkeypatch.setattr(win.state, "uploaded_files", [{"name": "a.dng", "path": "/a.dng", "hash": "a"}])
+    monkeypatch.setitem(win.state.last_metrics, "base_positive", np.zeros((4, 6, 3), dtype=np.float32))
+    win.controller.image_updated.emit()
+    assert calls == ([] if busy else [1])

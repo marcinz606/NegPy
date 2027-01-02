@@ -7,9 +7,10 @@ from dataclasses import asdict, dataclass, fields, replace
 from typing import Optional
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 
-from negpy.desktop.view.styles.templates import field_row, hint_label, icon_button, set_hint_kind, wrap_tooltip
+from negpy.desktop import new_roll
+from negpy.desktop.view.styles.templates import field_row, hint_label, icon_button, labeled_action, set_hint_kind, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
@@ -19,7 +20,9 @@ SETTINGS_KEY = "scan_output_settings"
 UNSAFE_ROLL_NAME = tr('Roll name must be a single safe name (not "." or "..", and no path separators).')
 
 _SCANS_ARE_TIP = tr("Keep the scans as separate photos, or open them as one roll in the Library whose frames share roll settings")
-_NEW_ROLL_TIP = tr("Start the next roll: step the Roll name to the next one with no subfolder yet")
+_NEXT_NAME_TIP = tr("Step the Roll name to the next one with no subfolder yet. It changes only the name.")
+NEW_ROLL_TIP = tr("Scan New Roll: choose the film, metadata, orientation, crop and look that the next roll starts with.")
+_FILM_LABELS = {new_roll.COLOR: tr("Color"), new_roll.BW: tr("B&W"), new_roll.SLIDE: tr("Slide")}
 
 
 @dataclass(frozen=True)
@@ -58,10 +61,15 @@ def load_scan_output_settings(repo) -> ScanOutputSettings:
 
 class ScanOutputPanel(QWidget):
     changed = pyqtSignal()
+    new_roll_requested = pyqtSignal()
+    plan_edit_requested = pyqtSignal()
+    plan_drop_requested = pyqtSignal()
+    scanning_changed = pyqtSignal(bool)
 
     def __init__(self, repo) -> None:
         super().__init__()
         self._repo = repo
+        self._scanning: set[str] = set()
         self._settings = load_scan_output_settings(repo)
 
         layout = QVBoxLayout(self)
@@ -85,14 +93,26 @@ class ScanOutputPanel(QWidget):
         self.roll_edit.setToolTip(
             wrap_tooltip(tr("The roll's name and subfolder; leave it empty to make the output folder itself the roll"))
         )
-        self.new_roll_btn = icon_button("ph.plus", _NEW_ROLL_TIP)
-        roll_row = field_row(tr("Roll"), self.roll_edit, self.new_roll_btn)
+        self.new_roll_btn = icon_button("ph.plus", _NEXT_NAME_TIP)
+        self.new_roll_window_btn = labeled_action("", tr("New Roll…"), NEW_ROLL_TIP)
+        roll_row = field_row(tr("Roll"), self.roll_edit, self.new_roll_btn, self.new_roll_window_btn)
         self._roll_widgets = [roll_row.itemAt(i).widget() for i in range(roll_row.count())]
         layout.addLayout(roll_row)
 
         self.destination_hint = hint_label()
         self.destination_hint.setMinimumWidth(1)  # a long folder name must not widen the panel
         layout.addWidget(self.destination_hint)
+        self.plan_line = hint_label("")
+        self.plan_edit_btn = icon_button("ph.pencil-simple", tr("Change what the roll starts with"))
+        self.plan_drop_btn = icon_button("ph.x", tr("Drop the plan, so the next roll starts without it"))
+        self.plan_row = QWidget()
+        plan = QHBoxLayout(self.plan_row)
+        plan.setContentsMargins(0, 0, 0, 0)
+        plan.addWidget(self.plan_line, 1)
+        plan.addWidget(self.plan_edit_btn)
+        plan.addWidget(self.plan_drop_btn)
+        layout.addWidget(self.plan_row)
+        self.changed.connect(self.sync_plan)
         self._sync()
 
         self.browse_btn.clicked.connect(self.browse)
@@ -104,6 +124,76 @@ class ScanOutputPanel(QWidget):
         self.roll_edit.typing_canceled.connect(lambda: self.roll_edit.setText(self._settings.roll_name))
         self.new_roll_btn.clicked.connect(self.start_next_roll)
         self.scans_are_btn.currentChanged.connect(self._on_scans_are_changed)
+        self.new_roll_window_btn.clicked.connect(lambda: self.new_roll_requested.emit())
+        self.plan_edit_btn.clicked.connect(lambda: self.plan_edit_requested.emit())
+        self.plan_drop_btn.clicked.connect(lambda: self.plan_drop_requested.emit())
+        self.sync_plan()
+
+    def set_scanning(self, scanner: str, active: bool) -> None:
+        """A running scan writes into this roll, so New Roll waits for its end. *scanner* names the panel
+        that reports, because one panel's end says nothing about the other's scan."""
+        (self._scanning.add if active else self._scanning.discard)(scanner)
+        busy = self.is_scanning()
+        for btn in (self.new_roll_window_btn, self.plan_edit_btn, self.plan_drop_btn):
+            btn.setEnabled(not busy)
+        self.scanning_changed.emit(busy)
+
+    def is_scanning(self) -> bool:
+        return bool(self._scanning)
+
+    def started_roll(self) -> Optional[str]:
+        """The roll the next scan goes into, when New Roll started it and no newer plan waits."""
+        folder = self.target_folder()
+        if not folder or not self.as_roll() or new_roll.load_plan(self._repo) is not None:
+            return None
+        roll_id = folder_roll_id_for_path(self._repo, folder)
+        return roll_id if new_roll.started_plan(self._repo, roll_id) is not None else None
+
+    def sync_plan(self) -> None:
+        """The line that says what the next roll, or the roll being scanned, starts with."""
+        waiting = new_roll.load_plan(self._repo) if self.as_roll() else None
+        roll_id = self.started_roll()
+        plan = waiting or new_roll.started_plan(self._repo, roll_id)
+        self.plan_row.setVisible(plan is not None)
+        if plan is None:
+            return
+        folder, name = self.target_folder(), self.roll_name() or ""
+        known = waiting is not None and bool(folder) and folder_roll_id_for_path(self._repo, folder) is not None
+        parts = ["" if known else name, _FILM_LABELS[plan.settings.film]]
+        if plan.settings.look == new_roll.LOOK_PRESET:
+            parts.append(tr("preset {name}", name=plan.settings.edit_preset))
+        elif plan.settings.look == new_roll.LOOK_DEFAULTS:
+            parts.append(tr("NegPy Defaults"))
+        value = ", ".join(p for p in parts if p)
+        if known:
+            text = tr("{name} is already a roll and keeps its own settings. The plan waits for a new roll: {value}", name=name, value=value)
+        else:
+            text = tr("Next roll: {value}", value=value) if waiting else tr("This roll: {value}", value=value)
+        self.plan_line.setText(text)
+        set_hint_kind(self.plan_line, "warning" if known else "muted")
+        self.plan_drop_btn.setVisible(waiting is not None)
+
+    def start_roll(self, folder: str, name: str) -> None:
+        """Write the next frames to the *name* subfolder of *folder*, as a roll of its own."""
+        blocked = self.scans_are_btn.blockSignals(True)
+        self.set_as_roll(True)
+        self.scans_are_btn.blockSignals(blocked)
+        self.folder_edit.setText(folder)
+        self.roll_edit.setText(name)
+        self._sync()
+        self.commit()
+
+    def next_roll(self) -> tuple[str, str]:
+        """(folder, name) New Roll offers: the Roll name when it is free, else the next free one. An
+        output folder that is itself a roll gives a sibling folder."""
+        folder, name = self.folder(), roll_folder_name(self.roll_edit.text()) or "Roll001"
+        if folder and not self._uses_subfolder() and folder_roll_id_for_path(self._repo, folder) is not None:
+            folder, name = os.path.split(os.path.normpath(folder))
+
+        def taken(candidate: str) -> bool:
+            return new_roll.name_taken(self._repo, folder, candidate)
+
+        return folder, next_roll_name(name, taken) if taken(name) else name
 
     def folder(self) -> str:
         return self.folder_edit.text().strip()

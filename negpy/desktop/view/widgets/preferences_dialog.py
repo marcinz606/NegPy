@@ -89,7 +89,7 @@ NUMBER_ROWS: tuple[NumberRow, ...] = (
         65536,
         1024,
         " px",
-        tr("Largest image size the GPU loads at once; an HQ preview larger than this is reduced to it. 0 uses this machine's default."),
+        tr("Largest image size the GPU loads at once. 0 uses this machine's default."),
         tr("The largest image size the GPU loads at once."),
     ),
     NumberRow(
@@ -99,7 +99,7 @@ NUMBER_ROWS: tuple[NumberRow, ...] = (
         PREVIEW_SIZE_MAX,
         128,
         " px",
-        tr("Long edge of the interactive canvas. Higher is sharper at 100% zoom, and more VRAM and CPU per frame."),
+        tr("Long edge of the small preview, which an edit shows first. Higher is slower and uses more VRAM."),
         tr("The long edge of the preview on the canvas."),
     ),
     NumberRow(
@@ -125,7 +125,7 @@ NUMBER_ROWS: tuple[NumberRow, ...] = (
     ),
     NumberRow(
         "preview_cache_max_full_res_entries",
-        tr("HQ buffers"),
+        tr("Full-size buffers"),
         1,
         16,
         1,
@@ -513,14 +513,7 @@ class PreferencesDialog(QDialog):
             self.low_vram_tiling_box.setToolTip(tr("Set in override.toml, which wins over this dialog"))
         else:
             self.low_vram_tiling_box.toggled.connect(self._on_low_vram_tiling_changed)
-        self.vram_warning_box = labeled_toggle(
-            "ph.warning",
-            tr("Show GPU Memory Warning"),
-            bool(self.repo.get_global_setting("show_vram_capped_warning", default=True)),
-            tr("Show a message when a scan is reduced to fit the GPU texture cap."),
-        )
-        self.vram_warning_box.toggled.connect(self._on_vram_warning_changed)
-        self._add_toggles(grid, row, self.low_vram_tiling_box, self.vram_warning_box)
+        self._add_toggles(grid, row, self.low_vram_tiling_box)
         row += 1
         hint(
             tr("Reduce Export Memory Use applies to the next export started, no restart needed.")
@@ -685,9 +678,6 @@ class PreferencesDialog(QDialog):
     def _on_low_vram_tiling_changed(self, checked: bool) -> None:
         APP_CONFIG.low_vram_export_tiling = bool(checked)
         self.repo.save_global_setting("low_vram_export_tiling", bool(checked))
-
-    def _on_vram_warning_changed(self, checked: bool) -> None:
-        self.repo.save_global_setting("show_vram_capped_warning", bool(checked))
 
     def _open_shortcut_editor(self) -> None:
         manager = getattr(self._window, "shortcut_manager", None)

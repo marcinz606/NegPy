@@ -241,6 +241,7 @@ class TestMainWindowRepaint(unittest.TestCase):
         canvas.display_size.return_value = (60, 40) if on_canvas else None
         controller = MagicMock()
         controller.display_transform_params.return_value = ("Adobe RGB", None, ProofCondition(None, "/paper.icc"))
+        controller.sharp_viewer.on_cpu_view.return_value = False
         window = types.SimpleNamespace(
             state=state,
             controller=controller,

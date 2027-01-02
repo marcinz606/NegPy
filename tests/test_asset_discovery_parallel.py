@@ -93,18 +93,23 @@ class TestMapFiles(unittest.TestCase):
             {"name": "a_r.arw", "path": "/tmp/a_r.arw", "hash": "hr"},
             {"name": "b_g.arw", "path": "/tmp/b_g.arw", "hash": "hg"},
             {"name": "z_note.jpg", "path": "/tmp/z_note.jpg", "hash": "hj"},
+            {"name": "z_bad.arw", "path": "/tmp/z_bad.arw", "hash": "hx"},
         ]
         stamps = {
             "/tmp/a_r.arw": "2026:11:22 10:00:01",
             "/tmp/b_g.arw": "2026:11:22 10:00:02",
             "/tmp/c_b.arw": "2026:11:22 10:00:03",
             "/tmp/z_note.jpg": "2026:11:22 10:00:04",
+            "/tmp/z_bad.arw": "2026:11:22 10:00:05",
         }
         sig = np.ones(64, dtype=np.float32)
 
+        probed: list[str] = []
+
         def fake_probe(path: str):
-            if path.endswith(".jpg"):
-                raise RuntimeError("not a raw mosaic")
+            probed.append(path)
+            if path.endswith("z_bad.arw"):
+                raise RuntimeError("unreadable raw")
             means = {"a_r.arw": (10.0, 1.0, 1.0), "b_g.arw": (1.0, 10.0, 1.0), "c_b.arw": (1.0, 1.0, 10.0)}[path.split("/")[-1]]
             return FrameProbe(means=means, signature=sig)
 
@@ -113,10 +118,11 @@ class TestMapFiles(unittest.TestCase):
             patch("negpy.features.rgbscan.logic.probe_frame", side_effect=fake_probe),
         ):
             grouped = worker._group_rgb_triplets(assets)
-        self.assertEqual(len(grouped), 2)
+        self.assertEqual(len(grouped), 3)
         self.assertEqual(grouped[0]["path"], "/tmp/a_r.arw")
         self.assertEqual((grouped[0]["green_path"], grouped[0]["blue_path"]), ("/tmp/b_g.arw", "/tmp/c_b.arw"))
         self.assertEqual((RED, GREEN, BLUE), (0, 1, 2))
+        self.assertEqual(sorted(probed), ["/tmp/a_r.arw", "/tmp/b_g.arw", "/tmp/c_b.arw", "/tmp/z_bad.arw"])  # the JPEG holds no mosaic
 
 
 class TestThumbnailStreaming(unittest.TestCase):

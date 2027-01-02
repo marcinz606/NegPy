@@ -13,7 +13,7 @@ import math
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF
 
 from negpy.desktop.view.styles.templates import with_alpha
@@ -188,6 +188,19 @@ def mapped_polys(local: LocalAdjustmentsConfig, uv_grid: Optional[np.ndarray], c
         screen = [QPointF(content.x() + nx * content.width(), content.y() + ny * content.height()) for nx, ny in ctrl]
         polys.append((notes_outline(mask.shape, screen, content), note))
     return polys
+
+
+def sharpened(frame: QImage, content_rect: Tuple[int, int, int, int], sharp: QImage) -> Tuple[QImage, Tuple[int, int, int, int]]:
+    """`frame` enlarged so that its content is `sharp`, and where that lies on it."""
+    x, y, w, h = content_rect
+    kx, ky = sharp.width() / max(w, 1), sharp.height() / max(h, 1)
+    size = QSize(max(1, round(frame.width() * kx)), max(1, round(frame.height() * ky)))
+    large = frame.scaled(size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    rect = round(x * kx), round(y * ky), sharp.width(), sharp.height()
+    painter = QPainter(large)
+    painter.drawImage(rect[0], rect[1], sharp)
+    painter.end()
+    return large, rect
 
 
 def notes_sheet(

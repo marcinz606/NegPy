@@ -253,7 +253,7 @@ class ExportSidebar(BaseSidebar):
         self.printing_notes_btn = labeled_action(
             "np.list-pencil",
             tr("Export Notes"),
-            tr("Save the printing notes as a JPEG in the export folder, at full resolution when HQ is on."),
+            tr("Save the printing notes as a JPEG in the export folder."),
         )
 
         btn_row = QHBoxLayout()

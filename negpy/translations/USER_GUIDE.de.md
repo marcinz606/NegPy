@@ -2,12 +2,13 @@
 
 NegPy ist eine virtuelle Dunkelkammer, die Filmscans zu fertigen Bildern macht. Deine Originaldateien bleiben unverändert. NegPy speichert deine Bearbeitungen in einer lokalen Datenbank. Wähle die Sprache unter Einstellungen → Oberfläche → Sprache und starte NegPy neu. Die Option „Systemstandard“ folgt der Systemsprache und nutzt Englisch, wenn NegPy diese Sprache nicht kennt. Fehlt eine Übersetzung für einen Bereich, zeigt NegPy den englischen Text.
 
-<!-- panel:library src:74dc18b4 -->
+<!-- panel:library src:317279f5 -->
 ### Bibliothek
 
 Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. NegPy verschiebt, benennt oder löscht deine Dateien nie.
 
 *   **+**: **Ordner als Rolle importieren…** macht aus einem Ordner eine Rolle und öffnet sie. **Unterordner als Rollen importieren…** macht aus jedem Unterordner mit Bildern eine Rolle. Auf die Bibliothek gezogene Ordner werden ebenfalls importiert.
+*   **Neue Rolle scannen…**: richtet die nächste zu scannende Rolle ein.
 *   **Klicke** auf eine Rolle, um über der Liste einige ihrer Fotos und ihre Angaben zu sehen. **Doppelklicke** darauf (oder drücke Enter), um sie zu öffnen.
 *   **⋮** oder Rechtsklick zeigt, was du mit einer Rolle gerade tun kannst: **Öffnen**, **Als fertig markieren** (ein Häkchen und ein blasserer Name), **Alle entladen…**, **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
 *   **Rollen filtern…** (`Ctrl+F`) findet Rollen nach Name, Ordner oder Film. **Sortieren** ordnet sie nach Name oder nach dem Datum, an dem du sie hinzugefügt hast, und **Fertige Rollen ausblenden** blendet dort die fertigen aus. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
@@ -212,7 +213,7 @@ Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (
 
 **Abzugsnotizen** (`Shift+N`) markieren die Masken mit ihren Nummern und Werten im Bild, wie Notizen eines Druckers im Labor.
 
-<!-- panel:lab src:766bce62 -->
+<!-- panel:lab src:83649d68 -->
 ### 6.1 Lab: Farbe und Detail
 
 Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
@@ -223,7 +224,7 @@ Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
 *   **Schärfen**: schärft Details ohne farbige Kanten. Die Falte enthält **Methode** (Unsharp Mask macht Kanten klarer, Dekonvolution macht die Unschärfe des Scanners rückgängig), **Radius** (die Größe des Details in exportierten Pixeln; beurteile ihn in der **Exportgröße** oder mit der **Kornschärfe-Lupe**) und **Maskierung** (schärft nur Kanten, damit Himmel und Haut glatt bleiben).
 *   **Auto-Maskierung** (der Zauberstab neben Methode, auch in der Kopfzeile des Tabs): stellt die Maskierung aus dem Korn jedes Bildes ein. Die Maskierung zeigt den verwendeten Wert, und ein Ziehen verschiebt ihn von dort nach oben oder unten. Ein Export misst das Korn in seiner eigenen Größe neu.
 *   **CLAHE**: lokaler Kontrast, um Details hervorzuheben. Hohe Werte können unnatürlich wirken.
-*   **Kornreduzierung**: glättet das Filmkorn und erhält Kanten. Sie misst das Korn jedes Scans, daher passt ein Wert zu jedem Film und Scanner. Eine kleine Vorschau zeigt die Wirkung nicht: Verwenden Sie **Exportgröße**, die **Kornschärfe-Lupe** oder die **HQ-Vorschau**. Bei 0 ist sie aus.
+*   **Kornreduzierung**: glättet das Filmkorn und erhält Kanten. Sie misst das Korn jedes Scans, daher passt ein Wert zu jedem Film und Scanner. Bei 100 % Zoom ist die Wirkung zu sehen. Ohne GPU-Beschleunigung verwenden Sie **Exportgröße** oder die **Kornschärfe-Lupe**. Bei 0 ist sie aus.
 *   **Glühen** (Falte Effekte): ein weiches Glühen um helle Bereiche, wie der Weichzeichner eines Minilab-Scanners.
 *   **Lichthof** (Falte Effekte): ein rotes Glühen um helle Bereiche, wie es manche Filme zeigen.
 
@@ -685,7 +686,7 @@ Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwe
 *   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die IR-Entfernung hinzu, gespeichert als `_IR`-Datei, die der Filmstreifen ausblendet. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
 *   **Kanalverzögerung**: eine Pause zwischen den Belichtungen eines Scans oder einer Kalibrierung, auch vor der Infrarotbelichtung, für Kameras, die sie brauchen.
 
-<!-- panel:scan_output src:f8215929 -->
+<!-- panel:scan_output src:70f23d78 -->
 ### Ausgabe
 
 Gilt für beide Scanner.
@@ -694,6 +695,7 @@ Gilt für beide Scanner.
 *   **Scans sind**: **Einzelne Fotos** landen im Ordner und erben keine Rolleneinstellungen, etwa für eine Schachtel gemischter Dias. **Eine Rolle** öffnet die Scans als Rolle, deren Bilder Einstellungen teilen können.
 *   **Rolle** (Eine Rolle): der Name der Rolle und ihr Unterordner. Leer lassen, damit der Ordner selbst die Rolle ist. **+** springt zum nächsten unbenutzten Namen (`Roll001` zu `Roll002`).
 *   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
+*   **Neue Rolle…**: richtet die nächste Rolle in einem Fenster ein. Die Zeile darunter zeigt, womit die nächste oder die gerade gescannte Rolle beginnt. Der Stift ändert es. **×** verwirft es vor dem ersten Scan.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:582c41f0 -->

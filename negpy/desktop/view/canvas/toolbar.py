@@ -164,7 +164,7 @@ _COLLAPSE_ORDER = (
     ("export",),
 )
 
-_ZOOM_PRESETS = (25, 50, 100, 200, 400)
+_ZOOM_PRESETS = (25, 50, 100, 200, 400, 800, 1600)
 
 # What the bar shows when no canvas row has it: the photo's tools or the Film Strip's.
 _MODES = ("photo", "roll")
@@ -434,15 +434,8 @@ class ActionToolbar(QWidget):
             action.triggered.connect(lambda _checked=False, p=percent: self._on_zoom_preset(p))
             if percent == 100:
                 self._label(action, "100%", "zoom_100")
-                action.setToolTip(tr("Below HQ the preview is enlarged: the framing is right, but fine detail is not."))
-        zoom_menu.addSeparator()
-        self._zoom_hq_action = zoom_menu.addAction(tr("HQ Preview"))
-        self._zoom_hq_action.setCheckable(True)
-        self._zoom_hq_action.setToolTip(tr("Render the full-resolution scan instead of a downscaled preview"))
-        self._zoom_hq_action.triggered.connect(self.controller.toggle_hq_preview)
-        self._label(self._zoom_hq_action, tr("HQ Preview"), "toggle_hq")
-        # Sized for the common readouts, so zooming up to 1:1 does not move the row.
-        self.btn_zoom.setText(tr("100%"))
+        # Sized for the widest readout, so a zoom does not move the row.
+        self.btn_zoom.setText(tr("{value}%", value=_ZOOM_PRESETS[-1]))
         self._zoom_min_width = self.btn_zoom.sizeHint().width()
         self.btn_zoom.setMinimumWidth(self._zoom_min_width)
 
@@ -654,16 +647,13 @@ class ActionToolbar(QWidget):
         view_menu = overflow_menu.addMenu(_icon("ph.eye"), tr("View"))
         view_menu.setToolTipsVisible(True)
         self._menu_section(view_menu, tr("Zoom"))
-        self._ov_hq_action = view_menu.addAction(tr("HQ Preview"))
-        self._ov_hq_action.setCheckable(True)
-        self._menu_tip(self._ov_hq_action, tr("Toggle high-quality (full-resolution) preview"), "toggle_hq")
         self._ov_fit_action = view_menu.addAction(_icon("ph.corners-out"), tr("Fit to Window"))
         self._menu_tip(self._ov_fit_action, tr("Fit to Window"), "fit_view")
         self._ov_original_action = view_menu.addAction(tr("Original Size (1:1)"))
         self._ov_original_action.setCheckable(True)
         self._menu_tip(
             self._ov_original_action,
-            tr("Original size (100%): one scan pixel per screen pixel, with exact fine detail only in HQ"),
+            tr("Original size (100%): one scan pixel per screen pixel"),
             "zoom_100",
         )
         self._menu_section(view_menu, tr("Show"))
@@ -1675,7 +1665,6 @@ class ActionToolbar(QWidget):
         controller.zones_style_changed.connect(lambda _style: self._sync_zone_row())
         self.session.color_vision_changed.connect(self._sync_zone_row)
 
-        self._ov_hq_action.triggered.connect(controller.toggle_hq_preview)
         self._ov_rot_l_action.triggered.connect(lambda: self.rotate(1))
         self._ov_rot_r_action.triggered.connect(lambda: self.rotate(-1))
         self._ov_flip_h_action.triggered.connect(lambda: self.flip("horizontal"))
@@ -1710,7 +1699,7 @@ class ActionToolbar(QWidget):
 
     def _refresh_zoom_readout(self) -> None:
         percent = self._zoom_percent
-        self.btn_zoom.setText(tr("{value}% HQ", value=percent) if self.session.state.hq_preview else tr("{value}%", value=percent))
+        self.btn_zoom.setText(tr("{value}%", value=percent))
         # A longer readout raises the minimum and asks for a new layout, or it clips under the chevron.
         width = max(self._zoom_min_width, self.btn_zoom.sizeHint().width())
         if width != self.btn_zoom.minimumWidth():
@@ -1856,8 +1845,6 @@ class ActionToolbar(QWidget):
         self.btn_next.setEnabled(0 <= display_idx < model.rowCount() - 1)
         self._ov_prev_action.setEnabled(self.btn_prev.isEnabled())
         self._ov_next_action.setEnabled(self.btn_next.isEnabled())
-        self._ov_hq_action.setChecked(state.hq_preview)
-        self._zoom_hq_action.setChecked(state.hq_preview)
         self._refresh_zoom_readout()
         self._sync_view_state()
         self._sync_tool_row()

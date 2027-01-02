@@ -190,7 +190,7 @@ While a proof is open, the arrow keys pick the version on that side, `Ctrl+Z` ta
 ## Mouse
 | Input | Action |
 |-----|--------|
-| `Mouse Wheel` | Zoom in / out (up to 400%); **Reverse scroll zoom** in Preferences flips the direction |
+| `Mouse Wheel` | Zoom in / out (up to 1600%); **Reverse scroll zoom** in Preferences flips the direction |
 | `Alt` + `Mouse Wheel` | Brush Size up / down, for the heal, scratch and exclusion brushes |
 | `Pinch` | Zoom in / out; sizes the brush instead while the Heal or Scratch tool is live, or a right-click is set to exclude |
 | `Middle Click` + `Drag` | Pan zoomed image |

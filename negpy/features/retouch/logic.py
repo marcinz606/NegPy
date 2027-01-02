@@ -1,6 +1,7 @@
 import hashlib
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from typing import List, Optional, Tuple
 
 import negpy_core
@@ -8,7 +9,7 @@ import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.geometry.logic import smooth_polyline
-from negpy.features.retouch.models import HEAL_SIZE_REF
+from negpy.features.retouch.models import HEAL_SIZE_REF, RetouchConfig
 from negpy.kernel.image.logic import get_luminance
 from negpy.kernel.image.validation import ensure_image
 from negpy.kernel.system.logging import get_logger
@@ -69,6 +70,9 @@ _PAINT_SIZE_MAX = 16.0
 # Cross-section band-pass: film grain is finer, image structure broader.
 _SCRATCH_FINE_PX = 1.2
 _SCRATCH_BROAD_PX = 9.0
+# The band-pass answers a scratch with a line of the other sign beside it, up to this far away.
+_SCRATCH_LOBE_PX = 5 * _SCRATCH_BROAD_PX
+_SCRATCH_LOBE_MAX = 1.3  # and at most this many times as strong
 # The ridge response is normalized by a *local* noise scale. A global one lets a busy
 # corner set the bar and buries a faint scratch running through smooth sky.
 _SCRATCH_NOISE_WIN = 151
@@ -77,6 +81,7 @@ _SCRATCH_NOISE_WIN = 151
 # axis-aligned collapse to smear the ridge away.
 _SCRATCH_SLOPE_MAX = 0.02
 _SCRATCH_SLOPE_STEP = 0.00025
+_SCRATCH_SLOPE_NEAR = 0.002  # searched around the slope of a line traced before
 # Rows searched either side of the click, and how hard the fit is pulled back toward it.
 # Without the pull it snaps to the strongest ridge in the band, not the one clicked.
 _SCRATCH_SEARCH_ROWS = 30
@@ -456,6 +461,30 @@ def manual_bake_token(retouch) -> str:
     return "|heal" + hashlib.sha1(payload).hexdigest()[:12]
 
 
+def repairs_between(old: RetouchConfig, new: RetouchConfig) -> Optional[List[Tuple[Sequence, float]]]:
+    """The strokes that only one of two edits has, as (points, the width they can change at HEAL_SIZE_REF), or None where
+    more than strokes differs. The brush settings only shape the next stroke."""
+    brushes = ("manual_dust_size", "clone_strength", "clone_feather", "clone_match_tone")
+    lists = ("manual_dust_spots", "manual_heal_strokes", "scratch_lines", "clone_strokes")
+    if replace(old, **{name: getattr(new, name) for name in brushes + lists}) != new:
+        return None
+
+    def plain(part):  # the edit history has lists for tuples
+        return tuple(plain(p) for p in part) if isinstance(part, (list, tuple)) else part
+
+    found: List[Tuple[Sequence, float]] = []
+    for name in lists:
+        ours, theirs = plain(getattr(old, name)), plain(getattr(new, name))
+        for stroke in [s for s in ours if s not in theirs] + [s for s in theirs if s not in ours]:
+            if name == "manual_dust_spots":
+                found.append(([stroke[:2]], stroke[2]))
+            elif name == "scratch_lines":
+                found.append(([stroke[:2], stroke[2:4]], max(stroke[4], 2 * _SCRATCH_WIDTH_MAX)))
+            else:
+                found.append((stroke[0], stroke[1]))
+    return found
+
+
 def scratch_detect_bar(slider: float) -> float:
     """UI sensitivity (higher = conservative) -> the ridge bar a scratch must clear."""
     s = float(np.clip(slider, 0.0, 1.0))
@@ -499,16 +528,38 @@ def _shear_rows(plane: np.ndarray, slope: float, about_x: float, width: int) -> 
     return negpy_core.warp_affine(np.ascontiguousarray(plane, dtype=np.float32), m.astype(np.float64), (width, plane.shape[0]))
 
 
-def trace_scratch(img: ImageBuffer, nx: float, ny: float, threshold: float = 0.5) -> Optional[Tuple[float, float, float, float, float]]:
-    """One click near a transport scratch → ``(nx0, ny0, nx1, ny1, width)``, or None.
+ScratchLine = Tuple[float, float, float, float, float]  # nx0, ny0, nx1, ny1, width
+
+
+def trace_scratch(
+    img: ImageBuffer, nx: float, ny: float, threshold: float = 0.5, scan: Optional[Tuple[int, int]] = None, slope: Optional[float] = None
+) -> Optional[ScratchLine]:
+    """One click near a transport scratch → its line, or None. ``scan``: the size (height, width) of the photo that the
+    click and the line are on, where *img* is a smaller copy of it. ``slope``: about how the scratch runs, if known.
 
     The slope is fitted, not assumed: film is rarely square to the sensor, and a fraction of a
     degree is enough to smear the ridge across many rows and lose the integration this depends
     on. ``width`` is for the on-screen guide; the repair re-grows the band itself.
     """
+    found = _trace(img, nx, ny, threshold, scan, slope)
+    return None if found is None else found[0]
+
+
+def _trace(
+    img: ImageBuffer, nx: float, ny: float, threshold: float, scan: Optional[Tuple[int, int]], slope: Optional[float]
+) -> Optional[Tuple[ScratchLine, float]]:
+    """`trace_scratch`, with how strong the line is, above 0 where it is denser than the film around it."""
     h, w = img.shape[:2]
-    w1, h1 = max(w - 1, 1), max(h - 1, 1)
-    cx, cy = float(nx) * w1, float(ny) * h1
+    scan_h, scan_w = scan if scan and all(scan) else (h, w)  # (0, 0) before a photo's size is known
+
+    # 0 and 1 are the centers of the outermost pixels, and those of a smaller copy lie further in.
+    def to_px(at: float, edge: int, scan_edge: int) -> float:
+        return (at * max(scan_edge - 1, 1) + 0.5) * edge / scan_edge - 0.5
+
+    def from_px(at: float, edge: int, scan_edge: int) -> float:
+        return ((at + 0.5) * scan_edge / edge - 0.5) / max(scan_edge - 1, 1)
+
+    cx, cy = to_px(float(nx), w, scan_w), to_px(float(ny), h, scan_h)
     bar = scratch_detect_bar(threshold)
     y0 = max(0, int(cy) - _SCRATCH_SEARCH_ROWS)
     y1 = min(h, int(cy) + _SCRATCH_SEARCH_ROWS)
@@ -524,6 +575,8 @@ def trace_scratch(img: ImageBuffer, nx: float, ny: float, threshold: float = 0.5
     pull = np.exp(-0.5 * ((np.arange(y0, y1) - cy) / _SCRATCH_CLICK_PULL) ** 2)
 
     slopes = np.arange(-_SCRATCH_SLOPE_MAX, _SCRATCH_SLOPE_MAX + 1e-9, _SCRATCH_SLOPE_STEP)
+    if slope is not None:
+        slopes = slopes[np.abs(slopes - slope) <= _SCRATCH_SLOPE_NEAR]
     # Each slope shears the ridge with its reach, then cuts the search rows: a line leaves them
     # across a wide frame.
     found = negpy_core.scratch_slope_search(np.ascontiguousarray(z, dtype=np.float32), cx, (y0 - z0, y1 - z0), pull, slopes)
@@ -544,7 +597,42 @@ def trace_scratch(img: ImageBuffer, nx: float, ny: float, threshold: float = 0.5
     # For the guide only: the repair grows its own band per column.
     grown = _grow_band(_shear_rows(z, slope, cx, w), row - z0, cols, max_half, float(np.sign(along.mean()) or 1.0), bar)
     width = float(np.clip(2.0 * float(np.median(grown.sum(axis=0))) / max(scale, 1e-6), _SCRATCH_WIDTH_MIN, _SCRATCH_WIDTH_MAX))
-    return (x0 / w1, (row + slope * (x0 - cx)) / h1, x1 / w1, (row + slope * (x1 - cx)) / h1, width)
+    ends = [(from_px(x, w, scan_w), from_px(row + slope * (x - cx), h, scan_h)) for x in (x0, x1)]
+    return (*ends[0], *ends[1], width), float(along.mean())
+
+
+def refine_scratch(
+    img: ImageBuffer, line: Optional[ScratchLine], nx: float, ny: float, threshold: float, scan: Tuple[int, int], reach: float
+) -> Optional[ScratchLine]:
+    """The scratch at a click, traced on *img*, the whole scan. ``line``: what `trace_scratch` found from there on a smaller
+    copy, which can be a stronger scratch beside it, and then the one at the click is taken. With nothing there, ``line``
+    is traced again, and it stays as it is where nothing is found within ``reach`` px of it."""
+    if line is None:
+        return trace_scratch(img, nx, ny, threshold, scan)
+    x0, y0, x1, y1, _ = line
+    h, w = scan
+    # Scratches of one transport run alike.
+    slope = 0.0 if x1 == x0 else (y1 - y0) * (h - 1) / ((x1 - x0) * (w - 1))
+    x = min(max(nx, min(x0, x1)), max(x0, x1))
+
+    def y_at(found: ScratchLine) -> float:
+        a, b, c, d, _ = found
+        return b if c == a else b + (d - b) * (x - a) / (c - a)
+
+    def apart(a: ScratchLine, b: ScratchLine) -> float:
+        return abs(y_at(a) - y_at(b)) * (h - 1)
+
+    at_click = _trace(img, nx, ny, threshold, scan, slope)
+    if at_click is not None and apart(at_click[0], line) <= reach / 2:
+        return at_click[0]
+    again = _trace(img, x, y_at(line), threshold, scan, slope)
+    if again is not None and apart(again[0], line) > reach:
+        again = None
+    if at_click is None:
+        return line if again is None else again[0]
+    if again is None or apart(again[0], at_click[0]) > _SCRATCH_LOBE_PX:
+        return at_click[0]
+    return again[0] if -_SCRATCH_LOBE_MAX <= at_click[1] / again[1] < 0 else at_click[0]
 
 
 def _grow_band(sheared: np.ndarray, row: int, xs: np.ndarray, max_half: int, sign: float, bar: float) -> np.ndarray:

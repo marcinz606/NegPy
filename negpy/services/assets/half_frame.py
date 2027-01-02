@@ -463,8 +463,11 @@ def _gutter_scan(a: np.ndarray) -> tuple[float, float, float]:
     d2 = float(sm[center] - sm[min(w - 1, center + delta)])
     if min(abs(d1), abs(d2)) < 0.04 or d1 * d2 <= 0:
         return 0.5, 0.0, 0.0
-    # Unexposed film is uniform top to bottom; a bright/dark in-scene feature isn't.
-    if float((a[::step, center] / peak_val).std()) > 0.10:
+    # Unexposed film is uniform top to bottom; a bright/dark in-scene feature isn't. A holder or
+    # rebate can cross the line's ends, so only its middle 60% counts.
+    line = a[::step, center] / peak_val
+    n = len(line)
+    if float(line[int(n * 0.2) : int(n * 0.8)].std()) > 0.10:
         return 0.5, 0.0, 0.0
     thickness = min(_MAX_GUTTER_THICKNESS, max(0.0, (right_edge - left_edge) / w))
     return float(center_f / w), float(thickness), min(abs(d1), abs(d2))

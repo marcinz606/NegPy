@@ -111,6 +111,11 @@ def _photo(shape, config) -> np.ndarray:
     return out
 
 
+def _inside(picture) -> tuple:
+    ys, xs = np.nonzero(picture.max(axis=2) > 20)
+    return xs.min(), ys.min(), xs.max(), ys.max()
+
+
 def _canvas() -> ImageCanvas:
     with patch("negpy.desktop.view.canvas.widget.GPUDevice") as gpu:
         gpu.get.return_value.is_available = False
@@ -132,13 +137,20 @@ def test_the_soft_picture_is_drawn_where_the_sharp_one_lands(qapp, name, turn):
     gpu.canvas = SimpleNamespace(get_context=lambda _: context, request_draw=lambda *_: None)
     gpu.initialize_gpu(device, None)
 
-    def draw(shape, place) -> np.ndarray:
+    def draw(shape, place, hold=False) -> np.ndarray:
         pixels = _photo(shape, config)
         texture = GPUTexture(pixels.shape[1], pixels.shape[0])
         texture.upload(pixels)
-        gpu.update_texture(texture, _render(config, shape)[2])
+        rect = _render(config, shape)[2]
+        gpu.update_texture(texture, rect)
         gpu.place = place
         gpu.display_rotation, gpu.display_flip_h = turn % 4, turn >= 4
+        gpu.compare_mode_code = 0
+        if hold:  # the same photo as the other print, and nothing in the picture itself
+            other = GPUTexture(pixels.shape[1], pixels.shape[0])
+            other.upload(np.zeros_like(pixels))
+            gpu.set_compare_state(texture, rect, rect, 0.5, 2, redraw=False)
+            gpu.current_texture_view = other.view
         gpu._draw_frame()
         raw = device.queue.read_texture({"texture": screen}, {"bytes_per_row": side * 4, "rows_per_image": side}, (side, side, 1))
         return np.frombuffer(raw, np.uint8).reshape(side, side, 4)[..., :3].astype(int)
@@ -146,6 +158,7 @@ def test_the_soft_picture_is_drawn_where_the_sharp_one_lands(qapp, name, turn):
     try:
         want = draw(sharp, None)
         placed, own = (draw(soft, place) for place in (_place(config, soft, sharp), None))
+        before = draw(soft, _place(config, soft, sharp), hold=True)
     finally:
         gpu.context = gpu.render_pipeline = None
         canvas.close()
@@ -154,6 +167,9 @@ def test_the_soft_picture_is_drawn_where_the_sharp_one_lands(qapp, name, turn):
     # The edge between photo and border is softer in the soft picture, so the last 2% may differ.
     assert np.percentile(np.abs(placed - want), 98) <= 2
     assert np.percentile(np.abs(own - want), 98) > 8
+    left, top, right, bottom = _inside(want)
+    photo = slice(top + 4, bottom - 4), slice(left + 4, right - 4)
+    assert name == "border" or np.percentile(np.abs(before - want)[photo], 98) <= 2, "the other print of a comparison too"
 
 
 def _shown_canvas(qapp, config, place, shape=SOFT) -> ImageCanvas:
@@ -209,6 +225,8 @@ def test_only_the_soft_picture_of_an_hq_drag_gets_a_place():
     state.preview_raw, state.preview_proxy = np.empty(SHARP, np.uint8), np.empty(SOFT, np.uint8)
     win = MagicMock(state=state, _shown_rotation=lambda *_: (None, (0.5, 0.5)), _is_outdated=lambda: False)
     win.controller.preview_long_edge = lambda source: float(max(source.shape))
+    whole = win.controller.sharp_viewer.whole_shape
+    whole.return_value = None
     win.controller.display_transform_params.return_value = ("sRGB", None, None)
     win._sharp_place = lambda *a: MainWindow._sharp_place(win, *a)
 
@@ -220,5 +238,36 @@ def test_only_the_soft_picture_of_an_hq_drag_gets_a_place():
     assert place() == _place(config)
     assert place(interactive=False) is None
     assert place(render_identity=None) is None
-    state.preview_proxy = None  # HQ is off
+    state.preview_proxy = None  # no soft copy
     assert place() is None
+
+    # Every settled print is the soft one: the scan's own pixels go over it.
+    state.preview_raw = np.empty(SOFT, np.uint8)
+    whole.return_value = SHARP[:2]
+    assert place(interactive=False) == _place(config)
+
+    # A drag prints a smaller copy of the preview.
+    state.preview_proxy = np.empty((533, 800, 3), np.uint8)
+    size, rect = _render(config, (533, 800, 3))[1:]
+    proxy = dict(base_positive=SimpleNamespace(width=size[0], height=size[1]), content_rect=rect)
+    assert place(**proxy) == _place(config, (533, 800, 3))
+
+
+@cases
+def test_a_zoomed_drag_lays_the_film_out_where_the_print_is(config):
+    place = _place(config)
+    state = AppState(config=config)
+    state.preview_raw = np.empty(SOFT, np.uint8)
+    controller = MagicMock(print_awaited=False, hand_geometry=config.geometry)
+    controller.sharp_viewer.whole_shape.return_value = SHARP[:2]
+    win = SimpleNamespace(state=state, controller=controller, canvas=SimpleNamespace(film=None), _zoomed_in=lambda: True)
+    win._print_layout, win._film_layout = (place.size, place.rect), None
+    win._print_source = lambda: MainWindow._print_source(win)
+    film = MainWindow._film_view(win, config.geometry)
+    _w, _h, x, y, w, h = film.placement
+    x1, y1, x2, y2 = film.crop
+    # A border ends on whole pixels of its own, and the film has one scale for both edges.
+    off = 0.3 if config.finish.border_size else 0.05
+    assert (x + x1 * w, y + y1 * h, (x2 - x1) * w, (y2 - y1) * h) == pytest.approx(place.rect, abs=off)
+    assert (x1, y1, x2 - x1, y2 - y1) == pytest.approx(place.frame_crop), "the crop of the print, not that of the preview"
+    assert film.placement[:2] == pytest.approx(place.size)

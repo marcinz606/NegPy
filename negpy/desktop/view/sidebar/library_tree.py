@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.view.sidebar.roll import BATCH_ANALYSIS_TOOLTIP
+from negpy.desktop.view.sidebar.scan_output import NEW_ROLL_TIP
 from negpy.desktop.view.confirm import (
     confirm_delete_named,
     confirm_delete_several,
@@ -317,6 +318,7 @@ class LibraryTree(QWidget):
     opening is the expensive step, so it waits for the second click.
     """
 
+    new_roll_requested = pyqtSignal()
     rolls_changed = pyqtSignal()  # a roll was imported, renamed or deleted
     folder_roll_created = pyqtSignal(str)  # a folder was recognized as a roll for the first time
 
@@ -382,6 +384,12 @@ class LibraryTree(QWidget):
         self.hide_done_action.setChecked(bool(self.repo.get_global_setting("library_hide_done", False)))
         self.hide_done_action.toggled.connect(self._on_hide_done)
 
+        self.new_roll_btn = QToolButton()
+        self.new_roll_btn.setIcon(qta.icon("np.film-strip", color=THEME.text_primary))
+        self.new_roll_btn.setText(tr("Scan New Roll…"))
+        self.new_roll_btn.setToolTip(wrap_tooltip(NEW_ROLL_TIP))
+        self.new_roll_btn.clicked.connect(lambda: self.new_roll_requested.emit())
+
         self.import_btn = QToolButton()
         self.import_btn.setIcon(qta.icon("ph.folder-plus", color=THEME.text_primary))
         self.import_btn.setText(tr("Import"))
@@ -415,7 +423,7 @@ class LibraryTree(QWidget):
         self.index_action.setVisible(False)
         self.more_btn.setMenu(more_menu)
 
-        for btn in (self.sort_btn, self.import_btn, self.more_btn):
+        for btn in (self.sort_btn, self.new_roll_btn, self.import_btn, self.more_btn):
             btn.setProperty("boxed", True)
             btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
             btn.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
@@ -424,14 +432,15 @@ class LibraryTree(QWidget):
             btn.setProperty("dropdown", True)
         # The search field needs the width; the menu ticks the order in use.
         self.sort_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self.import_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        for btn in (self.new_roll_btn, self.import_btn):
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.set_sort(self._sort_order, self._sort_descending)
 
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
         toolbar.setSpacing(THEME.space_sm)
         toolbar.addWidget(self.filter_input, 1)
-        for btn in (self.sort_btn, self.import_btn, self.more_btn):
+        for btn in (self.sort_btn, self.new_roll_btn, self.import_btn, self.more_btn):
             toolbar.addWidget(btn)
         self._toolbar = toolbar
         layout.addLayout(toolbar)

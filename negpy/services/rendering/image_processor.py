@@ -405,7 +405,7 @@ def precorrect_key(
     source_hash: str, shape: tuple, settings: WorkspaceConfig, skip_flatfield: bool, gain_slices: tuple, source_orientation: int
 ) -> tuple:
     """Identity of a preview source after flat-field and sensor unmix. Shape and the decode
-    tokens are in it: HQ, Linear RAW and a demosaic change re-decode under an unchanged source_hash."""
+    tokens are in it: a full-size load, Linear RAW and a demosaic change re-decode under an unchanged source_hash."""
     return (
         source_hash,
         shape,
@@ -461,11 +461,6 @@ def _bake_keys(source_hash: str, settings: WorkspaceConfig, demosaic: str, has_i
     luma = luma_bake_token(settings.retouch)
     repair = pre + manual_bake_token(settings.retouch) + luma
     return pre + luma, repair, repair + clone_token(settings.retouch)
-
-
-def repairs_source(retouch: RetouchConfig, has_ir: bool) -> bool:
-    """Whether a render repairs defects in its source before it meters."""
-    return bool(luma_bake_token(retouch) or ir_bake_token(retouch, has_ir) or manual_bake_token(retouch) or clone_token(retouch))
 
 
 class _TwoSlotCache:
@@ -942,12 +937,19 @@ class ImageProcessor:
         repair_hash: str,
         ir_buffer: Optional[np.ndarray],
         detect_buffer: Optional[np.ndarray],
+        keep: bool = True,
     ) -> Tuple[ImageBuffer, Optional[np.ndarray], bool, Optional[np.ndarray], List[np.ndarray]]:
         """Every defect repair, in order, each from its cache where it can: (repaired buffer, IR mask, IR degenerate,
-        dust score, hair masks). The caller holds `_prepare_gate`."""
+        dust score, hair masks). Without `keep`, none leaves a copy in a cache. The caller holds `_prepare_gate`."""
+
+        def done() -> None:
+            if not keep:
+                self._drop_repairs()
+
         orig_ret = settings.retouch
         unbaked = _search_source(img, orig_ret)
         img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
+        done()
         timing.lap("IR repair")
 
         detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
@@ -957,18 +959,56 @@ class ImageProcessor:
         dust_label = _dust_step_label(orig_ret)
         timing.lap("dust detect")
         auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
-        img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
+        auto_key = auto_hash + hair_bake_token(orig_ret)
+        without_hairs = self._hair_cache.get((auto_key, img.shape)) if auto_hairs else None
+        if without_hairs is not None:
+            img = without_hairs  # without the specks too
+        else:
+            img = self._luma_bake(img, detected_dust, auto_key, dust_label)
+        done()
         timing.lap("dust repair")
-        if auto_hairs:
-            img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
+        if auto_hairs and without_hairs is None:
+            img = self._hair_inpaint(img, auto_hairs, auto_key, dust_label)
+            done()
         timing.lap("hair repair")
         img, manual_routed = self._manual_bake(img, settings, repair_hash, unbaked, detect_buffer)
+        done()
         timing.lap("heal")
         img = self._clone_bake(img, settings)
+        done()
         timing.lap("clone")
         if ir_routed is not None or manual_routed:
             hair_masks = auto_hairs + manual_routed  # never mutate the cached list
         return img, ir_corrected_mask, ir_degenerate, detected_dust, hair_masks
+
+    def repaired_source(
+        self,
+        img: ImageBuffer,
+        settings: WorkspaceConfig,
+        source_hash: str,
+        ir_buffer: Optional[np.ndarray],
+        detect_buffer: Optional[np.ndarray],
+        gain_slices: tuple,
+        source_orientation: int,
+        full_size: bool,
+        keep: bool,
+    ) -> ImageBuffer:
+        """*img* pre-corrected and repaired as `run_pipeline` renders it. `keep`: every step leaves its result, a copy as
+        large as *img*, for the next repair to start from."""
+        pre_key = precorrect_key(source_hash, img.shape, settings, False, gain_slices, source_orientation)
+        img = self._precorrected(img, settings, pre_key, gain_slices, source_orientation)
+        auto_hash, repair_hash, _ = _bake_keys(source_hash, settings, settings.process.demosaic_preview, ir_buffer is not None)
+        with self._prepare_gate:
+            shape = img.shape
+            if not keep:
+                self._precorrect_cache.clear()
+            img = self._bake_repairs(img, settings, auto_hash, repair_hash, ir_buffer, detect_buffer, keep)[0]
+            if self._hair_cache.get((auto_hash + hair_bake_token(settings.retouch), shape)) is not None:
+                self._luma_cache.clear()  # only the hair repair reads it
+            img = self._grain_bake(img, settings, full_size)[0]
+            if not keep:
+                self._grain_cache = None
+            return img
 
     def proof_source(
         self,
@@ -1054,8 +1094,8 @@ class ImageProcessor:
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
         # into source_hash invalidates the engine cache when it changes. Stitch buffers arrive
         # per-part flat-fielded, because correcting the composite canvas as one frame would
-        # stretch the gain map across the seam. Shape is in the key: HQ re-decodes the same
-        # file larger under an unchanged source_hash.
+        # stretch the gain map across the seam. Shape is in the key: a full-size load has
+        # more pixels under an unchanged source_hash.
         pre_key = precorrect_key(source_hash, img.shape, settings, skip_flatfield, gain_slices, source_orientation)
         # skip_flatfield buffers come from _load_source_f32 or proof_source, which already applied both.
         if not skip_flatfield:
@@ -1070,8 +1110,8 @@ class ImageProcessor:
                 source_base = base_log_for(pre_key, img) if readback_metrics and cache_stages else cached_base_log(pre_key)
         timing.lap("base read")
         h_orig, w_cols = img.shape[:2]
-        # Fold the buffer resolution into source_hash: toggling HQ re-decodes the same file
-        # at full resolution with unchanged settings, so without this the engine cache
+        # Fold the buffer resolution into source_hash: a full-size load decodes the same file
+        # larger with unchanged settings, so without this the engine cache
         # reports "nothing changed" and returns the stale low-res render.
         auto_hash, repair_hash, base_hash = _bake_keys(
             source_hash + self.preview_ir_token, settings, settings.process.demosaic_preview, ir_buffer is not None
@@ -2846,6 +2886,22 @@ class ImageProcessor:
         for cache in (self._hair_cache, self._ir_recon_cache, self._luma_cache, self._manual_cache):
             cache.drop_older()
         self._prepare_slot = None
+
+    def release_photo(self) -> None:
+        """Drops every full-size copy of the last photo."""
+        self.release_source_cache()
+        self._drop_repairs()
+        self._ir_ratio_key = self._ir_ratio_value = None
+        self._dust_stats_key = self._dust_stats_value = None
+        self._retouch_detect_key = self._retouch_detect_value = None
+
+    def _drop_repairs(self) -> None:
+        """Drops the repaired copies of the source, with the baselines that a next stroke would extend."""
+        for cache in (self._hair_cache, self._ir_recon_cache, self._luma_cache, self._manual_cache):
+            cache.clear()
+        self._manual_inc_img = self._manual_inc_lined = self._manual_inc_out = None
+        self._manual_inc_masks = []
+        self._clone_img = self._clone_out = self._grain_cache = None
 
     def cleanup(self, release_source_cache: bool = True, collect: bool = True, retain: Any = None) -> None:
         """Evacuates transient GPU resources; ``retain`` survives the teardown."""

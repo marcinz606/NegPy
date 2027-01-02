@@ -1,5 +1,5 @@
 import math
-from typing import List, Sequence, Tuple
+from typing import Collection, List, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
@@ -116,22 +116,32 @@ def compute_local_maps(
     distortion_k1: float = 0.0,
     converge_v: float = 0.0,
     converge_h: float = 0.0,
+    window: Optional[Tuple[int, int, int, int]] = None,
+    drawn: Optional[Collection[int]] = None,
 ) -> np.ndarray:
     """Per-pixel dodge/burn maps [h, w, 3 + K] float32, plus 3 with `has_filter_planes`. Planes 0-2 sum the unlimited
     masks' value x feathered alpha: stops (positive = burn), grade delta in ISO-R points, flash fraction; the last 3
     sum `filter_stops`. Plane 3 + k is the alpha of the k-th of `limited_masks`, which cannot be pre-summed because
-    its weight depends on tone."""
+    its weight depends on tone.
+
+    `window` (x, y, w, h) draws only that part of the frame. `drawn` draws only the masks with those indices, and the
+    planes stay those of the whole config."""
     limited = limited_indices(config)
     planes = 3 + len(limited) + (3 if has_filter_planes(config) else 0)
-    if not config.masks:
-        return np.zeros((h, w, planes), dtype=np.float32)
-
+    x, y, out_w, out_h = window or (0, 0, w, h)
     short_side = float(min(h, w))
-    specs = []
-    for i, mask in enumerate(config.masks):
-        if not mask.enabled or len(mask.vertices) < min_points(mask.shape):
-            continue
+    todo = [
+        (i, m) for i, m in enumerate(config.masks) if m.enabled and len(m.vertices) >= min_points(m.shape) and (drawn is None or i in drawn)
+    ]
+    if not todo:
+        return np.zeros((out_h, out_w, planes), dtype=np.float32)
 
+    # The feather blurs film around the window into it, from up to 1.5 sigma away.
+    pad = 2 + int(1.5 * short_side * max((m.feather for _, m in todo if m.shape != MaskShape.GRADIENT), default=0.0))
+    left, top = max(x - pad, 0), max(y - pad, 0)
+    right, bottom = min(x + out_w + pad, w), min(y + out_h + pad, h)
+    specs = []
+    for i, mask in todo:
         transformed = [
             map_coords_to_geometry(
                 rx,
@@ -148,10 +158,17 @@ def compute_local_maps(
             for rx, ry in mask.vertices
         ]
         kind, outline, params = _mask_spec(mask.shape, transformed, h, w, mask.feather * short_side)
+        if kind == "fill":
+            outline = outline - np.array([left, top], dtype=np.int32)
+        sigma, ax, ay, kx, ky = params
+        params = (sigma, ax - left, ay - top, kx, ky)
         plane = limited.index(i) if i in limited else -1
         values = (float(mask.stops), float(mask.grade), float(mask.flash))
         specs.append((kind, outline, params, bool(mask.invert), plane, values, filter_stops(mask) if plane < 0 else (0.0, 0.0, 0.0)))
-    return negpy_core.local_maps((h, w, planes), specs)
+    maps = negpy_core.local_maps((bottom - top, right - left, planes), specs)
+    if maps.shape[:2] == (out_h, out_w):
+        return maps
+    return np.ascontiguousarray(maps[y - top : y - top + out_h, x - left : x - left + out_w])
 
 
 def filter_stops(mask: LocalMask) -> Tuple[float, float, float]:

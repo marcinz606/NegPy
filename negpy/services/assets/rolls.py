@@ -865,6 +865,7 @@ def delete_roll(repo: Any, roll_id: str) -> List[str]:
 _ROLL_SETTINGS_KEYS = (
     "defaults",
     "frame_seed",
+    "new_roll",
     "frame_overrides",
     "frame_baselines",
     "normalization",
@@ -1105,7 +1106,7 @@ def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collect
     source, target = store.get(from_id), store.get(to_id)
     if source is None or target is None:
         return
-    for key in ("defaults", "frame_seed"):
+    for key in ("defaults", "frame_seed", "new_roll"):
         if source.get(key):
             target[key] = copy.deepcopy(source[key])
     if "film_read" in source:
@@ -1120,7 +1121,7 @@ def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collect
 
 
 def frame_seed(repo: Any, roll_id: str) -> Dict[str, Any]:
-    """The roll's values for fields that left its cards, which a frame with no saved edit still starts from."""
+    """The roll's values for fields no card of its holds, which a frame with no saved edit starts from."""
     entry = roll_for_id(repo, roll_id)
     return dict(entry.get("frame_seed", {})) if entry else {}
 
@@ -1132,6 +1133,23 @@ def add_frame_seed(repo: Any, roll_id: str, **fields: Any) -> None:
         return
     entry["frame_seed"] = {**entry.get("frame_seed", {}), **fields}
     _write(repo, store)
+
+
+def start_roll(repo: Any, roll_id: str, plan: Dict[str, Any], defaults: Dict[str, Any], seed: Dict[str, Any]) -> None:
+    """Record the New Roll *plan* a roll starts from, with the card *defaults* and the frame *seed* it gives."""
+    store = _read(repo)
+    entry = store.get(roll_id)
+    if entry is None:
+        return
+    entry["new_roll"] = plan
+    entry["defaults"] = {**entry.get("defaults", {}), **defaults}
+    entry["frame_seed"] = seed
+    _write(repo, store)
+
+
+def roll_start(repo: Any, roll_id: str) -> Optional[Dict[str, Any]]:
+    """The New Roll plan *roll_id* started from, None for a roll made another way."""
+    return (roll_for_id(repo, roll_id) or {}).get("new_roll")
 
 
 def roll_fields_snapshot(repo: Any, roll_id: str, names) -> Dict[str, Any]:

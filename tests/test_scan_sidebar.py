@@ -2080,3 +2080,21 @@ def test_a_slide_adapter_meters_its_one_frame_without_asking(monkeypatch) -> Non
     sidebar.exposure_meter_btn.click()
     _kind, req = controller.started[0]
     assert (req.params.frame, req.params.frame_offset_mm, req.frame_offsets) == (1, 0.0, {})
+
+
+@pytest.mark.parametrize("film, expected", [("bw", "mono"), ("slide", "positive")])
+def test_the_film_of_a_new_roll_waits_for_the_scanner(film: str, expected: str) -> None:
+    """A form edit before the scanner shows must not put the film back to negative."""
+    sidebar, _ = _sidebar(replace(SE_DEVICE, capabilities=replace(SE_DEVICE.capabilities, film_types=())))
+    sidebar.reset_for_new_roll(film)
+    sidebar.pattern_edit.setText("frame")
+    assert sidebar._settings.film_type == expected
+
+
+def test_the_film_of_a_new_roll_waits_for_a_scanner_that_went_away() -> None:
+    device = replace(SE_DEVICE, capabilities=replace(SE_DEVICE.capabilities, film_types=tuple(FILM_TYPES)))
+    sidebar, _ = _sidebar(device)
+    sidebar._on_devices_ready([])
+    sidebar.reset_for_new_roll("bw")
+    sidebar._on_devices_ready([device])
+    assert sidebar.film_type_btn.currentData() == "mono"

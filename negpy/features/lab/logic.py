@@ -84,6 +84,16 @@ def auto_masking(img: ImageBuffer, config: LabConfig) -> Optional[float]:
     return NEUTRAL_MASKING if grain is None else min(AUTO_MASKING_GAIN * grain, 1.0)
 
 
+def masking_from_histogram(grain: np.ndarray) -> float:
+    """auto_masking from the gradient histogram of sharpen_grain_hist.wgsl, or from the sum of several; mirrors
+    sharpen_grain_pick.wgsl."""
+    counted = np.cumsum(grain, dtype=np.int64)
+    if counted[-1] == 0:
+        return NEUTRAL_MASKING
+    middle = int(np.searchsorted(counted, counted[-1] * 3 // 10, side="right"))
+    return min(AUTO_MASKING_GAIN * (middle + 0.5) / 256.0, 1.0)
+
+
 def effective_masking(config: LabConfig, auto: Optional[float]) -> float:
     if auto is None:
         return config.sharpen_masking

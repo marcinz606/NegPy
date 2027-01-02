@@ -30,6 +30,7 @@ from negpy.features.exposure.normalization import (
     unmix_log_image,
 )
 from negpy.features.process.fade import (
+    CrossoverOffsets,
     apply_crossover,
     crossover_offsets,
     crossover_space,
@@ -44,6 +45,7 @@ from negpy.features.process.models import ProcessConfig
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.transparency.logic import (
     TRANSFER_DENSITY_RANGE,
+    DensityStage,
     apply_transfer_curve,
     contrast_free_cmy,
     fade_white_grid,
@@ -68,6 +70,27 @@ class TransparencyBaseProcessor:
         # engine.py carries the gate.
         self.cast_strength = cast_strength
 
+    @staticmethod
+    def _through_camera(buf: ImageBuffer, stage: DensityStage) -> ImageBuffer:
+        return buf if stage.pre is None else apply_camera_matrix(negpy_core.nan_to_num(buf, 1e-6, 1.0, 1e-6), stage.pre)
+
+    @staticmethod
+    def _density(linear: ImageBuffer, stage: DensityStage, offsets: Optional[CrossoverOffsets]) -> ImageBuffer:
+        """Log density of *linear*, which is through the camera matrix, after the fade and its crossover."""
+        img_log = negpy_core.log_density_open(np.ascontiguousarray(linear, dtype=np.float32))
+        return relog_matrix_image(apply_crossover(unmix_log_image(img_log, stage.unmix, stage.anchor), offsets), stage.post)
+
+    def process_part(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
+        """`process` for a part of the photo, on the `final_bounds` in `context.metrics` that the whole photo gave. The
+        config holds the fade white and the crossover table which that one measured."""
+        white_space = render_white_space(self.config, context.process_mode, context.cam_xyz, context.camera_wb)
+        density = fade_density(self.config, context.process_mode, white_space)
+        stage = density_stage(self.config, context.cam_xyz, context.camera_wb, density.matrix, density.anchor)
+        table, _ = resolve_crossover(self.config, "", lambda: image, measure=False)
+        linear = self._through_camera(np.ascontiguousarray(image, dtype=np.float32), stage)
+        img_log = self._density(linear, stage, crossover_offsets(table, self.config.fade_crossover))
+        return normalize_log_image(img_log, context.metrics["final_bounds"])
+
     def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
         """
         Camera or source primaries -> working space, then a FIXED log-density window.
@@ -79,7 +102,6 @@ class TransparencyBaseProcessor:
         read are stored below; they move the render only when those toggles are on, and a
         slide starts with both off (auto_meter_for_mode).
         """
-        epsilon = 1e-6
         image = np.ascontiguousarray(image, dtype=np.float32)
         metered = downsample_for_meters(image, self.meter_size) if context.metered is None else context.metered
         an_roi, an_buffer = resolve_analysis_region(
@@ -113,23 +135,18 @@ class TransparencyBaseProcessor:
         # default, so the as-captured render is unperturbed.
         density = fade_density(with_fade_white(self.config, measured), context.process_mode, white_space)
         stage = density_stage(self.config, context.cam_xyz, context.camera_wb, density.matrix, density.anchor)
-
-        def through_camera(buf: ImageBuffer) -> ImageBuffer:
-            return buf if stage.pre is None else apply_camera_matrix(negpy_core.nan_to_num(buf, epsilon, 1.0, epsilon), stage.pre)
-
-        linear = through_camera(image)
-        img_log = negpy_core.log_density_open(np.ascontiguousarray(linear, dtype=np.float32))
+        linear = self._through_camera(image, stage)
         if stage.pre is None:
             log_grid = image_log_grid()
         else:
-            log_grid = prefilter_log_grid(linear if metered is image else through_camera(metered), an_roi, an_buffer)
+            log_grid = prefilter_log_grid(linear if metered is image else self._through_camera(metered, stage), an_roi, an_buffer)
         faded_grid = unmix_log_image(log_grid, stage.unmix, stage.anchor)
         # The crossover table acts in the dye channels after the fade, before the primaries mix them.
         table, measured_table = resolve_crossover(self.config, crossover_space(density, white_space, self.config), lambda: faded_grid)
         if measured_table is not None:
             context.metrics["fade_crossover"] = measured_table
         offsets = crossover_offsets(table, self.config.fade_crossover)
-        img_log = relog_matrix_image(apply_crossover(unmix_log_image(img_log, stage.unmix, stage.anchor), offsets), stage.post)
+        img_log = self._density(linear, stage, offsets)
         floors, ceils = transfer_bounds()
         pre_trim_bounds = LogNegativeBounds(floors=floors, ceils=ceils)
         # White/Black Point manually deviate the fixed window, same technique as the measured

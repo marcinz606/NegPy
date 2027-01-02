@@ -149,11 +149,8 @@ qt_platform = "auto"
 # Limita in pixel la dimensione delle texture GPU, utile sulle schede con poca VRAM. "auto" = nessun limite.
 max_texture_size = "auto"
 
-# Forza l'anteprima HQ attiva/disattiva. Togli il commento per sostituire la preferenza salvata.
-# force_hq_preview = false
-
-# Lato lungo dell'anteprima interattiva in pixel (512-8192). Più alto dà un'area di
-# lavoro più nitida e più VRAM per fotogramma.
+# Lato lungo dell'anteprima piccola in pixel (512-8192). Una modifica appare prima qui.
+# Più alto è più lento e usa più VRAM.
 # preview_render_size = 1600
 
 # Dimensione della cache delle anteprime: tiene in memoria le foto viste di recente per una navigazione istantanea.

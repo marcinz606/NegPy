@@ -6,7 +6,7 @@ import sys
 import time
 from dataclasses import fields, replace
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import negpy_core
 import numpy as np
@@ -39,7 +39,7 @@ from negpy.desktop.view.canvas.picture_place import PicturePlace
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
 from negpy.desktop.view.canvas.navigator import visible_part
 from negpy.desktop.view.canvas.proof_view import ProofView
-from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map
+from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map, sharpened
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import is_text_input_focused, with_alpha
 from negpy.desktop.view.styles.theme import THEME
@@ -77,7 +77,7 @@ from negpy.features.local.logic import limited_indices, min_points, outline_poin
 from negpy.features.local.models import MaskShape
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.retouch.models import HEAL_SIZE_REF
-from negpy.features.retouch.logic import trace_scratch
+from negpy.features.retouch.logic import ScratchLine, trace_scratch
 from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 from negpy.services.view.printing_notes import mask_notes, recipe_lines
@@ -716,6 +716,7 @@ class CanvasOverlay(QWidget):
         self._line_hover: Optional[tuple] = None
         self._line_hover_pos: Optional[QPointF] = None
         self._line_hover_source: Optional[tuple] = None
+        self.find_scratch: Callable[[float, float], Optional[ScratchLine]] = self._scratch_on_preview  # or the controller's
         self._line_hover_timer = QTimer(self)
         self._line_hover_timer.setSingleShot(True)
         self._line_hover_timer.timeout.connect(self._trace_line_hover)
@@ -3008,6 +3009,10 @@ class CanvasOverlay(QWidget):
             self._draw_retouch_pin_badge(painter, pin, kind == "clone", hovered=True)
         painter.restore()
 
+    def _scratch_on_preview(self, rx: float, ry: float) -> Optional[ScratchLine]:
+        st = self.state
+        return trace_scratch(st.preview_raw, rx, ry, st.config.retouch.scratch_threshold, st.original_res)
+
     def _trace_line_hover(self) -> None:
         """Trace the scratch under the cursor so the guide shows what a click would repair."""
         pos = self._line_hover_pos
@@ -3026,7 +3031,7 @@ class CanvasOverlay(QWidget):
         if uv_grid is None or coords is None:
             return
         rx, ry = CoordinateMapping.map_click_to_raw(coords[0], coords[1], uv_grid)
-        found = trace_scratch(preview, rx, ry, self.state.config.retouch.scratch_threshold)
+        found = self.find_scratch(rx, ry)
         if found != self._line_hover:
             self._line_hover = found
             self.update()
@@ -3768,8 +3773,13 @@ class CanvasOverlay(QWidget):
         paint_card(painter, QPointF(rect.x() + _NOTES_CARD_INSET_PX, rect.y() + _NOTES_CARD_TOP_PX), self.recipe())
 
     def printing_notes_sheet(self) -> Optional[QImage]:
-        """The exportable notes sheet: the frame the canvas rendered, the map baked on
-        it, and the recipe in a band below. None when there is nothing to annotate.
+        compose = self.printing_notes()
+        return compose(None) if compose is not None else None
+
+    def printing_notes(self) -> Optional[Callable[[Optional[np.ndarray]], QImage]]:
+        """What makes the exportable notes sheet: the frame the canvas rendered, the map baked on
+        it, and the recipe in a band below. It holds all it needs, so a later edit is not in it, and takes
+        the pixels of a larger print of the same frame, or None. None when there is nothing to annotate.
 
         Converted for sRGB, not the monitor: the sheet is saved as an untagged JPEG."""
         if self.film is not None and self._tool_mode != ToolMode.CROP_MANUAL:
@@ -3784,15 +3794,23 @@ class CanvasOverlay(QWidget):
             uv_grid = self.film.turned(uv_grid)
         if uv_grid is None and self.state.config.local.masks:
             return None
-        return notes_sheet(
-            img,
-            self._content_rect,
+        color_space, proof = self._display_cs, self._proof
+        content = self._content_rect or (0, 0, img.width(), img.height())
+        rest = (
             printed_local(self.state.config.process, self.state.config.local),
             uv_grid,
             self.recipe(),
             palette_for(self.state.color_vision).dodge_burn,
             self.state.config.exposure.grade,
         )
+
+        def compose(larger: Optional[np.ndarray]) -> QImage:
+            if larger is None:
+                return notes_sheet(img, content, *rest)
+            sharp = ImageConverter.to_qimage(np.ascontiguousarray(larger), color_space, None, proof)
+            return notes_sheet(*sharpened(img, content, sharp), *rest)
+
+        return compose
 
     def _draw_local_handles(self, painter: QPainter, shape: MaskShape, ctrl_pts: List[QPointF], color: QColor) -> None:
         """Draw the vertex handles. Only a polygon gets the '+' discs, because only a

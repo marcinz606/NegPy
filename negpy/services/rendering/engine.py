@@ -76,6 +76,27 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
     )
 
 
+def exposed(settings: WorkspaceConfig, img: ImageBuffer, context: PipelineContext) -> ImageBuffer:
+    """The exposure stage: the curve, then Hue Trim."""
+    # The base stage reports a white it measured for itself (`resolve_fade_white`).
+    measured = replace(settings, process=with_fade_white(settings.process, context.metrics.get("fade_white")))
+    white_space = render_white_space(settings.process, context.process_mode, context.cam_xyz, context.camera_wb)
+    img = exposure_processor(measured, white_space).process(img, context)
+    # Rides this stage: it needs the print, and its own stage would re-run everything behind
+    # it on a drag. Stays inside the flat intent below, being a capture fix, not a look.
+    return apply_hue_trim(img, settings.process.hue_trim)
+
+
+def flat_part(
+    settings: WorkspaceConfig, img: ImageBuffer, metrics: dict, cam_xyz: Optional[list] = None, camera_wb: Optional[list] = None
+) -> ImageBuffer:
+    """The Flat master of *img*, a part of the turned photo. *metrics* are of a render of all of it, and *settings* hold
+    the fade which that one measured. Each pixel follows from its own, so parts fit side by side."""
+    context = PipelineContext(img.shape[:2], 1.0, settings.process.process_mode, cam_xyz=cam_xyz, camera_wb=camera_wb)
+    context.metrics["final_bounds"] = metrics["final_bounds"]
+    return exposed(settings, base_processor(settings).process_part(img, context), context)
+
+
 def print_stages(settings: WorkspaceConfig, img: ImageBuffer, context: PipelineContext) -> ImageBuffer:
     """Alternative process, then toning, on the linear print. Each processor gates itself on
     the film mode."""
@@ -365,16 +386,6 @@ class DarkroomEngine:
                 context.metrics["diffusion_roi"] = diff_roi
         timing.lap("diffusion")
 
-        def run_exposure(img_in: ImageBuffer, ctx: PipelineContext) -> ImageBuffer:
-            # The base stage reports a white it measured for itself (`resolve_fade_white`).
-            measured = replace(settings, process=with_fade_white(settings.process, ctx.metrics.get("fade_white")))
-            img_out = exposure_processor(
-                measured, render_white_space(settings.process, ctx.process_mode, ctx.cam_xyz, ctx.camera_wb)
-            ).process(img_in, ctx)
-            # Rides this stage: it needs the print, and its own stage would re-run everything behind
-            # it on a drag. Stays inside the flat intent below, being a capture fix, not a look.
-            return apply_hue_trim(img_out, settings.process.hue_trim)
-
         # Dodge/burn masks are print-exposure inputs, so they key this stage.
         current_img, pipeline_changed = self._run_stage(
             current_img,
@@ -386,7 +397,7 @@ class DarkroomEngine:
                 collapse_weights(settings.process, settings.exposure),
             ),
             "exposure",
-            run_exposure,
+            lambda img_in, ctx: exposed(settings, img_in, ctx),
             context,
             pipeline_changed,
         )

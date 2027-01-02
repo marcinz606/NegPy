@@ -26,7 +26,7 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 
 ### Disposizione dello schermo
 
-*   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
+*   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Una modifica appare subito, e il dettaglio completo della scansione segue. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
 *   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il suo bordo superiore per ridimensionarla. La freccia su quel bordo, o `Ctrl+[`, la chiude e la apre.
 *   **Barra degli strumenti** (sopra l'area di lavoro): **Foto** contiene le frecce dei fotogrammi, zoom, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Sovrapposizioni**, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla ed **Esporta**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Una finestra stretta nasconde alcuni pulsanti. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
 *   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. La freccia accanto al pannello, o `Ctrl+]`, lo nasconde e lo mostra. Trascina il pannello dal bordo superiore per renderlo mobile.
@@ -89,7 +89,7 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 *   **Focometro** (`Maiusc+L`, menu **Sovrapposizioni**): una lente sotto il puntatore che mostra i pixel esportati alla loro dimensione reale, con un valore di nitidezza.
 *   **Vista di riferimento** (`Maiusc+R`): fissa questo fotogramma accanto all'area di lavoro, per adeguarvi gli altri fotogrammi.
 *   **Sonda sul cursore** (`Maiusc+I`, menu **Sovrapposizioni**): mostra la densità e la zona sotto il puntatore.
-*   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**).
+*   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**). Un comando che attiva o disattiva qualcosa indica anche lo stato attuale: **Attivato** o **Disattivato**. Non indica nulla se la foto o il dispositivo non può usarlo.
 
 `Esc` chiude qualsiasi sbirciata o divisione. In una prova ripristina la modifica di partenza. Mentre scrivi in una casella, il primo `Esc` esce dalla casella. In una casella di ricerca o di filtro cancella anche la ricerca.
 
@@ -158,12 +158,13 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 
 ## 2. Libreria e Striscia pellicola
 
-<!-- panel:library src:74dc18b4 -->
+<!-- panel:library src:317279f5 -->
 ### Libreria
 
 La scheda **Libreria** (`Ctrl+L`) elenca i tuoi **rullini**. Un rullino è un gruppo di fotogrammi con un nome, di solito una pellicola: un **rullino-cartella** o un **rullino virtuale**. L'importazione registra la cartella; NegPy non sposta, rinomina né elimina mai i tuoi file.
 
 *   **+**: **Importa cartella come rullino…** crea un rullino da una cartella e lo apre. **Importa sottocartelle come rullini…** crea un rullino da ogni sottocartella che contiene immagini. Anche trascinare delle cartelle sulla Libreria le importa.
+*   **Scansiona nuovo rullino…**: prepara il prossimo rullino da scansionare.
 *   **Fai clic** su un rullino per vedere alcune delle sue foto e i suoi dati sopra l'elenco. **Fai doppio clic** (o premi Invio) per aprirlo.
 *   **⋮** o clic destro mostra che cosa puoi fare ora con un rullino: **Apri**, **Segna come completato** (un segno di spunta e un nome più tenue), **Chiudi tutti…**, **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** ed **Elimina…**. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
 *   **Filtra i rullini…** (`Ctrl+F`) trova i rullini per nome, cartella o pellicola. **Ordina** li dispone per nome o per data di aggiunta, e il suo **Nascondi rullini completati** nasconde quelli completati. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
@@ -408,7 +409,7 @@ Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più sc
 
 ## 6. Scheda Aspetto
 
-<!-- panel:lab src:766bce62 -->
+<!-- panel:lab src:83649d68 -->
 ### 6.1 Lab: colore e dettaglio
 
 Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
@@ -419,7 +420,7 @@ Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
 *   **Nitidezza**: rende più nitidi i dettagli senza bordi colorati. La sua sezione contiene **Metodo** (Maschera di nitidezza rende i contorni più netti; Deconvoluzione annulla la sfocatura dello scanner), **Raggio** (la dimensione del dettaglio, in pixel esportati; valutalo in **Dimensioni di esportazione** o con il **Focometro**) e **Mascheratura** (rende nitidi solo i contorni, così cielo e pelle restano uniformi).
 *   **Mascheratura automatica** (la bacchetta accanto a Metodo, anche nell'intestazione della scheda): imposta la Mascheratura in base alla grana di ogni fotogramma. Mascheratura mostra il valore in uso, e un trascinamento lo sposta in su o in giù da lì. Un'esportazione misura di nuovo la grana alle proprie dimensioni.
 *   **CLAHE**: contrasto locale, per far emergere i dettagli. Valori forti possono sembrare innaturali.
-*   **Riduzione grana**: attenua la grana della pellicola e conserva i bordi. Misura la grana di ogni scansione, quindi un solo valore va bene per qualsiasi pellicola o scanner. Un'anteprima piccola non mostra l'effetto: usa **Dimensioni di esportazione**, il **Focometro** o **Anteprima HQ**. A 0 è disattivata.
+*   **Riduzione grana**: attenua la grana della pellicola e conserva i bordi. Misura la grana di ogni scansione, quindi un solo valore va bene per qualsiasi pellicola o scanner. L'effetto si vede con lo zoom al 100%. Con l'accelerazione GPU disattivata usa **Dimensioni di esportazione** o il **Focometro**. A 0 è disattivata.
 *   **Bagliore** (sezione Effetti): un alone morbido attorno alle zone luminose, come la messa a fuoco morbida di uno scanner da minilab.
 *   **Alonatura** (sezione Effetti): un alone rosso attorno alle zone luminose, come danno alcune pellicole.
 
@@ -941,7 +942,7 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la Rimozione IR, salvata come file `_IR` che la striscia pellicola nasconde. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
 *   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione o di una calibrazione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
-<!-- panel:scan_output src:f8215929 -->
+<!-- panel:scan_output src:70f23d78 -->
 ### Uscita
 
 Condiviso da entrambi gli scanner.
@@ -950,6 +951,7 @@ Condiviso da entrambi gli scanner.
 *   **Scansioni**: **Foto separate** vanno nella cartella e non ereditano impostazioni di rullino, come per una scatola di diapositive miste. **Un rullino** apre le scansioni come rullino, e i suoi fotogrammi possono condividere le impostazioni.
 *   **Rullino** (Un rullino): il nome del rullino e la sua sottocartella. Lascialo vuoto perché la cartella stessa sia il rullino. **+** passa al prossimo nome non usato (da `Roll001` a `Roll002`).
 *   La riga sotto mostra dove va la prossima scansione. Avvisa quando le foto separate finirebbero in una cartella che è già un rullino.
+*   **Nuovo rullino…**: prepara il prossimo rullino in una sola finestra. La riga sotto mostra con che cosa inizia il prossimo rullino, o quello che stai scansionando. La penna lo cambia. **×** lo scarta prima della prima scansione.
 *   **Formato** e **Nome file** (scanner per pellicola): TIFF, oppure TIFF (mono) per il B/N, e il modello del nome file (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:582c41f0 -->
@@ -999,12 +1001,11 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 
 ### Prestazioni
 
-*   **Accelerazione GPU**: esegue la resa sulla scheda grafica. Se disattivata usa la CPU, più lenta, con lo stesso risultato. Se la GPU non funziona all'avvio, una riga ambra qui lo segnala.
+*   **Accelerazione GPU**: esegue la resa sulla scheda grafica. Se disattivata usa la CPU, più lenta. Le esportazioni sono uguali, ma l'area di lavoro mostra solo l'anteprima piccola, senza il dettaglio completo della scansione. Se la GPU non funziona all'avvio, una riga ambra qui lo segnala.
 *   **Limite delle texture GPU**: l'immagine più grande che la GPU carica in una volta. A 0, una GPU integrata usa 6144 px e le altre GPU non hanno limite. Un valore qui sostituisce quel limite. Abbassalo se le esportazioni esauriscono la memoria della GPU.
 *   **Riduci l'uso di memoria in esportazione**: esporta in porzioni più piccole, per un computer in cui le esportazioni esauriscono la memoria della GPU.
-*   **Mostra avviso di memoria GPU**: ti avvisa quando un'anteprima HQ viene ridotta per rientrare.
-*   **Dimensioni dell'anteprima**: la risoluzione dell'area di lavoro. Più alta è più nitida e usa più memoria.
-*   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer HQ** e **Fotogrammi resi**: quanta memoria usa NegPy. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
+*   **Dimensioni dell'anteprima**: le dimensioni dell'anteprima piccola, che una modifica mostra per prima. Un valore più alto è più lento e usa più memoria.
+*   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer a dimensione piena** e **Fotogrammi resi**: quanta memoria usa NegPy. **Buffer a dimensione piena** contiene solo le coppie di mezzi fotogrammi. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
 
 ### Modelli ML
 
@@ -1021,7 +1022,6 @@ Se NegPy si arresta all'avvio o disegna in modo errato, modifica `Documents/NegP
 | `rendering.backend` | `"auto"`, `"vulkan"`, `"dx12"`, `"metal"`, `"cpu"` | Come vengono elaborate le immagini. `"cpu"` disattiva la GPU. |
 | `display.qt_rhi_backend` | `"auto"`, `"vulkan"`, `"d3d12"`, `"metal"`, `"opengl"`, `"software"` | Come viene disegnata la finestra. |
 | `display.qt_platform` | `"auto"`, `"xcb"`, `"wayland"` | Sistema di finestre (solo Linux). |
-| `performance.force_hq_preview` | `true` / `false` | Attiva o disattiva l'Anteprima HQ. |
 | `logging.level` | `"debug"`, `"info"`, `"warning"`, `"error"` | Quanto registra NegPy. Usa `"debug"` per una segnalazione di bug. |
 
 Anche le righe sulla memoria delle Preferenze si possono impostare qui (`max_texture_size`, `preview_render_size`, `preview_cache_max_bytes`, `preview_cache_max_entries`, `preview_cache_max_full_res_entries`, `render_memo_max_entries`).

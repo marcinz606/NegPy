@@ -24,7 +24,6 @@ def _make_toolbar() -> ActionToolbar:
     controller.session = MagicMock()
     controller.session.state = MagicMock()
     controller.session.state.gpu_enabled = False
-    controller.session.state.hq_preview = False
     controller.session.state.compare_mode = False
     controller.session.state.flat_peek = False
     controller.session.state.negative_peek = False
@@ -179,7 +178,6 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
 
     def _all_overflow_actions(self, tb: ActionToolbar) -> list:
         return [
-            tb._ov_hq_action,
             tb._ov_fit_action,
             tb._ov_original_action,
             *tb._source_actions,
@@ -210,7 +208,7 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
         view = submenus["View"].actions()
         headers = [a.defaultWidget().text() for a in view if isinstance(a, QWidgetAction)]
         self.assertEqual([h.upper() for h in headers], ["ZOOM", "SHOW", "COMPARE", "OVERLAYS", "PANELS"])
-        for action in (tb._ov_hq_action, *tb.source_choice.choice_menu.actions(), tb._ov_zones_action, tb._ov_notes_action):
+        for action in (*tb.source_choice.choice_menu.actions(), tb._ov_zones_action, tb._ov_notes_action):
             self.assertIn(action, view)
         self.assertIn("Frame Info", [a.text() for a in view if a.menu() is not None])
         self.assertIn(tb._update_action, submenus["Help"].actions())
@@ -831,19 +829,26 @@ class TestZoomButton(unittest.TestCase):
         self.assertEqual(tb.btn_zoom.text(), "65%")
         self.assertFalse(tb._ov_original_action.isChecked())
 
-    def test_says_when_hq_is_on(self):
+    def test_original_size_is_marked_at_100_percent(self):
         tb = self._toolbar_at(100)
-        tb.session.state.hq_preview = True
         tb._on_zoom_changed(1.0)
-        self.assertEqual(tb.btn_zoom.text(), "100% HQ")
+        self.assertEqual(tb.btn_zoom.text(), "100%")
         self.assertTrue(tb._ov_original_action.isChecked())
 
     def test_a_readout_longer_than_its_slot_relays_the_bar(self):
-        tb = self._toolbar_at(1600)
-        tb.session.state.hq_preview = True
+        tb = self._toolbar_at(160000)
         with unittest.mock.patch.object(tb, "set_available_width") as relayout:
             tb._on_zoom_changed(1.0)
         relayout.assert_called()
+
+    def test_no_zoom_moves_the_row(self):
+        widths = set()
+        for percent in (5, 65, 100, 999, 1000, 1600):
+            tb = self._toolbar_at(percent)
+            tb._on_zoom_changed(1.0)
+            widths.add(tb.btn_zoom.minimumWidth())
+            self.assertLessEqual(tb.btn_zoom.sizeHint().width(), tb.btn_zoom.minimumWidth())
+        self.assertEqual(len(widths), 1)
 
     def test_a_preset_sets_that_zoom(self):
         tb = self._toolbar_at(65)
@@ -851,10 +856,12 @@ class TestZoomButton(unittest.TestCase):
         preset.trigger()
         tb.controller.canvas.zoom_to_percent.assert_called_once_with(200)
 
-    def test_hq_item_drives_the_controller(self):
-        tb = _make_toolbar()
-        tb._zoom_hq_action.trigger()
-        tb.controller.toggle_hq_preview.assert_called_once()
+    def test_the_menu_goes_up_to_1600_percent(self):
+        tb = self._toolbar_at(65)
+        presets = [a for a in tb.btn_zoom.choice_menu.actions() if a.text().split("  ")[0].endswith("%")]
+        self.assertEqual(presets[-1].text(), "1600%")
+        presets[-1].trigger()
+        tb.controller.canvas.zoom_to_percent.assert_called_once_with(1600)
 
 
 class TestFrameArrows(unittest.TestCase):
