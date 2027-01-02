@@ -128,7 +128,10 @@ def test_history_names_a_reset_that_only_changes_the_version():
     assert history_step_label(_on(1), _on(TONE_VERSION)) == ("Tone", "")
 
 
-def test_an_old_edit_keeps_its_thumbnail_and_a_new_photo_does_not():
+def test_an_old_edit_keeps_its_thumbnail_and_a_new_photo_does_not(monkeypatch):
+    # The render version 0.72.0 had. A later one renders every thumbnail again by itself.
+    monkeypatch.setattr("negpy.services.assets.thumbnail_fingerprint.THUMBNAIL_RENDER_VERSION", 51)
+
     def mark(config: WorkspaceConfig) -> str:
         return thumbnail_fingerprint(config, workspace_color_space="Adobe RGB", input_icc_path=None)
 

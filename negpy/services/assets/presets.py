@@ -124,3 +124,9 @@ class MetadataPresets(Presets):
     preset list stays a list of looks."""
 
     _SUBDIR = "metadata"
+
+
+class RollPresets(Presets):
+    """Named sets of New Roll choices, in their own namespace beside the edit presets."""
+
+    _SUBDIR = "rolls"

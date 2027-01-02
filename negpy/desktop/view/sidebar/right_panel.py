@@ -5,6 +5,7 @@ import numpy as np
 from PyQt6.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QHBoxLayout,
     QScrollArea,
     QSizePolicy,
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from negpy.desktop import new_roll
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
@@ -56,6 +58,8 @@ from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack, above_pag
 from negpy.desktop.view.widgets.tab_header import TabHeader, tab_caption
 from negpy.features.process.path import is_mono
 from negpy.desktop.view.widgets.stats import FactsLine, NegativeStatsWidget, ZonePlacementRows
+from negpy.desktop.view.widgets.new_roll_dialog import NewRollDialog
+from negpy.services.assets.gear import GearProfiles
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
 from negpy.desktop.view.widgets.panel_tab import PanelTab
 
@@ -616,11 +620,64 @@ class RightPanel(QWidget):
         page_layout.addWidget(PageScroll(cards), 1)
 
         self.scan_source_btn.currentChanged.connect(self._on_scan_source_changed)
+        self.scan_output.new_roll_requested.connect(self.open_new_roll)
+        self.scan_output.plan_edit_requested.connect(self.edit_roll_plan)
+        self.scan_output.plan_drop_requested.connect(self.controller.drop_new_roll_plan)
+        self.scan_output.scanning_changed.connect(self.library_tree.new_roll_btn.setDisabled)
+        self.library_tree.new_roll_requested.connect(self.open_new_roll)
+        self.controller.new_roll_changed.connect(self.scan_output.sync_plan)
+        self.controller.library_cleared.connect(self.scan_output.sync_plan)
         self.controls_panel.scan_setup_sidebar.capture_picked.connect(self._follow_scan_setup)
         scan.cards_changed.connect(self._sync_scan_cards)
         cam.cards_changed.connect(self._sync_scan_cards)
         self._sync_scan_cards()
         return page
+
+    def open_new_roll(self) -> None:
+        """The New Roll window for the next roll, filled in from the last one, or from the plan that
+        still waits for its first scan."""
+        if self.scan_output.is_scanning():
+            self.controller.set_status(tr("Scan New Roll waits until the scan ends."), 3000)
+            return
+        repo = self.controller.session.repo
+        settings = new_roll.load_settings(repo, self.controller.session.carried_config)
+        waiting = new_roll.load_plan(repo)
+        folder, name = self.scan_output.next_roll()
+        plan = new_roll.NewRollPlan(settings, waiting.once if waiting is not None else {})
+        dlg = self._new_roll_dialog(plan, folder, name)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        plan = dlg.plan()
+        self.scan_output.start_roll(dlg.folder(), dlg.roll_name())
+        self.scan_sidebar.reset_for_new_roll(plan.settings.film)
+        self.controller.start_new_roll(plan)
+        self._follow_scan_setup(plan.settings.source)
+        self.show_tab_by_key("scan")
+
+    def edit_roll_plan(self) -> None:
+        """The pen on the Output card: the waiting plan, or the roll being scanned."""
+        roll_id = self.scan_output.started_roll()
+        plan = new_roll.current_plan(self.controller.session.repo, roll_id) if roll_id is not None else None
+        if roll_id is None or plan is None:
+            self.open_new_roll()
+            return
+        dlg = self._new_roll_dialog(plan, self.scan_output.folder(), self.scan_output.roll_name() or "", started=True)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            changed = dlg.plan()
+            self.controller.update_started_roll(roll_id, changed)
+            if changed.settings.film != plan.settings.film:
+                self.scan_sidebar.set_film(changed.settings.film)
+
+    def _new_roll_dialog(self, plan, folder: str, name: str, started: bool = False) -> NewRollDialog:
+        return NewRollDialog(
+            self.window(),
+            plan,
+            GearProfiles.load_library(),
+            folder=folder,
+            name=name,
+            started=started,
+            repo=self.controller.session.repo,
+        )
 
     def _scan_film(self) -> bool:
         return self.scan_source_btn.currentData() == "film"
@@ -967,6 +1024,7 @@ class RightPanel(QWidget):
         self.film_base_btn.toggled.connect(lambda on: self.controller.set_active_tool(ToolMode.FILM_BASE if on else ToolMode.NONE))
         self.clear_film_base_btn.clicked.connect(self.controller.clear_film_base)
         self.controller.config_updated.connect(self._sync_film_base)
+        self.controls_panel.synced.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._on_tool_synced)
         self._sync_film_base()

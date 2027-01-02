@@ -392,3 +392,45 @@ def test_a_white_light_capture_holds_a_white_camera_setup():
     AppController._on_capture_finished(c, ["/hot/R1/R1_Frame001.ARW"])
 
     assert list(c.session.pending_scan_setups.values()) == [scan_setups.rig("camera", "white", scan_setups.ORIGIN_CAPTURE)]
+
+
+def _captured(plan=None, light="white", **req_kw):
+    from negpy.desktop import new_roll
+
+    fields = {"white_mode": False, "rgb_mode": True, "white_process_mode": "auto", "roll_name": "R1", "frame_number": 1, "as_roll": True}
+    c = _controller(capture_req=SimpleNamespace(**{**fields, **req_kw}))
+    c._store["scan_setup"] = {"light": light}
+    if plan is not None:
+        new_roll.save_plan(c.session.repo, new_roll.NewRollPlan(plan))
+    AppController._on_capture_finished(
+        c, ["/hot/R1/r.ARW", "/hot/R1/g.ARW", "/hot/R1/b.ARW"] if req_kw.get("rgb_mode", True) else ["/hot/R1/a.ARW"]
+    )
+    return c, next(iter(c._pending_capture_imports.values()))
+
+
+def test_a_new_roll_plan_decides_the_film_over_the_capture():
+    from negpy.desktop.new_roll import NewRollSettings
+
+    c, pending = _captured(NewRollSettings(film="bw"))
+    assert (pending.process_mode, pending.detect_mode, pending.paper_profile) == (None, False, None)
+    assert pending.linear_raw
+    assert roll_defaults(c.session.repo, c.state.active_roll_id)["process_mode"] == "B&W Negative"
+    assert c._store["new_roll_plan"] is None
+
+
+def test_a_camera_without_a_scanlight_takes_the_default_light():
+    assert _captured(rgb_mode=False, light="narrowband")[1].linear_raw
+    assert not _captured(rgb_mode=False, light="white")[1].linear_raw
+
+
+def test_a_film_scan_gives_the_plan_to_the_roll_it_creates():
+    from negpy.desktop import new_roll
+
+    c = _controller(as_roll=True)
+    c._scan_film = ("mono", "")  # the scanner's own film type gives way to the plan
+    new_roll.save_plan(c.session.repo, new_roll.NewRollPlan(new_roll.NewRollSettings(film="slide", half_frame=True)))
+    AppController._on_scan_frame_done(c, 1, "/out/Roll001/a.tif")
+    plan = new_roll.started_plan(c.session.repo, c.state.active_roll_id)
+    assert plan.settings.film == "slide"
+    assert roll_defaults(c.session.repo, c.state.active_roll_id)["process_mode"] == "Transparency"
+    c.new_roll_changed.emit.assert_called_once()

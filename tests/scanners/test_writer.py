@@ -168,3 +168,11 @@ def test_capture_info_is_stored_in_the_image_description():
         path = write_tiff_16bit(result, os.path.join(tmpdir, "info"))
         with tifffile.TiffFile(path) as tf:
             assert tf.pages[0].description == "NegPy Plustek scan: 3600 dpi"
+
+
+def test_a_scan_has_one_image_description(tmp_path):
+    rgb = np.zeros((4, 4, 3), dtype=np.uint16)
+    path = write_tiff_16bit(ScanResult(rgb=rgb, ir=None, dpi=4000, device_model="x", capture_info="NegPy scan"), str(tmp_path / "a"))
+    with tifffile.TiffFile(path) as tif:
+        codes = [tag.code for tag in tif.pages[0].tags]
+    assert codes.count(270) == 1

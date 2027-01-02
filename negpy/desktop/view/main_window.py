@@ -113,6 +113,7 @@ class _EmptyStateOverlay(QWidget):
     add_files_requested = pyqtSignal()
     import_roll_requested = pyqtSignal()
     scan_requested = pyqtSignal()
+    new_roll_requested = pyqtSignal()
     tour_requested = pyqtSignal()
 
     def __init__(self, parent: QWidget) -> None:
@@ -141,6 +142,7 @@ class _EmptyStateOverlay(QWidget):
         menu = QMenu(self)
         menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.import_roll_requested)
         menu.addAction(tr("Add Files…")).triggered.connect(self.add_files_requested)
+        menu.addAction(tr("Scan New Roll…")).triggered.connect(self.new_roll_requested)
         menu.addAction(tr("Scan…")).triggered.connect(self.scan_requested)
         menu.exec(self.load_btn.mapToGlobal(self.load_btn.rect().bottomLeft()))
 
@@ -378,6 +380,7 @@ class MainWindow(QMainWindow):
         self.empty_state.add_files_requested.connect(lambda: self.file_browser.prompt_add_files())
         self.empty_state.import_roll_requested.connect(lambda: self.right_panel.library_tree.prompt_import_folder())
         self.empty_state.scan_requested.connect(self._show_scan_tab)
+        self.empty_state.new_roll_requested.connect(self.open_new_roll)
         self.empty_state.raise_()
 
         self.loading_overlay = LoadingOverlay(self.canvas)
@@ -530,6 +533,11 @@ class MainWindow(QMainWindow):
         Frame could turn a waiting canvas tool on with no panel in view to show it."""
         if self.drawer.isVisible() and self.right_panel.active_group_key() != "frame":
             self.right_panel.show_tab_by_key("frame")
+
+    def open_new_roll(self) -> None:
+        if not self.drawer.isVisible():
+            self.toggle_controls_dock()
+        self.right_panel.open_new_roll()
 
     def show_library(self, ask_if_unset: bool = True) -> None:
         """Open the Library tab, offering an import when there is no roll yet."""

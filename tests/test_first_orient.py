@@ -2212,7 +2212,7 @@ def test_only_one_background_look_runs_and_a_batch_or_the_preference_ends_it(app
     token = app._begin_batch("autocrop", "x", True)
     app.first_orient_worker.cancel.assert_called_once_with(tasks[0].generation)
     app._end_batch("autocrop", token)
-    app._on_auto_orient_new_changed(False)
+    app.session.set_auto_orient_new(False)
     assert app.first_orient_worker.cancel.call_count == 2 and not app._orient_unseen
 
 
@@ -2371,3 +2371,36 @@ def test_each_kind_of_photo_is_looked_at_while_it_loads(kind: str) -> None:
     ):
         worker.process(task)
     assert looks == [1]
+
+
+@pytest.mark.parametrize("roll_choice", [True, False])
+def test_a_new_roll_has_its_own_auto_orient(app, roll_choice: bool) -> None:
+    from dataclasses import asdict
+
+    from negpy.desktop.new_roll import NewRollPlan, NewRollSettings
+
+    repo = app.session.repo
+    app.session.set_auto_orient_new(not roll_choice)
+    roll_id = rolls.recognize_folder(repo, "/r")
+    rolls.start_roll(repo, roll_id, asdict(NewRollPlan(NewRollSettings(auto_orient=roll_choice))), {}, {})
+    app.state.active_roll_id = roll_id
+    _add(app, "a")
+    assert app._orient_unseen == ({"ha"} if roll_choice else set())
+
+    now = NewRollPlan(NewRollSettings(auto_orient=not roll_choice))
+    app.update_started_roll(roll_id, now)
+    assert app._orient_unseen == (set() if roll_choice else {"ha"})
+
+
+def test_a_closed_frame_of_another_roll_waits_on_when_a_roll_changes_its_choice(app) -> None:
+    from dataclasses import asdict
+
+    from negpy.desktop.new_roll import NewRollPlan, NewRollSettings
+
+    roll_id = rolls.recognize_folder(app.session.repo, "/r")
+    rolls.start_roll(app.session.repo, roll_id, asdict(NewRollPlan(NewRollSettings())), {}, {})
+    app.state.active_roll_id = roll_id
+    _add(app, "a")
+    app._orient_unseen.add("hclosed")
+    app.update_started_roll(roll_id, NewRollPlan(NewRollSettings(auto_orient=False)))
+    assert app._orient_unseen == {"hclosed"}

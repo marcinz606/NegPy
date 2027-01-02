@@ -83,13 +83,17 @@ def _fake_window():
         favourites_sidebar=favourites,
         reveal_widget=MagicMock(),
     )
-    manager = SimpleNamespace(action_for=lambda action_id: (lambda: None) if action_id in ("toggle_compare", "density_up") else None)
+    manager = SimpleNamespace(
+        action_for=lambda action_id: (lambda: None) if action_id in ("toggle_compare", "density_up") else None,
+        state_for=lambda _id: None,
+    )
     presets = QListWidget()
     presets.addItem("Portra Warm")
     window = QMainWindow()
     window.setCentralWidget(QWidget())
     window.right_panel = panel
-    window.controls_panel = SimpleNamespace(presets_sidebar=SimpleNamespace(preset_list=presets, apply_btn=MagicMock()))
+    presets_sidebar = SimpleNamespace(preset_list=presets, apply_btn=MagicMock())
+    window.controls_panel = SimpleNamespace(presets_sidebar=presets_sidebar, synced=MagicMock())
     window.shortcut_manager = manager
     window.drawer = SimpleNamespace(isVisible=lambda: True)
     window._keep = root
@@ -214,7 +218,7 @@ def _real_window():
     window.setCentralWidget(QWidget())
     window.right_panel = panel
     window.controls_panel = panel.controls_panel
-    window.shortcut_manager = SimpleNamespace(action_for=lambda _id: None)
+    window.shortcut_manager = SimpleNamespace(action_for=lambda _id: None, state_for=lambda _id: None)
     window.drawer = SimpleNamespace(isVisible=lambda: True)
     return window, panel
 
@@ -353,6 +357,8 @@ def bar(qapp):
     window.resize(1400, 900)
     window.setStyleSheet(load_stylesheet())
     window.show()
+    # Qt closes a popup when a window becomes active, so that comes first.
+    QApplication.processEvents()
     palette = CommandPalette(window)
     palette._entries = [
         make_entry("slider", "Toe zz", "Exposure › Paper Response", toe),
@@ -461,6 +467,79 @@ def test_a_key_is_a_key_cap_and_a_card_named_as_its_tab_shows_no_place(bar):
     assert shown == {"Tone": ["Tone zz", "Exposure"], "Exports": ["Exports zz"]}
 
 
+def test_an_on_off_command_says_its_state_before_its_key(bar):
+    states = {"on": True, "off": False, "keyed": False, "action": None}
+    bar._window.shortcut_manager.state_for = states.get
+    bar._entries = [
+        make_entry("action", "Toggle One zz", "", "on"),
+        make_entry("action", "Toggle Two zz", "", "off"),
+        make_entry("action", LONG + " zz", "Ctrl+Shift+F", "keyed"),
+        make_entry("action", "Plain zz", "Shift+A", "action"),
+        make_entry("card", "Tone zz", "Exposure", None),
+    ]
+    bar.query.setText("zz")
+    QApplication.processEvents()
+    rows = _rows(bar)
+
+    def words(name):
+        return [label for label in rows[name].findChildren(QLabel) if label.text() in ("On", "Off") and not label.isHidden()]
+
+    said = {name: [w.text() for w in words(name)] for name in rows}
+    assert said == {"Tone": [], LONG: ["Off"], "Plain": [], "Toggle One": ["On"], "Toggle Two": ["Off"]}
+    (on,), (off,), (keyed,) = words("Toggle One"), words("Toggle Two"), words(LONG)
+    assert len({w.mapTo(bar, QPoint()).x() for w in (on, off, keyed)}) == 1
+    assert keyed.geometry().right() < rows[LONG].findChild(KeyCap).geometry().left()
+    assert all(w.width() >= w.sizeHint().width() for w in (on, off, keyed))
+    assert rows[LONG].findChild(ElidedLabel).geometry().right() < keyed.geometry().left()
+    colors = [w.palette().color(w.foregroundRole()) for w in (on, off)]
+    assert colors == [QColor(THEME.text_primary), QColor(THEME.text_off)]
+
+    # They can change in place. The words that stay do not move.
+    places = [w.geometry() for w in (on, off)]
+    states.update(on=False, off=True, keyed=None, action=True)
+    bar._show_states()
+    QApplication.processEvents()
+    assert {name: [w.text() for w in words(name)] for name in rows} == {
+        "Tone": [],
+        LONG: [],
+        "Plain": ["On"],
+        "Toggle One": ["Off"],
+        "Toggle Two": ["On"],
+    }
+    colors = [w.palette().color(w.foregroundRole()) for w in (on, off)]
+    assert colors == [QColor(THEME.text_off), QColor(THEME.text_primary)]
+    assert [w.geometry() for w in (on, off)] == places
+    assert words("Plain")[0].mapTo(bar, QPoint()).x() == on.mapTo(bar, QPoint()).x()
+    states.update(on=True, off=False, action=None)
+
+    # The words stay left of the keys when only a command without a state has one.
+    bar._entries = [make_entry("action", "Toggle Two zz", "", "off"), make_entry("action", "Plain zz", "Shift+A", "action")]
+    bar.query.setText(" zz")
+    QApplication.processEvents()
+    key = next(cap for row in _rows(bar).values() for cap in row.findChildren(KeyCap))
+    word = next(
+        label for row in _rows(bar).values() for label in row.findChildren(QLabel) if label.text() == "Off" and not label.isHidden()
+    )
+    assert word.mapTo(bar, QPoint()).x() + word.fontMetrics().horizontalAdvance(word.text()) < key.mapTo(bar, QPoint()).x()
+
+    # With no key in the list, the words end where a card's place does.
+    bar._entries = [make_entry("action", "Toggle Two zz", "", "off"), make_entry("card", "Tone zz", "Exposure", None)]
+    bar.query.setText("zz ")
+    QApplication.processEvents()
+    ends = [
+        label.mapTo(bar, label.rect().topRight()).x()
+        for row in _rows(bar).values()
+        for label in row.findChildren(QLabel)
+        if label.text() in ("Off", "Exposure")
+    ]
+    assert len(ends) == 2 and len(set(ends)) == 1
+
+    bar._entries = [make_entry("action", "Toggle One zz", "", "on")]
+    states["on"] = False
+    bar.query.setText("toggle one")
+    assert [w.text() for w in _rows(bar)["Toggle One"].findChildren(QLabel) if w.text() in ("On", "Off")] == ["Off"]
+
+
 def test_find_lies_over_the_photo_and_never_starts_left_of_the_window(bar):
     window = bar._window
     photo = window.centralWidget()
@@ -511,3 +590,33 @@ def test_a_click_anywhere_on_an_action_row_runs_it(bar, monkeypatch, part):
     assert not bar.isVisible()
     QTest.qWait(10)
     assert ran == [LONG + " zz"]
+
+
+def test_the_words_share_one_edge_in_a_list_without_keys(bar, monkeypatch):
+    monkeypatch.setattr(command_palette, "tr", {"On": "Attivato", "Off": "Disattivato"}.get)
+    states = {"one": True, "two": False, "three": None}
+    bar._window.shortcut_manager.state_for = states.get
+    bar._entries = [make_entry("action", f"Toggle {name} zz", "", name) for name in states]
+    bar.query.setText("zz")
+    QApplication.processEvents()
+
+    def words():
+        labels = {name: [w for w in row.findChildren(QLabel) if w.property("hint") in ("on", "off")] for name, row in _rows(bar).items()}
+        return {name: (w.text(), w.geometry()) for name, found in labels.items() for w in found if not w.isHidden()}
+
+    before = words()
+    assert {name: text for name, (text, _) in before.items()} == {"Toggle one": "Attivato", "Toggle two": "Disattivato"}
+    states.update(one=False, two=True, three=True)
+    bar._show_states()
+    QApplication.processEvents()
+    after = words()
+    assert {name: text for name, (text, _) in after.items()} == {
+        "Toggle one": "Disattivato",
+        "Toggle two": "Attivato",
+        "Toggle three": "Attivato",
+    }
+    assert len({(place.x(), place.width()) for _, place in [*before.values(), *after.values()]}) == 1
+
+    # A refresh of the panel finds no words of an earlier list.
+    bar.query.setText("no such control")
+    assert bar._states == []

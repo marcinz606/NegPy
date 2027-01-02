@@ -1401,7 +1401,8 @@ class AssetDiscoveryWorker(QObject):
             if os.path.splitext(os.path.basename(path))[0].lower().endswith("_ir"):
                 return stamp, None
             try:
-                probe = probe_frame(path)
+                # Only a camera RAW holds the mosaic the probe reads.
+                probe = probe_frame(path) if loader_factory.is_camera_raw(path) else None
             except Exception:
                 logger.exception("RGB probe failed for %s", path)
                 probe = None

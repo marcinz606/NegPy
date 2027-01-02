@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.kernel.system.text import count_of, human_bytes
+from negpy.desktop import new_roll
 from negpy.desktop.view.sidebar.scan_output import UNSAFE_ROLL_NAME, ScanOutputPanel
 from negpy.desktop.view.styles.templates import (
     default_button_height,
@@ -100,6 +101,11 @@ _CAPTURE_MODE_LABELS: tuple[tuple[ScanCaptureMode, str, str], ...] = (
     ),
 )
 
+_FILM_TYPE_OF_ROLL = {
+    new_roll.COLOR: FilmType.NEGATIVE.value,
+    new_roll.BW: FilmType.MONO.value,
+    new_roll.SLIDE: FilmType.POSITIVE.value,
+}
 _ME_CAPTURE_MODES = (ScanCaptureMode.FIXED_ME, ScanCaptureMode.ADAPTIVE_ME, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
 _STACKING_CAPTURE_MODES = (ScanCaptureMode.MULTI_PASS, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
 
@@ -2080,8 +2086,30 @@ class ScanSidebar(QWidget):
         self.eject_btn.setEnabled(bool(device and device.capabilities.can_eject) and not self._scanning)
         self.status_strip.set_message(tr("Eject failed: {msg}", msg=msg))
 
+    def reset_for_new_roll(self, film: str) -> None:
+        """Clear what belongs to the film that was in the scanner: the frame picks, crops and offsets
+        and the exposure lock. *film* sets Film."""
+        self._drop_strip_state()
+        self._on_unlock_exposure()
+        self.set_film(film)
+
+    def set_film(self, film: str) -> None:
+        """Set Film to the *film* of New Roll. Slide leaves a Kodachrome choice alone."""
+        from dataclasses import replace
+
+        wanted = _FILM_TYPE_OF_ROLL[film]
+        if film == new_roll.SLIDE and self._settings.film_type == FilmType.KODACHROME.value:
+            return
+        if wanted in self._caps_film_types:
+            self.film_type_btn.setCurrentIndex(self.film_type_btn.findData(wanted))
+        else:
+            # No scanner now: the form takes the saved film once one shows.
+            self.settings = replace(self._settings, film_type=wanted)
+            self._save_settings()
+
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
+        self.output.set_scanning("film", active)
         device = self._current_device()
         for body in (self.device_body, self.quality_body, self.framing_body, self.output_body):
             body.setEnabled(not active)
@@ -2142,7 +2170,7 @@ class ScanSidebar(QWidget):
             grain_dissolver=self._grain_dissolver(),
             button_scan=self._caps_button_scan and self.button_btn.isChecked(),
             film_format=self._film_format() or self._settings.film_format,
-            film_type=self._film_type(),
+            film_type=self._film_type() if self._caps_film_types else self._settings.film_type,
             selected_frames=(spec if (spec := self._frame_spec()) is not None else self._settings.selected_frames),
             output_format=str(self.fmt_btn.currentData()),
             filename_pattern=self.pattern_edit.text().strip() or '{{ date }}_{{ "%03d" % seq }}',

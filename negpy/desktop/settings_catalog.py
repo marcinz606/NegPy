@@ -713,6 +713,10 @@ def frame_card_rows(card_key: str) -> list[SettingRow]:
 NON_METADATA_SECTIONS: frozenset[str] = frozenset(title for title, _rows in CATALOG) - {"Metadata"}
 
 # What carries onto a fresh file out of the box. The user's own choice overrides it.
+# A New Roll look: every row but the film, the roll's meter, the rig and one frame's placement.
+_NOT_LOOK = frozenset({"Setup", "Roll Analysis", "Raw Decode", "Crop", "Straighten", "Optics", "Metadata", "Export"})
+LOOK_ROWS: tuple[SettingRow, ...] = tuple(row for title, rows in CATALOG if title not in _NOT_LOOK for row in rows)
+
 DEFAULT_STICKY_IDS: frozenset[str] = frozenset(r.id for r in all_rows() if r.sticky)
 
 # Config attrs whose rows also carry onto a file that already has a saved edit. Everything
