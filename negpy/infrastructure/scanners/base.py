@@ -79,6 +79,8 @@ class ScannerCapabilities:
     roll_discovery: bool = False
     #: Previews are cut from one pass over the whole strip; previewing one frame again shows the same pixels.
     strip_pass: bool = False
+    #: Film is changed by hand and nothing reports it, so frame picks and crops last for one batch.
+    manual_holder: bool = False
     #: One frame at a time in a gate that does not move, so there is nothing to frame. With
     #: `can_eject` it is a slide feeder: an eject lets the next scan take in the next slide.
     fixed_gate: bool = False

@@ -7,6 +7,7 @@ from typing import Optional
 import tifffile
 
 _INFO = re.compile(r"^NegPy Coolscan scan: (?P<model>LS-\d+), (?P<film>\w+), (?P<dpi>\d+) dpi")
+_CANOSCAN_INFO = re.compile(r"^NegPy CanoScan 9000F scan: (?P<film>\w+), (?P<dpi>\d+) dpi")
 # The description of a Nikon Scan profile, such as "LS5000_N v4.0.0.3000". An LS-50 has the LS-5000's.
 _PROFILE = re.compile(rb"\bLS(?P<model>\d+)(?:LS\d+)?_(?P<film>MN|N|P|K) v\d")
 # Where a file has no resolution. ICE only asks whether a scan is finer than a proof.
@@ -41,6 +42,21 @@ def read_coolscan_scan(path: str) -> Optional[ScanOrigin]:
     if profile is None or not across or not per:
         return None
     return ScanOrigin(f"LS-{profile['model'].decode()}", _PROFILE_FILMS[profile["film"]], round(across / per))
+
+
+def canoscan_info(film: str, dpi: int) -> str:
+    """The ImageDescription line that `read_canoscan_scan` reads back."""
+    return f"NegPy CanoScan 9000F scan: {film}, {dpi} dpi"
+
+
+def read_canoscan_scan(path: str) -> Optional[ScanOrigin]:
+    """The CanoScan 9000F scan *path* is, by its ImageDescription. None for any other file."""
+    try:
+        with tifffile.TiffFile(path) as tif:
+            info = _CANOSCAN_INFO.match(str(tif.pages[0].tags.valueof("ImageDescription", "")))
+    except (OSError, ValueError, tifffile.TiffFileError):
+        return None
+    return ScanOrigin(None, info["film"], int(info["dpi"])) if info else None
 
 
 def read_scan_origin(path: str) -> ScanOrigin:

@@ -277,14 +277,14 @@ Auf einem Lith-Abzug wirken nur Selen und Gold. Auf einer Cyanotypie wirkt kein 
 
 **Splittonung** (alle Abzüge): **Schattenstärke** und **Lichterstärke** geben den Schatten und den Lichtern Farbe. **Schattenfarbton** und **Lichterfarbton** wählen die Farbe und erscheinen, sobald die Stärke über 0 liegt.
 
-<!-- panel:retouch src:23ea2141 -->
+<!-- panel:retouch src:9c8ea435 -->
 ### 7.1 Retusche: Staub, Haare, Kratzer
 
 Entfernt Staub, Haare und Kratzer. Jede Reparatur wird aus dem sauberen Film darum herum aufgebaut.
 
 *   **Überlagerung**: **Markiert** zeigt, was die Staubentfernung gefunden hat, stärker dort, wo ICE mehr geändert hat. **IR** zeigt den Infrarotkanal des Scans.
 *   **Optische Entfernung** (auch in der Leiste des Tabs Finish): findet Staub und Haare selbst. **Flecken-Schwelle** und **Haar-Schwelle**: niedriger findet mehr, kann aber echte Details entfernen; 1 ist aus. **Größe**: der größte Staub, der entfernt wird. Um einen Bereich zu schützen, ziehe mit der rechten Maustaste darüber oder klicke mit der rechten Maustaste auf eine Markierung. Die Cursor-Schaltfläche überspringt das Rechtsklick-Menü.
-*   **IR-Entfernung** (Scans mit Infrarotkanal, auch in der Leiste des Tabs Finish): findet Staub im Infrarot, wo ihn das Bild nicht zeigt. Bei neuen Coolscan-Scans ist sie zunächst an, außer bei Kodachrome. S/W wird übersprungen, weil sein Bild auch im Infrarot sichtbar ist. Der Kanal stammt aus 4-Kanal-TIFF- und DNG-Scans oder aus einer `_IR`-Datei neben dem Scan: einem TIFF oder dem RAW eines Kamerascans.
+*   **IR-Entfernung** (Scans mit Infrarotkanal, auch in der Leiste des Tabs Finish): findet Staub im Infrarot, wo ihn das Bild nicht zeigt. Bei neuen Scans vom Coolscan und vom CanoScan 9000F ist sie zunächst an, außer bei Kodachrome. S/W wird übersprungen, weil sein Bild auch im Infrarot sichtbar ist. Der Kanal stammt aus 4-Kanal-TIFF- und DNG-Scans oder aus einer `_IR`-Datei neben dem Scan: einem TIFF oder dem RAW eines Kamerascans.
 *   **Methode** (16-Bit-Farbscans als TIFF): **ICE** reinigt wie Nikon Scan. Es ist für Coolscan gemacht, vergleiche es bei anderen Scannern also mit Standard. Prüfe Kodachrome, dort kann es feine Details löschen. **Standard** ist NegPys eigene Reparatur, die Kodachrome überspringt.
 *   **ICE-Schwellenwert**: niedriger entfernt schwächeren Staub, höher erhält mehr Korn. **Feines ICE** baut fast das ganze Foto neu auf. **IR-Schwellenwert** (Standard): niedriger findet mehr.
 *   **Heilen**: klicke auf eine Markierung oder male über ein Haar oder einen Kratzer, um es zu reparieren. NegPy baut den Bereich unter dem Pinsel aus passendem Film in der Nähe neu auf, mit Korn. Halte den Pinsel nah am Defekt.
@@ -614,7 +614,7 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
 *   **Scan**: startet den Scan und wird währenddessen zu **Stopp**. Der Text daneben oder darunter zeigt, was der Scan macht, und dann seinen Fortschritt. Bei einer Kamera nennt er auch, was noch fehlt.
 
-<!-- panel:scan_device src:d184bd18 -->
+<!-- panel:scan_device src:2b806612 -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
@@ -626,6 +626,8 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor einer langen Rolle den automatischen Ruhezustand aus.
 
 **Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Der 135i scannt die Bilder in seinem Halter. Zieh den Halter nach dem Auswerfen heraus und setz ihn vor dem nächsten Scan neu ein. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
+
+**CanoScan 9000F** und 9000F Mark II (SANE): Leg den Film in seinen Halter und drück **Scan**. NegPy findet jedes Bild und scannt es. Die Streifen zählen von links, jeder von oben. Farbnegative und Dias können zusammen im Halter liegen.
 
 <!-- panel:scan_quality src:19166f73 -->
 ### Film & Qualität

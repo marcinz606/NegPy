@@ -490,7 +490,7 @@ Removes dust, hairs and scratches. Each repair is rebuilt from the clean film ar
 
 *   **Overlay**: **Marked** shows what dust removal found, stronger where ICE changed more. **IR** shows the scan's infrared channel.
 *   **Optical Removal** (also on the Finish tab's bar): finds dust and hairs by itself. **Spot Threshold** and **Hair Threshold**: lower finds more but can remove real detail; 1 is off. **Size**: the largest dust to remove. To protect an area, right-drag over it or right-click a mark; the cursor button skips the right-click menu.
-*   **IR Removal** (scans with an infrared channel, also on the Finish tab's bar): finds dust in infrared, where the picture does not show. It starts on for new Coolscan scans, except Kodachrome. B&W is skipped: its picture shows in infrared too. It reads 4-channel TIFF and DNG scans, or an `_IR` TIFF or camera RAW beside the scan.
+*   **IR Removal** (scans with an infrared channel, also on the Finish tab's bar): finds dust in infrared, where the picture does not show. It starts on for Coolscan and CanoScan 9000F scans, except Kodachrome. B&W is skipped: its picture shows in infrared. It reads 4-channel TIFF and DNG scans, or an `_IR` TIFF or camera RAW beside the scan.
 *   **Method** (16-bit color TIFF): **ICE** cleans like Nikon Scan. On other scanners, compare it with Standard. On Kodachrome it can erase fine detail. NegPy's own **Standard** skips Kodachrome.
 *   **ICE Threshold**: lower cleans fainter dust; higher keeps more grain. **Fine ICE** rebuilds nearly the whole photo. **IR Threshold** (Standard): lower finds more.
 *   **Heal**: click a mark, or paint over a hair or scratch, to repair it. NegPy rebuilds the area under the brush from matching film nearby, grain included. Keep the brush close to the defect.
@@ -904,6 +904,8 @@ To change a roll that you already scan, click the pen on the Output card. Film a
 NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic suspend before a long roll.
 
 **Plustek**: the OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 and 7600i v2 work; for other models, try SANE. The 135i scans the frames of its holder. After an eject, pull the holder out and insert it again before the next scan. On Windows, set up the USB driver first ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: needs no SANE. On Linux, USB needs a udev rule for vendor `04b0`.
+
+**CanoScan 9000F** and 9000F Mark II (SANE): put the film in its holder and press **Scan**. NegPy finds every frame and scans it. The strips count from the left, each from the top. Color negatives and slides can share the holder.
 
 <!-- panel:scan_quality -->
 ### Film & Quality

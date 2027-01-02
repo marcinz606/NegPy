@@ -277,14 +277,14 @@ På en lith-kopi virker bare Selen og Gull. På en cyanotypi virker ingen toner.
 
 **Delt toning** (alle kopier): **Skyggestyrke** og **Høylysstyrke** legger farge til skyggene og høylysene. **Skyggetone** og **Høylystone** velger fargen, og vises når styrken er over 0.
 
-<!-- panel:retouch src:23ea2141 -->
+<!-- panel:retouch src:9c8ea435 -->
 ### 7.1 Retusj: støv, hår, riper
 
 Fjerner støv, hår og riper. Hver reparasjon bygges opp fra den rene filmen rundt den.
 
 *   **Overlegg**: **Merket** viser hva støvfjerningen fant, sterkere der ICE endret mer. **IR** viser skanningens infrarøde kanal.
 *   **Optisk fjerning** (også på linjen i fanen Etterarbeid): finner støv og hår selv. **Flekkterskel** og **Hårterskel**: lavere finner flere, men kan fjerne ekte detaljer; 1 er av. **Størrelse**: det største støvet som fjernes. For å beskytte et område høyredrar du over det eller høyreklikker et merke; pekerknappen hopper over høyreklikkmenyen.
-*   **IR-fjerning** (skanninger med en infrarød kanal, også på linjen i fanen Etterarbeid): finner støv i infrarødt, der bildet ikke vises. Den starter på for nye Coolscan-skanninger, unntatt Kodachrome. S/H hoppes over: bildet vises også i infrarødt. Kanalen kommer fra TIFF- og DNG-skanninger med fire kanaler eller en `_IR`-fil ved siden av skanningen: en TIFF, eller RAW-filen fra en kameraskanning.
+*   **IR-fjerning** (skanninger med en infrarød kanal, også på linjen i fanen Etterarbeid): finner støv i infrarødt, der bildet ikke vises. Den starter på for nye skanninger fra Coolscan og CanoScan 9000F, unntatt Kodachrome. S/H hoppes over: bildet vises også i infrarødt. Kanalen kommer fra TIFF- og DNG-skanninger med fire kanaler eller en `_IR`-fil ved siden av skanningen: en TIFF, eller RAW-filen fra en kameraskanning.
 *   **Metode** (16-biters fargeskanninger i TIFF): **ICE** renser som Nikon Scan. Den er laget for Coolscan, så sammenlign med Standard på andre skannere. Kontroller Kodachrome, der den kan slette fine detaljer. **Standard** er NegPys egen reparasjon, som hopper over Kodachrome.
 *   **ICE-terskel**: lavere fjerner svakere støv, høyere beholder mer korn. **Fin ICE** bygger opp nesten hele bildet på nytt. **IR-terskel** (Standard): lavere finner flere.
 *   **Lege**: klikk på et merke, eller mal over et hår eller en ripe, for å reparere det. NegPy bygger området under penselen opp på nytt fra lignende film i nærheten, med korn. Hold penselen nær feilen.
@@ -614,7 +614,7 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
 *   **Skann**: starter skanningen og blir til **Stopp** mens den pågår. Teksten ved siden av eller under viser hva skanningen skal gjøre, og deretter fremdriften. For et kamera sier den også hva som mangler.
 
-<!-- panel:scan_device src:d184bd18 -->
+<!-- panel:scan_device src:2b806612 -->
 ### Enhet
 
 *   **Motor**: **SANE** (Linux og macOS), **Nikon Coolscan (nkscan)** eller **pyOpticfilm (Plustek)**. Kontrollene følger det skanneren rapporterer.
@@ -626,6 +626,8 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 NegPy holder macOS og Windows våkne mens den skanner. På Linux slår du av automatisk hvilemodus før en lang rull.
 
 **Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 og 7600i v2 virker; for andre modeller kan du prøve SANE. 135i skanner bildene i holderen sin. Etter utmating må du trekke holderen ut og sette den inn igjen før neste skanning. På Windows setter du først opp USB-driveren ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: trenger ikke SANE. På Linux krever USB en udev-regel for leverandøren `04b0`.
+
+**CanoScan 9000F** og 9000F Mark II (SANE): legg filmen i holderen og trykk på **Skann**. NegPy finner hvert bilde og skanner det. Stripene telles fra venstre, hver av dem ovenfra. Fargenegativer og lysbilder kan ligge i holderen sammen.
 
 <!-- panel:scan_quality src:19166f73 -->
 ### Film og kvalitet

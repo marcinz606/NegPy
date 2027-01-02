@@ -24,7 +24,7 @@ from negpy.features.geometry.models import crops_frame, may_auto_orient, with_au
 from negpy.features.geometry.orient import orient_model_available, orient_turns_for_linear
 from negpy.features.process.logic import FilmReading
 from negpy.features.process.models import with_process_mode
-from negpy.infrastructure.loaders.source_kind import with_ice_default, with_scanner_positive_default
+from negpy.infrastructure.loaders.source_kind import with_ir_default, with_scanner_positive_default
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.services.export.launch_recipe import FILM_MODE_AUTO, FILM_MODES, LaunchRecipe, apply_recipe, recipe_intent
@@ -137,7 +137,7 @@ def render_config(
     first open and the way up that Auto Orient found then (``upright``). ``--film-mode`` sets the
     Film Mode of a scan with no saved edit, ``--auto-crop`` arms Auto Crop on a frame that has no
     crop of its own, and ``--auto-orient`` turns an unrotated frame upright."""
-    config = saved if saved is not None else with_ice_default(WorkspaceConfig(), path)
+    config = saved if saved is not None else with_ir_default(WorkspaceConfig(), path)
     mode = FILM_MODES.get(recipe.film_mode or "")
     if config.process.source_color is None:
         film = detect()
