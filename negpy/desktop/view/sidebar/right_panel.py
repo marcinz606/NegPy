@@ -26,6 +26,7 @@ from negpy.desktop.view.sidebar.favourites import FavouritesSidebar
 from negpy.desktop.view.sidebar.history import HistoryPanel
 from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
+from negpy.desktop.view.sidebar.nfr import NfrFramePanel, NfrRollPanel, prompt_nfr_archive
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
     CARD_RAIL,
@@ -464,8 +465,13 @@ class RightPanel(QWidget):
         favourites = make_section(repo, tr("Favorites"), "favourites", self.favourites_sidebar, "ph.star", True)
         edit_btn = favourites.add_header_button("np.sliders", tr("Edit Favorites…: choose which sliders appear here, and in what order."))
         edit_btn.clicked.connect(self.favourites_sidebar.open_editor)
+        self.nfr_frame = NfrFramePanel(self.controller)
+        self.phone_preview_section = make_section(repo, tr("Roll Notes"), "phone_preview", self.nfr_frame, "ph.device-mobile", True)
+        self.controller.session.file_selected.connect(lambda _path: self._sync_phone_preview())
+        self.controller.nfr_changed.connect(self._sync_phone_preview)
+        self._sync_phone_preview()
         basic_page = held_page(
-            tab_page(basic, favourites, self.controls_panel.presets_section),
+            tab_page(basic, self.phone_preview_section, favourites, self.controls_panel.presets_section),
             tab_caption(tr("The controls most frames need"), basic.info_btn),
         )
         self.favourites_sidebar.rebuilt.connect(lambda: align_slider_columns(basic_page))
@@ -528,6 +534,8 @@ class RightPanel(QWidget):
         decides which of the others apply, then Frame Assembly, since it decides what a frame is; the
         cards of every roll come next, the ones set once per scanning rig last."""
         cp = self.controls_panel
+        self.nfr_roll = NfrRollPanel(self.controller, lambda: prompt_nfr_archive(self, self.controller))
+        self.nfr_roll_section = make_section(self.controller.session.repo, tr("Roll Notes"), "nfr_roll", self.nfr_roll, "ph.device-mobile")
         self.roll_tab_header = TabHeader(tr("Roll"), linked=True)
         self.roll_tab_header.bind(
             (
@@ -553,6 +561,7 @@ class RightPanel(QWidget):
             cp.demosaic_section,
             cp.optics_section,
             cp.sensor_section,
+            self.nfr_roll_section,
         )
         return held_page(cards, self.roll_tab_header)
 
@@ -715,6 +724,12 @@ class RightPanel(QWidget):
         scan.output_body.setVisible(film)
         scan.action_row.setVisible(film)
         cam.action_row.setVisible(not film)
+
+    def _sync_phone_preview(self) -> None:
+        shown = self.nfr_frame.has_link()
+        if shown:
+            self.nfr_frame.refresh()
+        self.phone_preview_section.setVisible(shown)
 
     def show_analysis_help(self) -> None:
         from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog
@@ -997,6 +1012,9 @@ class RightPanel(QWidget):
         self.controller.pixel_readout.connect(self._on_pixel_readout)
         self.controller.densitometer_readout.connect(self._on_densitometer)
         self.controller.zone_pins_changed.connect(self._refresh_zone_placement)
+        self.controller.nfr_changed.connect(self._sync_metering_btn)
+        # An import can add gear, which My Gear lists.
+        self.controller.nfr_changed.connect(self.gear_panel.reload_library)
         self.zone_strip.zone_clicked.connect(lambda zone: self.controller.arm_zone_target(float(zone)))
         self.controller.zone_arm_changed.connect(lambda zone: self.zone_strip.set_armed(None if zone is None else int(zone)))
         self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
@@ -1344,12 +1362,17 @@ class RightPanel(QWidget):
     def _refresh_zone_placement(self) -> None:
         # readouts() first: it is what refreshes the cached solution the caption reads.
         self.zone_placement.refresh(self.controller.zone_pin_readouts(), self.controller.zone_solve_caption())
+        self._sync_metering_btn()
+
+    def _sync_metering_btn(self) -> None:
+        self.nfr_frame.sync_metering_btn()
 
     def _update_analysis(self) -> None:
         metrics = self.controller.session.state.last_metrics
         prints = self.controller.zone_placement_available()
         self.zone_strip.set_placement_enabled(prints)
         self.curve_widget.set_traceable(prints)
+        self._sync_metering_btn()
         # The film mode picks the vectorscope's scale, and it can change with the frame.
         self._sync_scale_btn()
 

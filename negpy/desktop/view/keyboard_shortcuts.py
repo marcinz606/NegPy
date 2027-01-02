@@ -769,6 +769,8 @@ class ShortcutManager:
             "toggle_flatfield_peek": controller.toggle_flatfield_peek,
             "toggle_export_size_view": controller.toggle_export_size_view,
             "toggle_zones": controller.toggle_zones_overlay,
+            "place_metering_zones": controller.place_metering_zones,
+            "import_nfr": self.window.file_browser.prompt_import_nfr,
             "toggle_clipping_overlay": controller.toggle_clipping_overlay,
             "toggle_zone_hover_highlight": controller.toggle_zone_hover_highlight,
             "toggle_analysis_overlay": right.analysis_overlay_btn.toggle,

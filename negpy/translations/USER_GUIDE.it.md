@@ -175,7 +175,7 @@ Un rullino-cartella contiene solo i file della propria cartella. Un file che agg
 
 Per salvare come rullino i fotogrammi della Striscia pellicola, usa la Striscia pellicola. **Salva nel rullino-cartella** rende i fotogrammi che provengono tutti da una cartella il rullino di quella cartella; gli altri suoi file risultano rimossi. **Salva come rullino virtuale…** conserva esattamente questi fotogrammi, da qualsiasi cartella. Salva nel rullino-cartella trasforma anche un rullino virtuale di una sola cartella nel rullino di quella cartella. Il nuovo rullino parte con le impostazioni, i blocchi dei riquadri e le modifiche fatte solo nel rullino aperto. Un fotogramma ha un'unica modifica in ogni rullino che lo contiene; clic destro → **Modifica in modo indipendente in questo rullino** gli dà una modifica propria in un rullino.
 
-<!-- panel:frames src:6fc745ad -->
+<!-- panel:frames src:29f0af49 -->
 ### Striscia pellicola
 
 La **Striscia pellicola** mostra i fotogrammi aperti in una riga. Trascina verso l'alto il suo bordo superiore per ingrandire i fotogrammi. Un doppio clic apre la scheda **Fotogramma**.
@@ -188,7 +188,7 @@ La riga **Rullino** della barra degli strumenti contiene:
 *   **Filtro foglio**: tutti i fotogrammi, solo da tenere, nascondi scartati, solo non contrassegnati, oppure i fotogrammi incerti per l'orientamento automatico. Il pulsante è evidenziato mentre un filtro nasconde dei fotogrammi.
 *   **Impostazioni del rullino** (l'etichetta): attrezzatura e dettagli della pellicola per questo fotogramma, per la selezione o per il rullino.
 *   **Applica**: copia le impostazioni scelte di questo fotogramma sulla selezione o sul rullino.
-*   **Fotogrammi**: **Aggiungi file…**, **Aggiungi cartella…**, **Salva nel rullino-cartella**, **Salva come rullino virtuale…**, **Aggiorna miniature**, **Cartella monitorata** (carica i nuovi file che uno scanner salva nella cartella del fotogramma più recente), **Chiudi…**, **Chiudi tutti…** (svuota la Striscia pellicola; il rullino resta nella Libreria), **Reimposta i fotogrammi ai valori predefiniti…**, **Ripristina fotogrammi rimossi…** e **Guida alla Striscia pellicola…**.
+*   **Fotogrammi**: **Aggiungi file…**, **Aggiungi cartella…**, **Importa note del rullino…**, **Salva nel rullino-cartella**, **Salva come rullino virtuale…**, **Aggiorna miniature**, **Cartella monitorata** (carica i nuovi file che uno scanner salva nella cartella del fotogramma più recente), **Chiudi…**, **Chiudi tutti…** (svuota la Striscia pellicola; il rullino resta nella Libreria), **Reimposta i fotogrammi ai valori predefiniti…**, **Ripristina fotogrammi rimossi…** e **Guida alla Striscia pellicola…**.
 
 Il pulsante a griglia apre il **Tavolo luminoso** (`Maiusc+G`): l'intero rullino in righe, per lo smistamento. Un clic seleziona un fotogramma, un doppio clic o `Invio` lo apre nella scheda **Fotogramma**. La barra degli strumenti agisce sui fotogrammi selezionati: **Tieni**, **Scarta**, ruota e rifletti, **Ritaglio automatico** ed **Esporta**, e il menu **Selezionati** contiene l'intero menu del clic destro. Il cursore **Fotogrammi per riga**, `+` e `-`, oppure `Ctrl` con la rotellina cambiano la dimensione dei fotogrammi. `Esc` torna indietro, e così uno strumento dell'area di lavoro o una sbirciata.
 
@@ -289,6 +289,16 @@ La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo ri
 *   **Supporto di stampa**: la carta su cui viene stampata l'immagine.
 
 Quando questa scheda si apre, i riquadri Filtratura, Tono e Risposta della carta tornano a **Globale**, così questi controlli modificano l'intera immagine.
+
+<!-- panel:phone_preview src:be0204f1 -->
+### Note del rullino
+
+Mostra ciò che il file del rullino dice sullo scatto. Il riquadro si trova in **Fotogramma › Base** quando il rullino ha note del rullino (§10.9).
+
+*   **Fotogramma**: il fotogramma del file per questa scansione. Scegline un altro se l’abbinamento è sbagliato, oppure **Nessuno**.
+*   Sotto ci sono tempo di posa, diaframma, ISO e compensazione dell’esposizione.
+*   **Carica punti di misurazione**: fissa i punti misurati sulle zone previste (§3). Trascina un segnaposto che non cade sul suo soggetto.
+*   La foto del telefono serve a confrontare la stampa con la scena. I segni numerati sono i punti misurati.
 
 ---
 
@@ -688,6 +698,18 @@ Corregge gli errori di colore dovuti alla luce, alla fotocamera e alla pellicola
 *   Il pulsante con il campione di colore apre **Misura dalla tabella** (negativi a colori): misura una matrice da una ColorChecker 24, una SpyderCheckr 24 o una DKC-Pro fotografata sulla pellicola. Trascina i quattro punti sulle tacche d'angolo.
 
 **Rifinitura della tinta** (fotocamera con luce a banda stretta): ruota tutte le tinte, per una luce che rende arancioni i gialli o oliva i verdi. Lascia 0 per la luce bianca. A differenza del profilo del sensore, funziona anche sulle diapositive.
+
+<!-- panel:nfr_roll src:9f65149b -->
+### 10.9 Note del rullino
+
+Collega il rullino a un file [NFR](https://github.com/MatthiasToberer/nfr-format) (Negative Film Roll) della versione 1, il formato aperto scritto da app di registro per pellicola come Negativicer. Fotocamera, obiettivo, pellicola, sviluppo, esposizione, data e posizione GPS riempiono i campi Metadati vuoti di ogni fotogramma.
+
+*   **Importa…**: sceglie il file `.nfr` o `.nfr.json`, oppure un vecchio file `.negativicer`. Carica prima le scansioni del rullino.
+*   La riga in alto nomina il file e conta le scansioni che hanno trovato un fotogramma.
+*   **Abbina per**: come una scansione trova il suo fotogramma. **Numero file** usa il numero finale del nome del file. **Ordine** usa l’ordine dei nomi. **Automatico** prova prima il numero, poi l’ordine. Usa **Ordine** quando i nomi finiscono con un contatore della fotocamera.
+*   **Primo fotogramma**: il fotogramma della prima scansione, per **Ordine**. Impostalo quando il rullino inizia con fotogrammi che non hai scansionato.
+*   **Tempi di posa misurati**: aggiunge a ogni esposizione il tempo di posa misurato della fotocamera, se il file lo contiene.
+*   **Rimuovi note…**: scollega il rullino e svuota i valori compilati dalle note. I valori che hai digitato restano.
 
 ---
 

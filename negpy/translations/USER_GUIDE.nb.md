@@ -19,7 +19,7 @@ En mapperull inneholder bare filene i sin egen mappe. En fil du legger til fra e
 
 Bruk filmstripen for å lagre bildene i filmstripen som en rull. **Lagre i mapperull** gjør bilder som alle kommer fra én mappe, til rullen for den mappen. De andre filene i mappen vises som fjernet. **Lagre som virtuell rull…** beholder nøyaktig disse bildene, fra hvilke som helst mapper. Lagre i mapperull gjør også en virtuell rull fra én mappe til rullen for den mappen. Den nye rullen starter med den åpne rullens innstillinger, kortlåser og redigeringene som bare ble gjort i den rullen. Et bilde har én redigering i hver rull som inneholder det. Høyreklikk → **Rediger uavhengig i denne rullen** gir det en egen redigering i én rull.
 
-<!-- panel:frames src:6fc745ad -->
+<!-- panel:frames src:29f0af49 -->
 ### Filmstripe
 
 **Filmstripen** viser de åpne bildene på én rad. Dra den øvre kanten av stripen opp for å gjøre bildene større. Et dobbeltklikk åpner fanen **Bilde**.
@@ -32,7 +32,7 @@ Raden **Rull** på verktøylinjen inneholder:
 *   **Arkfilter**: alle bilder, bare beholdte, skjul forkastede, bare umerkede, eller bildene Autoroter var usikker på. Knappen er uthevet mens et filter skjuler bilder.
 *   **Rullinnstillinger** (merkelappen): detaljer om utstyr og film for dette bildet, utvalget eller rullen.
 *   **Bruk**: kopierer valgte innstillinger fra dette bildet til utvalget eller rullen.
-*   **Bilder**: **Legg til filer…**, **Legg til mappe…**, **Lagre i mapperull**, **Lagre som virtuell rull…**, **Oppdater miniatyrbilder**, **Aktiv mappe** (laster inn nye filer som en skanner lagrer i mappen til det nyeste bildet), **Last ut…**, **Last ut alle…** (tømmer filmstripen; rullen blir værende i biblioteket), **Tilbakestill bilder til standard…**, **Gjenopprett fjernede bilder…** og **Veiledning for filmstripen…**.
+*   **Bilder**: **Legg til filer…**, **Legg til mappe…**, **Importer rullnotater…**, **Lagre i mapperull**, **Lagre som virtuell rull…**, **Oppdater miniatyrbilder**, **Aktiv mappe** (laster inn nye filer som en skanner lagrer i mappen til det nyeste bildet), **Last ut…**, **Last ut alle…** (tømmer filmstripen; rullen blir værende i biblioteket), **Tilbakestill bilder til standard…**, **Gjenopprett fjernede bilder…** og **Veiledning for filmstripen…**.
 
 Rutenettknappen åpner **lysbordet** (`Shift+G`): hele rullen i rader, for sortering. Et klikk velger et bilde, og et dobbeltklikk eller `Enter` åpner det i fanen **Bilde**. Verktøylinjen virker på de valgte bildene: **Behold**, **Forkast**, roter og speilvend, **Autobeskjær** og **Eksporter**, og menyen **Valgte** inneholder hele høyreklikkmenyen. Glidebryteren **Bilder per rad**, `+` og `-`, eller `Ctrl` med rullehjulet endrer bildestørrelsen. `Esc` går tilbake, og det gjør også et lerretsverktøy eller en titt.
 
@@ -109,6 +109,16 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 *   **Kopipapir**: papiret bildet kopieres på.
 
 Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
+
+<!-- panel:phone_preview src:be0204f1 -->
+### Rullnotater
+
+Viser hva rullfilen sier om opptaket. Kortet står under **Bilde › Grunnleggende** når rullen har rullnotater (§10.9).
+
+*   **Bilde**: bildet i rullfilen som hører til denne skanningen. Velg et annet bilde hvis skanningen passet feil, eller **Ingen**.
+*   Under står lukkertid, blender, ISO og eksponeringskompensasjon.
+*   **Last inn målepunkter**: fester punktene du målte på de planlagte sonene (§3). Dra en nål som bommer på motivet.
+*   Med telefonbildet sammenligner du kopien med motivet. De nummererte merkene er punktene du målte.
 
 <!-- panel:autocrop src:ddc1a630 -->
 ### 4.1 Beskjæring
@@ -470,6 +480,18 @@ Korrigerer fargefeil som kommer fra lyset, kameraet og filmen din.
 *   Fargeprøveknappen åpner **Mål fra kart** (fargenegativer): den måler en matrise fra et ColorChecker 24, SpyderCheckr 24 eller DKC-Pro fotografert på filmen. Dra de fire prikkene til hjørnefeltene.
 
 **Justering av fargetone** (kamera med smalbåndslys): dreier alle fargetoner, for et lys som gjør gult oransje eller grønt olivenfarget. Behold 0 for hvitt lys. I motsetning til sensorprofilen virker den også på dias.
+
+<!-- panel:nfr_roll src:9f65149b -->
+### 10.9 Rullnotater
+
+Knytter rullen til en [NFR](https://github.com/MatthiasToberer/nfr-format)-fil (Negative Film Roll) av versjon 1, det åpne formatet som filmloggapper som Negativicer skriver. Kamera, objektiv, film, fremkalling, eksponering, dato og GPS-posisjon fyller da de tomme metadatafeltene for hvert bilde.
+
+*   **Importer…**: velger `.nfr`- eller `.nfr.json`-filen, eller en eldre `.negativicer`-fil. Last inn skanningene av rullen først.
+*   Linjen øverst nevner filen og teller skanningene som fant et bilde.
+*   **Pass etter**: hvordan en skanning finner bildet sitt. **Filnummer** bruker tallet på slutten av filnavnet. **Rekkefølge** bruker rekkefølgen på filnavnene. **Automatisk** prøver tallet først, så rekkefølgen. Bruk **Rekkefølge** når navnene slutter med en teller fra kameraet.
+*   **Første bilde**: bildet til den første skanningen, for **Rekkefølge**. Still det når rullen starter med bilder du ikke skannet.
+*   **Målte lukkertider**: legger kameraets målte lukkertid til hver eksponering når filen har en.
+*   **Fjern notater…**: løser rullen og tømmer verdiene notatene fylte inn. Verdier du skrev inn, blir stående.
 
 <!-- panel:metadata_gear src:1940cf12 -->
 ### Film og utstyr

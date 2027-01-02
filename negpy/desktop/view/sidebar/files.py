@@ -1713,6 +1713,9 @@ class FileBrowser(QWidget):
         roll_menu.setToolTipsVisible(True)
         roll_menu.addAction(tr("Add Files…")).triggered.connect(self.prompt_add_files)
         roll_menu.addAction(tr("Add Folder…")).triggered.connect(self.prompt_add_folder)
+        nfr_action = roll_menu.addAction(tr("Import Roll Notes…"))
+        nfr_action.setToolTip(tr("Add the camera, film, exposure and metering notes of an NFR roll to these frames"))
+        nfr_action.triggered.connect(self.prompt_import_nfr)
         self.save_folder_roll_action = roll_menu.addAction(label_with_shortcut(tr("Save to Folder Roll"), "save_to_folder_roll"))
         self.save_folder_roll_action.triggered.connect(self.save_to_folder_roll)
         self.save_roll_action = roll_menu.addAction(label_with_shortcut(tr("Save as Virtual Roll…"), "save_as_roll"))
@@ -2436,6 +2439,11 @@ class FileBrowser(QWidget):
         if files:
             self.session.repo.save_global_setting("last_open_folder", os.path.dirname(files[0]))
             self.controller.request_asset_discovery(files, auto_open=True, announce_rgb=True, user_add=True)
+
+    def prompt_import_nfr(self) -> None:
+        from negpy.desktop.view.sidebar.nfr import prompt_nfr_archive
+
+        prompt_nfr_archive(self, self.controller)
 
     def prompt_add_folder(self) -> None:
         """Public entry point: also driven by the canvas empty state."""

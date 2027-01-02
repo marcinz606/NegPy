@@ -137,7 +137,7 @@ from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mo
 from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
-from negpy.services.assets import rolls
+from negpy.services.assets import nfr, rolls
 from negpy.services.assets.rehome import (
     folder_roll_missing,
     gone_member_paths,
@@ -724,6 +724,8 @@ class AppController(QObject):
     proof_requested = pyqtSignal(ProofTask)
     proof_changed = pyqtSignal()  # opened, closed, a new round or a new picture in a cell
     zone_pins_changed = pyqtSignal()
+    # The open frame gained or lost NFR metering points.
+    nfr_changed = pyqtSignal()
     rgb_scan_mode_changed = pyqtSignal(bool)  # the mode changed from somewhere other than its button
     half_frame_mode_changed = pyqtSignal(bool)  # a roll became active; each remembers its own toggle
     zone_arm_changed = pyqtSignal(object)  # armed zone, or None
@@ -4552,26 +4554,33 @@ class AppController(QObject):
         self.tool_sync_requested.emit()
         self.request_render()
 
-    def _handle_zone_pin(self, nx: float, ny: float) -> None:
-        """Armed: the pin takes the zone picked on the strip. Unarmed: it takes the zone
-        it already reads, so a bare click meters without moving the print."""
+    def _new_zone_pin(self, nx: float, ny: float, target: Optional[float]) -> Optional[Any]:
+        """A pin on the tone at nx,ny. Without a *target* it takes the zone it already reads."""
         from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R
-        from negpy.features.exposure.placement import MAX_PINS, ZonePin
+        from negpy.features.exposure.placement import ZonePin
 
         val = self._sample_normalized_log(nx, ny, radius=2)
         if val is None:
-            return
-        armed = self.state.zone_arm_target
+            return None
         val_luma = LUMA_R * val[0] + LUMA_G * val[1] + LUMA_B * val[2]
-        target = armed if armed is not None else round(self._pin_zone(val_luma) * 3.0) / 3.0
-        pin = ZonePin(
+        return ZonePin(
             nx=nx,
             ny=ny,
             val_rgb=val,
             val_luma=val_luma,
-            target_zone=target,
-            retargeted=armed is not None,
+            target_zone=target if target is not None else round(self._pin_zone(val_luma) * 3.0) / 3.0,
+            retargeted=target is not None,
         )
+
+    def _handle_zone_pin(self, nx: float, ny: float) -> None:
+        """Armed: the pin takes the zone picked on the strip. Unarmed: it takes the zone
+        it already reads, so a bare click meters without moving the print."""
+        from negpy.features.exposure.placement import MAX_PINS
+
+        armed = self.state.zone_arm_target
+        pin = self._new_zone_pin(nx, ny, armed)
+        if pin is None:
+            return
         pins = self.state.zone_pins
         if len(pins) < MAX_PINS:
             pins.append(pin)
@@ -4727,6 +4736,173 @@ class AppController(QObject):
             self.set_active_tool(ToolMode.NONE)
         elif self._zone_preview_shown:
             self._preview_zone_solution()
+
+    def _nfr_roll_id(self) -> str:
+        # Loose files outside every roll share one link.
+        return self.state.active_roll_id or ""
+
+    def nfr_link(self) -> Optional["nfr.RollLink"]:
+        """The open roll's NFR archive and match options, or None."""
+        return nfr.roll_link(self.session.repo, self._nfr_roll_id())
+
+    def import_nfr_roll(self, path: str) -> None:
+        """Link the open roll to an NFR archive and pair its scans with the archive's frames."""
+        import zipfile
+
+        try:
+            nfr.read_roll(path)
+        except nfr.UnsupportedVersion as e:
+            self.set_status(tr("NegPy cannot read NFR version {version}. Update NegPy.", version=e.version), 6000)
+            return
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+            self.set_status(tr("This file is not an NFR roll"), 4000)
+            return
+        link = self.nfr_link()
+        options = replace(link, archive=path, frames={}) if link else nfr.RollLink(archive=path)
+        nfr.save_link(self.session.repo, self._nfr_roll_id(), options)
+        self._relink_nfr(announce=True)
+
+    def set_nfr_options(self, **changes: Any) -> None:
+        """Change the open roll's match options (match, first_frame, measured_shutter) and pair again."""
+        link = self.nfr_link()
+        if link is None:
+            return
+        nfr.save_link(self.session.repo, self._nfr_roll_id(), replace(link, **changes))
+        self._relink_nfr()
+
+    def assign_nfr_frame(self, number: int) -> None:
+        """Pair the open scan with NFR frame *number*; 0 pairs it with none."""
+        link = self.nfr_link()
+        file_hash = self.state.current_file_hash
+        if link is None or not file_hash:
+            return
+        frames = {**link.frames, rolls.unforked_hash(file_hash): int(number)}
+        nfr.save_link(self.session.repo, self._nfr_roll_id(), replace(link, frames=frames))
+        self._relink_nfr()
+
+    def remove_nfr_notes(self) -> None:
+        """Unlink the open roll and clear the Metadata values its notes filled."""
+        if self.nfr_link() is None:
+            return
+        nfr.save_link(self.session.repo, self._nfr_roll_id(), None)
+        assets = list(self.session.state.uploaded_files)
+        previous = nfr.remember(self.session.repo, "", [], assets)
+        self._apply_nfr_notes(assets, previous)
+        self.nfr_changed.emit()
+        self.set_status(tr("NFR notes removed"), 4000)
+
+    def nfr_frames(self) -> List[int]:
+        """The frame numbers of the open roll's NFR archive."""
+        link = self.nfr_link()
+        try:
+            return sorted(nfr.read_roll(link.archive).frames) if link else []
+        except Exception:
+            return []
+
+    def nfr_match_count(self) -> Tuple[int, int]:
+        """How many loaded scans have notes, of how many loaded scans."""
+        assets = self.session.state.uploaded_files
+        matched = sum(1 for a in assets if nfr.frame_notes(self.session.repo, a["hash"]))
+        return matched, len(assets)
+
+    def nfr_has_measurements(self) -> bool:
+        link = self.nfr_link()
+        try:
+            return bool(link) and nfr.read_roll(link.archive).has_measurements
+        except Exception:
+            return False
+
+    def current_nfr_notes(self) -> Optional[dict]:
+        return nfr.frame_notes(self.session.repo, self.state.current_file_hash or "")
+
+    def _relink_nfr(self, announce: bool = False) -> None:
+        """Pair the loaded scans with the linked archive's frames and write the notes they gain or lose."""
+        import zipfile
+
+        from negpy.services.assets.gear import GearProfiles
+
+        link = self.nfr_link()
+        if link is None:
+            return
+        library = GearProfiles.load_library()
+        try:
+            roll = nfr.read_roll(link.archive, library.film_stocks, link.measured_shutter)
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+            self.set_status(tr("The NFR roll is missing or damaged"), 5000)
+            return
+        assets = list(self.session.state.uploaded_files)
+        matches = nfr.match_frames(roll, assets, link.match, link.first_frame, link.frames)
+        if matches:
+            roll, added = nfr.with_gear(roll, library)
+            if added:
+                GearProfiles.save_library(library)
+            matches = nfr.match_frames(roll, assets, link.match, link.first_frame, link.frames)
+        previous = nfr.remember(self.session.repo, link.archive, matches, assets)
+        self._apply_nfr_notes(assets, previous)
+        self.nfr_changed.emit()
+        if announce:
+            if matches:
+                count = len(matches)
+                self.set_status(tr("NFR notes added to {count} {frame_word}", count=count, frame_word=plural(count, "frame")), 4000)
+            else:
+                self.set_status(tr("No loaded scan matches this NFR roll. Choose how frames match in the Roll tab."), 6000)
+
+    def _apply_nfr_notes(self, assets: List[dict], previous: Optional[Dict[str, dict]] = None) -> None:
+        """Write the notes into each saved edit they fill or correct. A frame with no saved edit
+        takes them when it is first hydrated."""
+        repo = self.session.repo
+        previous = previous or {}
+        changed: List[str] = []
+        for asset in assets:
+            file_hash = asset["hash"]
+            notes = nfr.frame_notes(repo, file_hash)
+            before_notes = previous.get(rolls.unforked_hash(file_hash))
+            if file_hash == self.state.current_file_hash:
+                before = self.state.config
+                filled = replace(before, metadata=nfr.filled_metadata(before.metadata, notes, before_notes))
+                if filled != before:
+                    self.session.update_config(filled, persist=True, render=False)
+                    self.sync_metadata_card_locks(before)
+                continue
+            saved = repo.load_file_settings(file_hash)
+            if saved is None:
+                continue
+            updated = replace(saved, metadata=nfr.filled_metadata(saved.metadata, notes, before_notes))
+            if updated != saved:
+                self.session.push_external_history(file_hash, saved, updated)
+                repo.save_file_settings(file_hash, updated, file_path=asset["path"])
+                changed.append(file_hash)
+        if changed:
+            self.session.frames_edited_offscreen.emit(changed)
+
+    def phone_preview(self) -> Optional[bytes]:
+        """The open frame's NFR phone preview as encoded image bytes."""
+        return nfr.preview_bytes(nfr.frame_notes(self.session.repo, self.state.current_file_hash or ""))
+
+    def metering_points(self) -> tuple:
+        """The open frame's NFR spot readings."""
+        return nfr.metering_points(nfr.frame_notes(self.session.repo, self.state.current_file_hash or ""))
+
+    def place_metering_zones(self) -> None:
+        """Pin each metered spot on the zone it was exposed for, and preview the solved print.
+        The phone framed the shot, not the scan, so the user drags a pin that lands off its subject."""
+        from negpy.features.exposure.placement import MAX_PINS
+
+        points = self.metering_points()
+        if not points or not self.zone_placement_available():
+            return
+        self.clear_zone_pins()
+        self.set_active_tool(ToolMode.ZONE_PLACE)
+        for point in points[:MAX_PINS]:
+            pin = self._new_zone_pin(min(max(point.x, 0.0), 1.0), min(max(point.y, 0.0), 1.0), point.zone)
+            if pin is not None:
+                self.state.zone_pins.append(pin)
+        if not self.state.zone_pins:
+            self.set_active_tool(ToolMode.NONE)
+            return
+        self._refresh_pin_labels()
+        self.zone_pins_changed.emit()
+        self._preview_zone_solution()
 
     def clear_zone_pins(self) -> None:
         """Drop the pins; restores the committed edit if a preview was on the canvas."""

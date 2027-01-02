@@ -1,0 +1,82 @@
+{
+  "format": "nfr",
+  "specVersion": "1.0",
+  "generator": { "name": "Negativicer", "version": "1.2.0", "url": "https://negativicer.com" },
+  "exportedAt": "2026-12-16T10:12:00+01:00",
+  "roll": {
+    "id": "5B0E6F7A-2C1D-4E8B-9A3F-1D2C3B4A5E6F",
+    "number": 42,
+    "keywords": ["München", "Street", "Rain"],
+    "capacity": 36,
+    "status": "developed",
+    "loadedAt": "2026-12-12T09:30:00+01:00",
+    "finishedAt": "2026-12-14T16:05:00+01:00",
+    "ratedISO": 800
+  },
+  "camera": {
+    "id": "0A1B2C3D-4E5F-4061-8273-94A5B6C7D8E9",
+    "name": "Yashica FX-3",
+    "make": "Yashica",
+    "model": "FX-3",
+    "format": "135",
+    "shutterSpeeds": [1, 0.5, 0.25, 0.125, 0.0667, 0.0333, 0.0167, 0.008, 0.004, 0.002, 0.001],
+    "bulb": true,
+    "shutterMeasurements": [
+      { "nominalSeconds": 0.0333, "measuredSeconds": [0.0349, 0.0352, 0.0347], "measuredAt": "2026-12-15T19:20:00+01:00", "method": "photodiode on microphone input" }
+    ]
+  },
+  "lenses": [
+    { "id": "1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B", "name": "Yashica ML 50mm f/1.9", "make": "Yashica", "focalLengthMM": 50, "maxAperture": 1.9, "minAperture": 16, "filterMount": "52mm" }
+  ],
+  "filters": [
+    { "id": "7C8D9E0F-1A2B-4C3D-9E4F-5A6B7C8D9E0F", "name": "Yellow #8", "factorEV": 1, "mount": "52mm" }
+  ],
+  "film": {
+    "brand": "Kodak",
+    "name": "Tri-X 400",
+    "type": "bwNegative",
+    "boxISO": 400,
+    "reciprocity": { "thresholdSeconds": 1, "exponent": 1.54 }
+  },
+  "development": {
+    "process": "bw",
+    "developer": "Rodinal",
+    "dilution": "1+50",
+    "pushPullStops": 1,
+    "timeMinutes": 16,
+    "temperatureC": 20,
+    "developedAt": "2026-12-15T20:00:00+01:00"
+  },
+  "frames": [
+    {
+      "id": "9A8B7C6D-5E4F-4321-A0B1-C2D3E4F5A6B7",
+      "number": 1,
+      "takenAt": "2026-12-12T10:14:22+01:00",
+      "lensId": "1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B",
+      "aperture": 8,
+      "shutterSeconds": 0.004,
+      "shutterLabel": "1/250",
+      "iso": 800,
+      "exposureCompensationEV": 0,
+      "filterIds": ["7C8D9E0F-1A2B-4C3D-9E4F-5A6B7C8D9E0F"],
+      "metering": {
+        "mode": "multiSpot",
+        "ev100": 11.3,
+        "points": [
+          { "ev100": 9.0, "zone": 3, "x": 0.31, "y": 0.62, "size": 0.05 },
+          { "ev100": 13.4, "zone": 7, "x": 0.70, "y": 0.22, "size": 0.05 }
+        ]
+      },
+      "location": { "latitude": 48.1351, "longitude": 11.5820, "accuracyM": 12, "name": "Viktualienmarkt, München" },
+      "image": "frames/01.jpg",
+      "imageFrame": { "x": 0.08, "y": 0.12, "width": 0.84, "height": 0.76, "landscape": true }
+    },
+    {
+      "number": 2,
+      "blank": true
+    }
+  ],
+  "extensions": {
+    "com.negativicer": { "rigName": "FX-3 Street" }
+  }
+}
