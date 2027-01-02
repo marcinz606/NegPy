@@ -181,7 +181,8 @@ def mapped_polys(local: LocalAdjustmentsConfig, uv_grid: Optional[np.ndarray], c
     polys: List[Poly] = []
     if uv_grid is None:
         return polys
-    for mask, note in zip(local.masks, mask_notes(local, grade)):
+    for note in mask_notes(local, grade):
+        mask = local.masks[note.number - 1]
         if len(mask.vertices) < min_points(mask.shape):
             continue
         ctrl = [CoordinateMapping.map_raw_to_viewport(rx, ry, uv_grid) for rx, ry in mask.vertices]
