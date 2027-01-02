@@ -13,9 +13,10 @@ import wgpu
 
 from negpy.desktop.workers.render import RenderTask, RenderWorker
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.geometry.logic import crop_roi
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUTexture, RgbFrame
-from negpy.kernel.system.config import APP_CONFIG
+from negpy.kernel.system.config import APP_CONFIG, render_scale_factor
 from negpy.services.rendering import gpu_engine
 from negpy.services.rendering.gpu_engine import GPUEngine
 
@@ -60,6 +61,21 @@ def test_the_frame_holds_the_pixels_host_memory_would(engine, settings, toleranc
     assert not frame.pooled
     assert all(tex.pooled for tex in engine._tex_cache.values())
     assert metrics["content_rect"] == host_metrics["content_rect"]
+
+
+@needs_gpu
+@pytest.mark.parametrize("offset", [0, 10, -10])
+def test_the_coordinate_map_covers_the_crop_of_the_tiles(engine, offset):
+    settings = replace(PLAIN, geometry=replace(PLAIN.geometry, crop_rect=(0.2, 0.2, 0.8, 0.8), autocrop_offset=offset))
+    with patch.object(APP_CONFIG, "preview_render_size", W // 2):
+        scale = render_scale_factor(IMG.shape)
+        host, metrics = _render(engine, settings, scale_factor=scale)
+        y1, y2, x1, x2 = crop_roi(settings.geometry, (H, W), scale)
+    assert host.shape[:2] == (y2 - y1, x2 - x1)
+    uv = metrics["uv_grid"]
+    pixel = 2.0 / W, 2.0 / H  # of the reference pass
+    np.testing.assert_allclose(uv[0, 0], (x1 / W, y1 / H), rtol=0, atol=1.5 * max(pixel))
+    np.testing.assert_allclose(uv[-1, -1], (x2 / W, y2 / H), rtol=0, atol=1.5 * max(pixel))
 
 
 @needs_gpu

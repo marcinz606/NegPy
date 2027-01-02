@@ -1020,7 +1020,7 @@ class GPUEngine:
             # calls, this invariant must be re-checked.
             assert w_rot > 0 and h_rot > 0
             actual_full_dims, orig_shape = (w_rot, h_rot), (h, w)
-            roi = crop_roi(settings.geometry, (h_rot, w_rot), scale_factor) or (0, h_rot, 0, w_rot)
+            roi = crop_roi(settings.geometry, (h_rot, w_rot), render_scale_factor((h, w))) or (0, h_rot, 0, w_rot)
         # roi stays the real crop throughout, for the meter, the contrast mask and the
         # reported overlay -- all of which the crop tool's full_frame preview must still
         # match the CPU engine on. Only the render's own dispatch extent (the late,
