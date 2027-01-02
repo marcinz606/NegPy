@@ -68,7 +68,7 @@ class LabSidebar(BaseSidebar):
 
         self.clahe_slider = CompactSlider(tr("CLAHE"), 0.0, 1.0, default.clahe_strength, value=conf.clahe_strength)
         self.grain_slider = CompactSlider(tr("Grain Reduction"), 0.0, 1.0, default.grain_reduction, value=conf.grain_reduction)
-        self.grain_hint = hint_label(tr("This preview is too small to show it. Use Export Size or HQ Preview."))
+        self.grain_hint = hint_label(tr("This preview is too small to show it. Use Export Size."))
         self.grain_hint.setVisible(False)
         self.layout.addLayout(slider_rows(self.sharpen_slider, sharpen_fold, self.clahe_slider, self.grain_slider, self.grain_hint))
 
@@ -144,7 +144,9 @@ class LabSidebar(BaseSidebar):
         )
         self.grain_slider.valueChanged.connect(lambda _v: self._sync_grain_hint())
         self.controller.image_updated.connect(self._sync_grain_hint)
+        self.controller.zoom_changed.connect(lambda _zoom: self._sync_grain_hint())
         self.controller.export_size_view_changed.connect(lambda _on: self._sync_grain_hint())
+        self.controller.sharp_viewer.failed_changed.connect(self._sync_grain_hint)
 
         self.glow_slider.valueChanged.connect(
             lambda v: self.update_config_section("lab", persist=False, readback_metrics=False, glow_amount=v)
@@ -178,6 +180,7 @@ class LabSidebar(BaseSidebar):
     def _sync_grain_hint(self) -> None:
         state = self.state
         reduced = state.preview_raw is not None and not holds_grain(state.preview_raw.shape, state.original_res)
+        reduced = reduced and not self.controller.sharp_viewer.prints_view()
         self.grain_hint.setVisible(self.grain_slider.value() > 0 and reduced and not state.export_size_view)
 
     def _set_masking(self, value: float, persist: bool) -> None:

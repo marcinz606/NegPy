@@ -29,6 +29,23 @@ def test_a_background_thread_uses_a_quarter_of_the_cores_and_at_least_two():
     assert _on_thread(negpy_core.pool_threads) == cores
 
 
+def test_a_thread_beside_the_ui_has_a_pool_of_its_own():
+    """A call of the UI thread would wait in the shared one."""
+
+    def both():
+        negpy_core.set_beside_thread(True)
+        beside = negpy_core.pool_threads()
+        negpy_core.set_background_thread(True)
+        background = negpy_core.pool_threads()
+        negpy_core.set_background_thread(False)
+        return beside, background, negpy_core.pool_threads()
+
+    cores = negpy_core.pool_threads()
+    share = max(1, cores - cores // 4)
+    assert _on_thread(both) == (share, min(cores, max(2, cores // 4)), share)
+    assert negpy_core.pool_threads() == cores
+
+
 def test_the_flag_stays_on_its_thread():
     def mark_then_read():
         negpy_core.set_background_thread(True)

@@ -138,15 +138,20 @@ def test_the_map_cuts_the_frame_out_of_its_thumbnail(qapp, thumb, frame, picture
     from PyQt6.QtGui import QColor, QIcon, QPixmap
 
     from negpy.desktop.view.canvas.widget import ImageCanvas
+    from negpy.infrastructure.gpu.resources import UploadedPicture
     from negpy.services.assets.thumbnails import asset_thumbnail_key
 
     pixmap = QPixmap(*thumb)
     pixmap.fill(QColor(200, 0, 0))
     asset = {"hash": "h", "path": "/a.tif"}
     state = SimpleNamespace(selected_file_idx=0, uploaded_files=[asset], thumbnails={asset_thumbnail_key(asset): QIcon(pixmap)})
-    canvas = SimpleNamespace(overlay=SimpleNamespace(_qimage=None), state=state, display_size=lambda: frame)
+    canvas = SimpleNamespace(overlay=SimpleNamespace(_qimage=None), state=state, display_size=lambda: frame, _last_buffer=None)
 
     image = ImageCanvas._navigator_image(canvas)
 
     assert (image.width(), image.height()) == picture
     assert image.pixelColor(0, 0) == image.pixelColor(picture[0] - 1, picture[1] - 1) == QColor(200, 0, 0)
+
+    canvas._last_buffer = UploadedPicture.__new__(UploadedPicture)
+    canvas.overlay._host_qimage = lambda: "the negative"
+    assert ImageCanvas._navigator_image(canvas) == "the negative", "not the thumbnail of the print"

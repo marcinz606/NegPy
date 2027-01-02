@@ -26,7 +26,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
-*   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
+*   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. An edit shows immediately, and the full detail of the scan follows. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (bottom): the open frames in one row. Drag its top edge to resize it. The arrow on that edge, or `Ctrl+[`, closes and opens it.
 *   **Toolbar** (above the canvas): **Photo** holds the frame arrows, zoom, the **Print** menu (Before / After and the peeks), **Roll Average**, **Overlays**, rotate, **Tools** (crop, pickers, masks, retouching), undo and **Export**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. A narrow window hides some of the buttons. The **⋯** menu holds every action, **Preferences…** included.
 *   **Controls** (right): the tabs **Library**, **Roll**, **Frame**, **Metadata**, **Export** and **Scan**. Only Roll and Frame change the picture. The arrow beside the panel, or `Ctrl+]`, hides and shows it. Drag the panel by its top edge to float it.
@@ -424,7 +424,7 @@ The adjustments a lab scanner makes after the print.
 *   **Sharpening**: sharpens detail without colored edges. Its fold holds **Method** (Unsharp Mask makes edges crisper; Deconvolution undoes the scanner's blur), **Radius** (the size of the detail, in exported pixels; judge it in **Export Size** or with the **Grain Focuser**) and **Masking** (sharpen only edges, so sky and skin stay smooth).
 *   **Auto Masking** (the wand beside Method, also on the tab header): sets Masking from the grain of each frame. Masking shows the value in use, and a drag moves it up or down from there. An export measures the grain again at its own size.
 *   **CLAHE**: local contrast, to bring out detail. Strong values can look unnatural.
-*   **Grain Reduction**: smooths the film grain and keeps edges. It measures the grain of each scan, so one value fits any film or scanner. A small preview does not show it: use **Export Size**, the **Grain Focuser** or **HQ Preview**. It is off at 0.
+*   **Grain Reduction**: smooths the film grain and keeps edges. It measures the grain of each scan, so one value fits any film or scanner. Zoom to 100% to see it. With GPU Acceleration off, use **Export Size** or the **Grain Focuser**. It is off at 0.
 *   **Glow** (Effects fold): a soft glow around bright areas, like the soft focus of a minilab scanner.
 *   **Halation** (Effects fold): a red glow around bright areas, as some films give.
 
@@ -1025,12 +1025,11 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 
 ### Performance
 
-*   **GPU Acceleration**: renders on the graphics card. Off uses the slower CPU, with the same result. If the GPU fails at launch, an amber line here says so.
+*   **GPU Acceleration**: renders on the graphics card. Off uses the slower CPU. Exports look the same, but the canvas shows only the small preview, without the full detail of the scan. If the GPU fails at launch, an amber line here says so.
 *   **GPU texture cap**: the largest image the GPU loads at once. At 0, an integrated GPU uses 6144 px and other GPUs have no limit. A value here replaces that limit. Lower it if exports run out of GPU memory.
 *   **Reduce Export Memory Use**: exports in smaller pieces, for a computer where exports run out of GPU memory.
-*   **Show GPU Memory Warning**: tells you when an HQ preview is reduced to fit.
-*   **Preview size**: the canvas resolution. Higher is sharper and uses more memory.
-*   **Preview cache**, **Preview cache limit**, **HQ buffers** and **Rendered frames**: how much memory NegPy uses. Each row shows the recommendation for this computer. You can set a higher value, and the hint then turns amber.
+*   **Preview size**: the size of the small preview, which an edit shows first. Higher is slower and uses more memory.
+*   **Preview cache**, **Preview cache limit**, **Full-size buffers** and **Rendered frames**: how much memory NegPy uses. **Full-size buffers** holds half-frame pairs only. Each row shows the recommendation for this computer. You can set a higher value, and the hint then turns amber.
 
 ### ML Models
 
@@ -1047,7 +1046,6 @@ If NegPy crashes at launch or draws wrongly, edit `Documents/NegPy/override.toml
 | `rendering.backend` | `"auto"`, `"vulkan"`, `"dx12"`, `"metal"`, `"cpu"` | How images are processed. `"cpu"` turns the GPU off. |
 | `display.qt_rhi_backend` | `"auto"`, `"vulkan"`, `"d3d12"`, `"metal"`, `"opengl"`, `"software"` | How the window is drawn. |
 | `display.qt_platform` | `"auto"`, `"xcb"`, `"wayland"` | Window system (Linux only). |
-| `performance.force_hq_preview` | `true` / `false` | Turns HQ Preview on or off. |
 | `logging.level` | `"debug"`, `"info"`, `"warning"`, `"error"` | How much NegPy logs. Use `"debug"` for a bug report. |
 
 The memory rows of Preferences can be set here too (`max_texture_size`, `preview_render_size`, `preview_cache_max_bytes`, `preview_cache_max_entries`, `preview_cache_max_full_res_entries`, `render_memo_max_entries`).

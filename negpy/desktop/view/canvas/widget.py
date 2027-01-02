@@ -1,22 +1,24 @@
 from negpy.kernel.system.i18n import tr
-from typing import TYPE_CHECKING, Any, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Tuple
 import math
 import sys
 import numpy as np
 from PyQt6.QtWidgets import QStackedLayout, QMenu, QWidget, QPinchGesture, QGestureEvent
 from PyQt6.QtGui import QCursor, QImage, QMouseEvent, QNativeGestureEvent, QPainter, QColor, QWheelEvent
-from PyQt6.QtCore import QEvent, QRectF, QSize, pyqtSignal, Qt, QPointF
+from PyQt6.QtCore import QEvent, QRectF, QSize, QTimer, pyqtSignal, Qt, QPointF
 from negpy.desktop.session import ToolMode, AppState
 from negpy.desktop.view.canvas.film_view import FilmView
 from negpy.desktop.view.canvas.picture_place import PicturePlace
+from negpy.services.rendering.sharp_view import SharpPart
 from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
 from negpy.desktop.view.canvas.hud import CanvasHud
 from negpy.desktop.view.canvas.analysis_plate import AnalysisPlate
 from negpy.desktop.view.canvas.navigator import CanvasNavigator, visible_part
 from negpy.desktop.view.canvas.overlay import CanvasOverlay
+from negpy.desktop.view.canvas.zoom_glide import ZoomGlide
 from negpy.desktop.view.widgets.granular_settings_dialog import open_paste_dialog, open_sync_bounds_dialog
 from negpy.infrastructure.gpu.device import GPUDevice
-from negpy.infrastructure.gpu.resources import GPUTexture
+from negpy.infrastructure.gpu.resources import GPUTexture, UploadedPicture
 from negpy.desktop.view.frame_merge_action import ACTION_IDS, LABELS, SCOPE_FRAME, merge_to_tiff, mergeable_in
 from negpy.desktop.view.sidecar_action import LABEL as SIDECAR_LABEL, load_edit_from_sidecar
 from negpy.desktop.view.shortcut_registry import display_key, label_with_shortcut
@@ -35,9 +37,13 @@ _NAVIGATOR_INSET = THEME.space_xl
 FIT_MARGIN = THEME.space_xl
 
 
-def clamp_canvas_zoom_level(zoom: float) -> float:
-    zmin, zmax = APP_CONFIG.canvas_zoom_min, APP_CONFIG.canvas_zoom_max
-    return max(zmin, min(zoom, zmax))
+# How far the wheel and a pinch go into a scan, in percent of its pixels, however small it is at fit.
+ZOOM_MAX_PERCENT = 1600.0
+_ROUNDED = 1.001  # past the limit by less is a rounded print
+
+
+def clamp_canvas_zoom_level(zoom: float, zmax: Optional[float] = None) -> float:
+    return max(APP_CONFIG.canvas_zoom_min, min(zoom, APP_CONFIG.canvas_zoom_max if zmax is None else zmax))
 
 
 # One "notch" (typical mouse wheel) ≈ 120/8°; matches prior fixed 1.1 / 0.9 per notch.
@@ -113,9 +119,9 @@ def wheel_notch_delta(event: QWheelEvent) -> float:
     return -u
 
 
-def apply_wheel_zoom_notches(zoom: float, notch_u: float) -> float:
+def apply_wheel_zoom_notches(zoom: float, notch_u: float, zmax: Optional[float] = None) -> float:
     """Clamped zoom after one wheel event (notch_u from ``wheel_notch_delta``)."""
-    return clamp_canvas_zoom_level(zoom * (WHEEL_ZOOM_NOTCH**notch_u))
+    return clamp_canvas_zoom_level(zoom * (WHEEL_ZOOM_NOTCH**notch_u), zmax)
 
 
 class ImageCanvas(QWidget):
@@ -130,6 +136,7 @@ class ImageCanvas(QWidget):
     analysis_rect_changed = pyqtSignal(float, float, float, float, bool)
     analysis_confirmed = pyqtSignal()
     zoom_changed = pyqtSignal(float)
+    view_moved = pyqtSignal()  # zoom, pan or size
     cursor_position_changed = pyqtSignal(float, float)
     cursor_left_canvas = pyqtSignal()
     local_mask_created = pyqtSignal(str, list)
@@ -164,6 +171,7 @@ class ImageCanvas(QWidget):
 
         self.zoom_level = 1.0
         self.pan_offset = QPointF(0, 0)
+        self._zoom_glide = ZoomGlide(self)
         self._last_mouse_pos = QPointF(0, 0)
         self._is_panning = False
         self._space_pan_held = False
@@ -175,6 +183,8 @@ class ImageCanvas(QWidget):
         self._compare_awaiting_edit: bool = False
         self._gpu_hold_drawn: bool = False
         self._gpu_surface_latched: bool = False
+        self._sharp_key: Optional[tuple] = None  # of the print the sharp parts lie on, as SharpViewer.print_key gives it
+        self._sharp_made_for: Optional[tuple] = None  # another one while a new repair shows through them
 
         self.root_layout = QStackedLayout(self)
         self.root_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -237,8 +247,14 @@ class ImageCanvas(QWidget):
         super().resizeEvent(event)
         self._layout_floating_widgets()
         self._sync_navigator()
+        self.limit_zoom()
         # The fit scale moves with the viewport, so the true-zoom % readout must refresh.
+        self.view_moved.emit()
         self.zoom_changed.emit(self.zoom_level)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.view_moved.emit()  # nothing is printed for a hidden canvas
 
     def _layout_floating_widgets(self) -> None:
         nav = self.navigator.sizeHint()
@@ -280,13 +296,15 @@ class ImageCanvas(QWidget):
 
     def set_controller(self, controller: "AppController") -> None:
         self._controller = controller
+        self.overlay.find_scratch = controller.find_scratch
 
     def set_zoom(self, zoom: float) -> None:
         """Sets zoom level directly (from toolbar)."""
         if not self.proof_view.isHidden():
             self.proof_view.zoom_at(zoom)
             return
-        self.zoom_level = clamp_canvas_zoom_level(zoom)
+        self._zoom_glide.stop()
+        self.zoom_level = clamp_canvas_zoom_level(zoom, self._zoom_max())
         if self.zoom_level <= 1.0:
             self.pan_offset = QPointF(0, 0)
         self._sync_transform()
@@ -335,6 +353,15 @@ class ImageCanvas(QWidget):
             return 1.0
         return long_edge / source_edge
 
+    def _photo_scale(self) -> Optional[float]:
+        """The screen's pixels, along an edge, that one of the scan covers at zoom_level 1.0. The small print and its
+        border end on whole pixels of their own, a thousandth or two off, so it comes from where the photo is laid."""
+        photo, source_edge = self._photo_on_canvas((1.0, 0.0, 0.0)), max(self.state.original_res or (0, 0))
+        if photo is not None and source_edge:
+            return max(photo[2:]) / source_edge
+        fit = self._fit_scale()
+        return fit * self._source_scale() if fit else None
+
     def _on_proof_view_changed(self) -> None:
         self._sync_navigator()
         self.zoom_changed.emit(self.zoom_level if self.proof_view.isHidden() else self.proof_view.zoom)
@@ -343,28 +370,46 @@ class ImageCanvas(QWidget):
         """True pixel zoom percentage (100 = 1 source pixel : 1 device pixel)."""
         if not self.proof_view.isHidden():
             return int(round(self.proof_view.zoom * self.proof_view.fit_scale() * 100.0))
-        fs = self._fit_scale() or 1.0
-        return int(round(self.zoom_level * fs * self._source_scale() * 100.0))
+        return int(round(self.zoom_level * (self._photo_scale() or 1.0) * 100.0))
 
-    def zoom_note(self) -> str:
+    def enlargement(self) -> float:
+        """The pixels of the screen, along an edge, that one of the print covers."""
+        return self.zoom_level * (self._fit_scale() or 1.0)
+
+    def zoom_note(self, sharp_view: bool = True) -> str:
         """HUD qualifier for a view the preview cannot supply pixels for: inspecting at
-        100% or closer while the frame rendered against a downscaled buffer. Empty on HQ,
-        where a settled frame carries every scan pixel and only a transient proxy does not."""
-        if self.state.hq_preview or self._source_scale() >= 1.0:
+        100% or closer while the frame rendered against a downscaled buffer. Empty on the GPU's
+        print, where the sharp part of the view lands a moment later, unless `sharp_view` is off."""
+        st = self.state
+        whole = st.preview_raw is not None and max(st.preview_raw.shape[:2]) >= max(st.original_res)
+        printed = isinstance(self._last_buffer, GPUTexture) and self.film is None
+        sharpened = sharp_view and printed and st.gpu_enabled and not st.gpu_viewport_failed
+        if sharpened or whole or self._source_scale() >= 1.0:
             return ""
-        return tr("preview res · HQ off") if self.current_zoom_percent() >= 100 else ""
+        return tr("preview res") if self.current_zoom_percent() >= 100 else ""
 
     def fit_to_window(self) -> None:
         """Fit the image to the viewport (zoom_level 1.0 is the shader's fit); reset pan."""
         self.set_zoom(1.0)
 
+    def _zoom_max(self) -> float:
+        return max(APP_CONFIG.canvas_zoom_max, self._zoom_level_for_percent(ZOOM_MAX_PERCENT) or 0.0)
+
+    def limit_zoom(self) -> None:
+        """Back to the closest zoom, around the middle of the view. The zoom is a multiple of the fit view, and the limit
+        counts the pixels of the scan, so a smaller scan, a crop or a larger window can leave the view past it."""
+        shown, st = self.state.canvas_value, self.state
+        if not (shown("render_identity") or shown("override_identity")) or not max(st.original_res or (0, 0)):
+            return  # no print of the photo, or its scan is still being read
+        zmax = self._zoom_max()
+        if self._zoom_glide.zoom() > zmax * _ROUNDED:
+            self._zoom_glide.stop()
+            if self.zoom_level > zmax:
+                self._commit_anchored_zoom(zmax, QPointF(self.width() / 2.0, self.height() / 2.0))
+
     def _zoom_level_for_percent(self, percent: float) -> Optional[float]:
-        fs = self._fit_scale()
-        if not fs:
-            return None
-        # Allow above the normal wheel max, so a true 100% stays reachable for images much larger
-        # than the viewport, where 1 / fit_scale exceeds canvas_zoom_max.
-        return max(APP_CONFIG.canvas_zoom_min, (percent / 100.0) / (fs * self._source_scale()))
+        scale = self._photo_scale()
+        return max(APP_CONFIG.canvas_zoom_min, percent / 100.0 / scale) if scale else None
 
     def zoom_to_percent(self, percent: float) -> None:
         """Set the true pixel zoom to ``percent`` (100 = 1 source pixel : 1 device pixel)."""
@@ -375,6 +420,7 @@ class ImageCanvas(QWidget):
         if zoom is None:
             self.set_zoom(1.0)
             return
+        self._zoom_glide.stop()
         self.zoom_level = zoom
         if self.zoom_level <= 1.0:
             self.pan_offset = QPointF(0, 0)
@@ -403,9 +449,11 @@ class ImageCanvas(QWidget):
     def _navigator_image(self) -> Optional[QImage]:
         """The displayed frame on the CPU path; else the frame's film-strip thumbnail, cut out of
         any padding by the frame's shape. A GPU frame has no host copy, and an HQ readback costs far
-        more than the map is worth."""
+        more than the map is worth. The thumbnail is the print, so Flat Scan and the Negative view show themselves."""
         if self.overlay._qimage is not None:
             return self.overlay._qimage
+        if isinstance(self._last_buffer, UploadedPicture):
+            return self.overlay._host_qimage()
         st = self.state
         if not 0 <= st.selected_file_idx < len(st.uploaded_files):
             return None
@@ -450,8 +498,8 @@ class ImageCanvas(QWidget):
         self._sync_navigator()
 
     def zoom_to_original(self) -> None:
-        """Zoom to one source pixel per device pixel (100%). Below HQ the preview is
-        upscaled to get there, so the framing is right and the detail is not."""
+        """Zoom to one source pixel per device pixel (100%). The preview is
+        enlarged to get there, until the sharp part of the view lands on it."""
         self.zoom_to_percent(100.0)
 
     def set_monitor_profile(self, monitor_icc_bytes: Optional[bytes]) -> None:
@@ -494,6 +542,8 @@ class ImageCanvas(QWidget):
 
     def clear(self) -> None:
         """Total viewport reset."""
+        self._sharp_key = None
+        self._zoom_glide.stop()
         self.zoom_level = 1.0
         self.pan_offset = QPointF(0, 0)
         self._last_buffer = None
@@ -506,13 +556,17 @@ class ImageCanvas(QWidget):
         self._drop_preserved_edit()
         self.navigator.hide()
 
-    def release_gpu_texture(self) -> None:
+    def release_gpu_texture(self, for_good: bool = False) -> None:
         """Drop the displayed texture before the engine frees its pool.
 
         The canvas samples pooled stage textures directly, so a frame drawn after the
-        pool is freed fails validation. Zoom and pan survive.
+        pool is freed fails validation. Zoom and pan survive. The canvas's own upload is in no pool, and stays,
+        except where the device failed or goes too (`for_good`).
         """
+        if isinstance(self._last_buffer, UploadedPicture) and not for_good:
+            return
         self._last_buffer = None
+        self._sharp_key = None
         self._reset_compare_surface()
         self._set_film(None)
         self.gpu_widget.clear()
@@ -605,17 +659,17 @@ class ImageCanvas(QWidget):
         if new_zoom == old_zoom:
             return
         if new_zoom > 1.0 and old_zoom > 0:
-            dx = anchor.x() / max(1, self.width()) - 0.5
-            dy = anchor.y() / max(1, self.height()) - 0.5
-            k = new_zoom / old_zoom
-            self.pan_offset = QPointF(
-                self.pan_offset.x() * k - dx * (k - 1.0),
-                self.pan_offset.y() * k - dy * (k - 1.0),
-            )
+            self.pan_offset = self.anchored_pan(self.pan_offset, new_zoom / old_zoom, anchor)
         self.zoom_level = new_zoom
         if self.zoom_level <= 1.0:
             self.pan_offset = QPointF(0, 0)
         self._sync_transform()
+
+    def anchored_pan(self, pan: QPointF, k: float, anchor: QPointF) -> QPointF:
+        """`pan` after a zoom by `k` that leaves what lies under `anchor` there."""
+        dx = anchor.x() / max(1, self.width()) - 0.5
+        dy = anchor.y() / max(1, self.height()) - 0.5
+        return QPointF(pan.x() * k - dx * (k - 1.0), pan.y() * k - dy * (k - 1.0))
 
     def _apply_scale_at(self, scale_k: float, anchor: QPointF) -> bool:
         """
@@ -627,11 +681,11 @@ class ImageCanvas(QWidget):
             self.proof_view.zoom_at(self.proof_view.zoom * scale_k, anchor)
             return True
         zmin = APP_CONFIG.canvas_zoom_min
-        zmax = APP_CONFIG.canvas_zoom_max
         old = self.zoom_level
+        zmax = max(self._zoom_max(), old)  # from past it the view comes back step by step
         if (old >= zmax and scale_k > 1.0) or (old <= zmin and scale_k < 1.0):
             return False
-        new = clamp_canvas_zoom_level(old * scale_k)
+        new = clamp_canvas_zoom_level(old * scale_k, zmax)
         if new == old:
             return False
         self._commit_anchored_zoom(new, anchor)
@@ -639,6 +693,8 @@ class ImageCanvas(QWidget):
 
     def event(self, e: QEvent) -> bool:
         t = e.type()
+        if t == QEvent.Type.DevicePixelRatioChange:
+            QTimer.singleShot(0, self.view_moved.emit)  # once the canvas inside has its new size
         if t == QEvent.Type.Gesture and isinstance(e, QGestureEvent):
             if self._try_pinch_gesture(e):
                 return True
@@ -749,18 +805,22 @@ class ImageCanvas(QWidget):
             return
 
         zmin = APP_CONFIG.canvas_zoom_min
-        zmax = APP_CONFIG.canvas_zoom_max
-        old_zoom = self.zoom_level
+        old_zoom = self._zoom_glide.zoom()
+        zmax = max(self._zoom_max(), old_zoom)  # from past it the view comes back step by step
         if (old_zoom >= zmax and u > 0.0) or (old_zoom <= zmin and u < 0.0):
             event.accept()
             return
 
-        new_zoom = apply_wheel_zoom_notches(old_zoom, u)
+        new_zoom = apply_wheel_zoom_notches(old_zoom, u, zmax)
         if new_zoom == old_zoom:
             event.accept()
             return
 
-        self._commit_anchored_zoom(new_zoom, event.position())
+        if self._zoom_glide.takes(event):
+            self._zoom_glide.to(new_zoom, event.position())
+        else:
+            self._zoom_glide.stop()
+            self._commit_anchored_zoom(new_zoom, event.position())
         event.accept()
 
     def mousePressEvent(self, event) -> None:
@@ -811,8 +871,90 @@ class ImageCanvas(QWidget):
         self.gpu_widget.set_transform(self.zoom_level, self.pan_offset.x(), self.pan_offset.y())
         self.overlay.set_transform(self.zoom_level, self.pan_offset.x(), self.pan_offset.y())
         self._sync_navigator()
+        self.view_moved.emit()  # first: what the zoom readout says depends on it
         self.zoom_changed.emit(self.zoom_level)
         self.update()
+
+    def canvas_pixels(self) -> Tuple[int, int]:
+        size = getattr(self.gpu_widget.canvas, "get_physical_size", None)
+        if size is not None:
+            return size()
+        dpr = self.devicePixelRatioF()
+        return round(self.width() * dpr), round(self.height() * dpr)
+
+    def _photo_on_canvas(self, view: Tuple[float, float, float]) -> Optional[Tuple[float, float, float, float]]:
+        """Where the whole photo would lie on the canvas at `view` (zoom, pan_x, pan_y), from where its crop does (x, y,
+        w, h), or None without a print."""
+        place, picture = self.gpu_widget.place, self.gpu_widget.picture_on_canvas(*self.canvas_pixels(), view)
+        if place is None or picture is None:
+            return None
+        x, y, w, h = picture
+        (pw, ph), (rx, ry, rw, rh), (cx, cy, cw, ch) = place.size, place.rect, place.frame_crop
+        full_w, full_h = rw / pw * w / cw, rh / ph * h / ch
+        return x + rx / pw * w - cx * full_w, y + ry / ph * h - cy * full_h, full_w, full_h
+
+    def part_in_view(self, frame: Tuple[int, int]) -> Optional[Tuple[Tuple[float, float, float, float], float]]:
+        """The part of the turned photo on the canvas (left, top, right, bottom, 0..1), and its screen pixels per pixel
+        of `frame`, the size of that photo (width, height). None where the canvas shows something else than its print.
+        While the zoom glides, those of its end."""
+        photo = self._photo_on_canvas(self._zoom_glide.end())
+        if photo is None or not self.proof_view.isHidden():
+            return None
+        left, top, full_w, full_h = photo
+        ww, wh = self.canvas_pixels()
+        x1, y1, x2, y2 = self.crop_in_photo()
+        view = max(x1, -left / full_w), max(y1, -top / full_h), min(x2, (ww - left) / full_w), min(y2, (wh - top) / full_h)
+        if view[0] >= view[2] or view[1] >= view[3]:
+            return None
+        return view, full_w / frame[0]
+
+    def crop_in_photo(self) -> Tuple[float, float, float, float]:
+        """The crop of the print on the canvas (left, top, right, bottom of the turned photo, 0..1)."""
+        x, y, w, h = self.gpu_widget.place.frame_crop if self.gpu_widget.place is not None else (0.0, 0.0, 1.0, 1.0)
+        return x, y, x + w, y + h
+
+    def has_sharp(self, edit: bool, before: bool) -> bool:
+        return self.gpu_widget.has_sharp(edit, before)
+
+    def show_sharp(self, parts: Sequence[Tuple[Optional[SharpPart], Optional[SharpPart]]], key: tuple) -> None:
+        """Lay sharp prints of parts of the photo over the soft ones: of the edit `key`, and of the other print of a
+        comparison."""
+        place = self.gpu_widget.place
+        if place is None:
+            return
+        (pw, ph), (rx, ry, rw, rh), (cx, cy, cw, ch) = place.size, place.rect, place.frame_crop
+        placed: Tuple[list, list] = [], []
+        for pair in parts:
+            for part, side in zip(pair, placed):
+                if part is None:
+                    continue
+                (fw, fh), (x, y, w, h) = part.frame, part.rect
+                left, top = (rx + (x / fw - cx) / cw * rw) / pw, (ry + (y / fh - cy) / ch * rh) / ph
+                side.append((part.texture, (left, top, w / fw / cw * rw / pw, h / fh / ch * rh / ph), part.cut, part.scale >= 1.0))
+        self._sharp_key = self._sharp_made_for = key
+        self.gpu_widget.set_sharp(*placed)
+
+    def sharp_key(self) -> Optional[tuple]:
+        return self._sharp_key
+
+    def drop_sharp(self, unless: Optional[tuple] = None, repaired: Optional[Sequence[Tuple[float, float, float, float]]] = None) -> None:
+        """Take the sharp parts of the edit away, except where they are of `unless`. `repaired`: the only places where
+        that one differs (0..1 of the photo as printed). There its print shows through them until its own are ready."""
+        if self._sharp_key is None or self._sharp_key == unless:
+            return
+        place = self.gpu_widget.place
+        if repaired is None or place is None:
+            self._sharp_key = None
+            self.gpu_widget.drop_sharp()
+            return
+        self._sharp_key = unless
+        if unless == self._sharp_made_for:
+            self.gpu_widget.close_sharp()  # the repair was taken back before a part with it was ready
+            return
+        (pw, ph), (rx, ry, rw, rh) = place.size, place.rect
+        self.gpu_widget.open_sharp(
+            [((rx + a * rw) / pw, (ry + b * rh) / ph, (rx + c * rw) / pw, (ry + d * rh) / ph) for a, b, c, d in repaired]
+        )
 
     def update_buffer(
         self,
@@ -889,7 +1031,7 @@ class ImageCanvas(QWidget):
             self.overlay.show()
         self._raise_overlay()
         self._sync_navigator()
-        # The image resolution can change between renders, for example on toggling HQ, which
+        # The image resolution can change between renders, for example on turning a half into a pair, which
         # shifts the fit scale. Refresh the true-zoom readout for the new buffer.
         self.zoom_changed.emit(self.zoom_level)
 

@@ -103,9 +103,11 @@ def _output_dimensions_from_raw(raw: Any, postprocessed_h: int, postprocessed_w:
     return (postprocessed_h, postprocessed_w)
 
 
-def _preview_dims(h: int, w: int, full_resolution: bool) -> tuple[Optional[tuple[int, int]], Optional[int]]:
+def _preview_dims(h: int, w: int, full_resolution: bool, whole: bool = False) -> tuple[Optional[tuple[int, int]], Optional[int]]:
     """``((width, height) to shrink an h x w decode to, or None to keep it; the GPU cap that
     asked for it, if one did)``."""
+    if whole:
+        return None, None
     if not full_resolution:
         long_edge, cap = APP_CONFIG.preview_render_size, None
     else:
@@ -245,7 +247,9 @@ class PreviewManager:
     Loads RAW (and other) files for UI preview, with in-memory LRU and fast decode.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, whole: bool = False) -> None:
+        """``whole``: a full resolution load keeps every pixel, for a caller that never makes one texture of it."""
+        self._whole = whole
         self._cache = PreviewBufferCache(APP_CONFIG)
         self._prefetch_lock = threading.Lock()
         self._inflight_ram_bytes = 0
@@ -769,7 +773,7 @@ class PreviewManager:
                 ice_change = np.ascontiguousarray(ice_change[window[0] : window[1], window[2] : window[3]])
             h_p, w_p = window[1] - window[0], window[3] - window[2]
         t_resize0 = time.perf_counter()
-        small_dims, vram_cap = _preview_dims(h_p, w_p, full_resolution)
+        small_dims, vram_cap = _preview_dims(h_p, w_p, full_resolution, self._whole and full_resolution)
         if vram_cap is not None:
             metadata["vram_capped_long_edge"] = vram_cap
             log("preview vram_cap applied: %dx%d -> %dx%d", w_p, h_p, *small_dims)

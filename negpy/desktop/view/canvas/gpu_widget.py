@@ -2,7 +2,7 @@ import math
 import struct
 import sys
 import weakref
-from typing import Any, Optional, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 import wgpu  # type: ignore
@@ -11,6 +11,7 @@ from PyQt6.QtGui import QColor, QImage, QPalette
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 from negpy.desktop.view.canvas.film_view import FilmView
 from negpy.desktop.view.canvas.picture_place import PicturePlace
+from negpy.desktop.view.canvas.sharp_layer import SharpLayer, same_size
 from negpy.desktop.view.styles.theme import THEME
 from rendercanvas.pyqt6 import RenderCanvas
 from rendercanvas.qt import BITMAP_FORMAT_MAP
@@ -28,6 +29,16 @@ logger = get_logger(__name__)
 BITMAP_FORMAT_MAP["rgba-u8"] = QImage.Format.Format_RGBX8888
 
 _UNIFORM_FLOATS = 64
+
+# A texture, where it lies in the picture (x, y, w, h, 0..1), and its pixels left out at each edge.
+SharpPlaced = Tuple[Any, Tuple[float, float, float, float], Tuple[int, int, int, int], bool]
+
+
+def _fits(part: SharpPlaced) -> float:
+    """How well a part suits its size on the canvas, best last, so that it is drawn on top: one printed for that size,
+    then the least shrunk, then the least enlarged."""
+    enlarged = part[1][2] / part[0].width
+    return -enlarged if enlarged > 1.01 else 10.0 + enlarged
 
 
 class GPUCanvasWidget(QWidget):
@@ -54,6 +65,11 @@ class GPUCanvasWidget(QWidget):
         self.image_size: Tuple[int, int] = (1, 1)
         self.after_content_rect: Optional[Tuple[int, int, int, int]] = None
         self.place: Optional[PicturePlace] = None  # of a soft picture
+        # The sharp prints of the part in view: of the edit, and of the other print of a comparison.
+        self._sharp: Tuple[Sequence[SharpPlaced], Sequence[SharpPlaced]] = ((), ())
+        self._sharp_open: List[Tuple[float, float, float, float]] = []  # where the picture shows through those of the edit
+        self._sharp_on: Tuple[Optional[PicturePlace], Any] = (None, None)  # the place and the other print they are for
+        self._sharp_layer: Optional[SharpLayer] = None
         self.before_texture_view: Optional[Any] = None
         self.before_image_size: Tuple[int, int] = (1, 1)
         self.before_content_rect: Optional[Tuple[int, int, int, int]] = None
@@ -291,6 +307,10 @@ class GPUCanvasWidget(QWidget):
         sub = getattr(self.canvas, "_subwidget", self.canvas)
         return bool(getattr(sub, "_present_to_screen", False))
 
+    def follow_screen(self, hertz: float) -> None:
+        """Draw as often as the screen shows a picture, where that is more than 60 times a second."""
+        self.canvas.set_update_mode("ondemand", max_fps=max(60.0, hertz))
+
     def set_transform(self, zoom: float, px: float, py: float) -> None:
         self.zoom = zoom
         self.pan_x = px
@@ -332,6 +352,77 @@ class GPUCanvasWidget(QWidget):
         if sub is not None and not self.presents_to_screen():
             covers = getattr(sub, "_last_image", None) is not None and self.devicePixelRatioF().is_integer()
             sub.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, covers)
+
+    def set_sharp(self, edit: Sequence[SharpPlaced], before: Sequence[SharpPlaced] = ()) -> None:
+        """The sharp parts to draw over the picture, each with its place on it (0..1)."""
+        self._sharp, self._sharp_open = (edit, before), []
+        self._sharp_on = self.place, self.before_texture_view
+        self.canvas.request_draw(self._draw_frame)
+
+    def has_sharp(self, edit: bool, before: bool) -> bool:
+        """Whether sharp parts lie on the picture where it is now, of the `edit` and of the other print of a comparison
+        as asked."""
+        (on_edit, on_before), (place, before_view) = map(bool, self._sharp), self._sharp_on
+        return place == self.place and (on_edit or not edit) and (not before or (on_before and before_view is self.before_texture_view))
+
+    def drop_sharp(self) -> None:
+        """The edit moved on. The other print of a comparison stays while it is the same one."""
+        self._sharp, self._sharp_open = ((), self._sharp[1]), []
+
+    def open_sharp(self, boxes: Sequence[Tuple[float, float, float, float]]) -> None:
+        """Let the picture show through the sharp parts of the edit in `boxes` (left, top, right, bottom, 0..1 of it)."""
+        self._sharp_open = [*self._sharp_open, *boxes]
+        self.canvas.request_draw(self._draw_frame)
+
+    def close_sharp(self) -> None:
+        self._sharp_open = []
+        self.canvas.request_draw(self._draw_frame)
+
+    def picture_on_canvas(
+        self, ww: float, wh: float, view: Optional[Tuple[float, float, float]] = None
+    ) -> Optional[Tuple[float, float, float, float]]:
+        """Where the picture lies on a canvas of ww x wh pixels (x, y, w, h), or None while it is turned or a film.
+        `view`: another (zoom, pan_x, pan_y) than the canvas has."""
+        zoom, pan_x, pan_y = view or (self.zoom, self.pan_x, self.pan_y)
+        if self.current_texture_view is None or self.film is not None or self.display_rotation % 4 or self.display_flip_h:
+            return None
+        iw, ih = (float(max(1, v)) for v in (self.image_size if self.place is None else self.place.size))
+        margin = 2.0 * self.fit_margin * self.devicePixelRatioF()
+        r = min(max(1.0, ww - margin) / iw, max(1.0, wh - margin) / ih) * zoom
+        x, y = ww * (0.5 + pan_x) - iw * r / 2.0, wh * (0.5 + pan_y) - ih * r / 2.0
+        return x, y, iw * r, ih * r
+
+    def _prepare_sharp(self, ww: float, wh: float) -> bool:
+        """Whether this frame draws a sharp part: over the settled print, or over each side of a comparison."""
+        place, before_view = self._sharp_on
+        edit, before = self._sharp
+        picture = self.picture_on_canvas(ww, wh)
+        if picture is None or place is None or self.place != place or self._turn():
+            return False
+        before = before if self.compare_mode_code and self.before_texture_view is before_view else ()
+        edit = () if self.compare_mode_code == 2 else edit
+        x, y, w, h = picture
+        placed = [[(t, (x + ax * w, y + ay * h, aw * w, ah * h), *rest) for t, (ax, ay, aw, ah), *rest in side] for side in (edit, before)]
+        if w <= self.image_size[0]:
+            # The picture has a pixel for each on the screen. It shrinks cleaner than a larger part.
+            placed = [[part for part in side if same_size(part[1], (part[0].width, part[0].height))] for side in placed]
+        if not any(placed):
+            return False
+        divider = 0
+        if self.compare_mode_code == 1:
+            # As the shader below compares the centers of pixels with it.
+            divider = math.ceil(x + (place.rect[0] + self.compare_split * place.rect[2]) / place.size[0] * w - 0.5)
+        elif self.compare_mode_code == 2:
+            divider = int(ww)
+        if self._sharp_layer is None:
+            self._sharp_layer = SharpLayer(self.device, self.format)
+        lut = (self.lut_view, self.lut_sampler, self._lut_n)
+        parts = [sorted(side, key=_fits) for side in placed]
+        gaps = [
+            (math.floor(x + a * w), math.floor(y + b * h), math.ceil(x + c * w), math.ceil(y + d * h)) for a, b, c, d in self._sharp_open
+        ]
+        self._sharp_layer.prepare(parts, divider, (int(ww), int(wh)), lut, gaps)
+        return True
 
     def swap_texture(self, tex_wrapper: Any) -> None:
         """Draw from a copy of the texture on screen. The draw lock and the view must name one texture."""
@@ -398,6 +489,7 @@ class GPUCanvasWidget(QWidget):
         self.canvas.request_draw(self._draw_frame)
 
     def clear(self) -> None:
+        self._sharp = (), ()
         self._current_texture = None
         self.current_texture_view = None
         self.before_texture_view = None
@@ -409,6 +501,7 @@ class GPUCanvasWidget(QWidget):
 
     def drop_texture(self) -> None:
         """Release the texture without a draw: the last bitmap stays, for the next show to paint."""
+        self._sharp = (), ()
         self._current_texture = None
         self.current_texture_view = None
 
@@ -628,6 +721,12 @@ class GPUCanvasWidget(QWidget):
             return exp2(-params.vignette.x * 0.5 * (1.0 - cos(t * 3.14159265)));
         }
 
+        // The point of a soft picture, whose photo lies at own, to show at the point at of the photo's place.
+        fn on_photo(before: bool, own: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
+            let half_texel = 0.5 / (own.zw * vec2<f32>(image_dims(before)));
+            return own.xy + clamp(params.place.xy + at * params.place.zw, half_texel, 1.0 - half_texel) * own.zw;
+        }
+
         // The point of tex to show at uv. The border stays a border, whichever of the two photo rects is the larger.
         fn placed(uv: vec2<f32>) -> vec2<f32> {
             if (params.place.z == 0.0) {
@@ -636,9 +735,7 @@ class GPUCanvasWidget(QWidget):
             let start = params.after_content.xy;
             let end = start + params.after_content.zw;
             let own = params.own_content;
-            let half_texel = 0.5 / (own.zw * vec2<f32>(image_dims(false)));
-            let at = params.place.xy + (uv - start) / params.after_content.zw * params.place.zw;
-            let photo = own.xy + clamp(at, half_texel, 1.0 - half_texel) * own.zw;
+            let photo = on_photo(false, own, (uv - start) / params.after_content.zw);
             let before = uv * own.xy / max(start, vec2<f32>(1e-6));
             let past = 1.0 - (1.0 - uv) * (1.0 - own.xy - own.zw) / max(1.0 - end, vec2<f32>(1e-6));
             return select(select(photo, before, uv < start), past, uv > end);
@@ -673,6 +770,9 @@ class GPUCanvasWidget(QWidget):
                 if (in_content && (mode > 1.5 || split_u < params.filt.z)) {
                     use_before = true;
                     b_uv = params.before_content.xy + c_uv * params.before_content.zw;
+                    if (params.place.z != 0.0) {
+                        b_uv = on_photo(true, params.before_content, c_uv);
+                    }
                 }
             }
 
@@ -820,7 +920,7 @@ class GPUCanvasWidget(QWidget):
 
         self.film_on_screen()
         self._film_drawn = self.film, self._bitmap()
-        bind_group = None
+        bind_group, sharp = None, False
         active_mode = float(self.compare_mode_code if self.before_texture_view is not None else 0)
         use_before_geom = active_mode > 1.5 and (
             self.current_texture_view is None or getattr(self.parent(), "_compare_awaiting_edit", False)
@@ -945,6 +1045,7 @@ class GPUCanvasWidget(QWidget):
                         {"binding": 6, "resource": before_view if before_frame else self._no_frame},
                     ],
                 )
+                sharp = not use_before_geom and self._prepare_sharp(ww, wh)
             except (RuntimeError, wgpu.GPUError) as exc:
                 # Skip the whole render pass rather than submitting LoadOp.clear alone,
                 # which would overwrite the canvas with a single black frame.
@@ -966,6 +1067,8 @@ class GPUCanvasWidget(QWidget):
             pass_enc.set_pipeline(self.render_pipeline)
             pass_enc.set_bind_group(0, bind_group)
             pass_enc.draw(4, 1, 0, 0)
+        if sharp and self._sharp_layer is not None:
+            self._sharp_layer.draw(pass_enc)
 
         try:
             pass_enc.end()

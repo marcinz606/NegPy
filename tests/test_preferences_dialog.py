@@ -30,7 +30,7 @@ class TestPreferencesDialog(unittest.TestCase):
             "Interface": (dlg.language_combo, dlg.vision_combo, dlg.shortcut_hints_box, dlg.analysis_below_box),
             "Canvas & Film Strip": (dlg.canvas_combo, dlg.strip_scrollbar_box, dlg.sticky_zoom_box),
             "Frames & Edits": (dlg.sticky_settings_box, dlg.auto_thumbnails_box),
-            "Performance": (dlg.gpu_box, dlg.vram_warning_box, *dlg._spins.values()),
+            "Performance": (dlg.gpu_box, dlg.low_vram_tiling_box, *dlg._spins.values()),
             "ML Models": (dlg.semantic_box, dlg.auto_orient_box, dlg.orient_model_combo),
         }.items():
             for control in controls:
@@ -69,14 +69,6 @@ class TestPreferencesDialog(unittest.TestCase):
             dlg._on_ui_scale_changed(i)
             self.assertAlmostEqual(_saved_ui_scale(dlg.repo), dlg.scale_combo.itemData(i))
         self.assertEqual(dlg.scale_combo.itemData(i), 2.0)
-
-    def test_vram_warning_box_defaults_on(self):
-        self.assertTrue(_dlg().vram_warning_box.isChecked())
-
-    def test_vram_warning_toggle_is_persisted(self):
-        dlg = _dlg()
-        dlg.vram_warning_box.setChecked(False)
-        self.assertIs(dlg.repo.data["show_vram_capped_warning"], False)
 
     def test_canvas_background_offers_every_color_darkest_first_and_keeps_saved_indexes(self):
         from negpy.desktop.view.canvas.toolbar import CANVAS_COLORS

@@ -73,6 +73,7 @@ from negpy.services.rendering.display_reader import DisplayReader
 from negpy.services.rendering.preview_manager import estimate_rgb_triplet_preview_memory
 from negpy.services.rendering.image_processor import ImageProcessor, preview_takes_unmix, read_source_base
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
+from negpy.services.view.coordinate_mapping import CoordinateMapping
 
 logger = get_logger(__name__)
 
@@ -200,6 +201,8 @@ class RenderTask:
     gain_slices: tuple = ()
     # EXIF orientation the decode baked into `buffer`, for the flat-field gain to take first.
     source_orientation: int = 1
+    # (height, width) of the scan that `buffer` may be a smaller copy of. A click has to hit its pixels.
+    scan_size: tuple[int, int] = (0, 0)
     # The soft proof, working space in and out, that the scopes bin through; None bins the render.
     scope_lut: Optional[np.ndarray] = None
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
@@ -218,8 +221,6 @@ class RenderTask:
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
-    # A drag frame that nobody sees and nothing reports. It fills the caches for the first real one.
-    rehearsal: bool = False
     # The canvas draws from the GPU, so an HQ frame need not come back to host memory.
     canvas_on_gpu: bool = False
     # `buffer` holds the source's own grain (features.lab.grain.holds_grain).
@@ -441,6 +442,12 @@ class PreviewLoadTask:
     orient: Optional[BatchOrientInput] = None
 
 
+def _printed_long_edge(source: Any, metrics: dict) -> int:
+    """The long edge of the whole photo at the size of its print, px. The preview of a stitch is larger than any print,
+    and a border leaves less of the paper to the photo."""
+    return round(max(source.shape[:2]) * metrics.get("print_scale", 1.0)) if isinstance(source, np.ndarray) else 0
+
+
 class RenderWorker(QObject):
     """
     Background rendering worker.
@@ -460,6 +467,7 @@ class RenderWorker(QObject):
         self._processor.on_slow_step = self.busy.emit
         # Written by the controller's thread, so a click ends the round before it.
         self.proof_request = 0
+        self._scan_grid: Optional[tuple] = None  # a render's grid, the scan's size and the grid fitted to it
 
     @property
     def processor(self) -> ImageProcessor:
@@ -579,8 +587,11 @@ class RenderWorker(QObject):
                         tiled_to_texture=task.canvas_on_gpu,
                         full_size=task.full_size,
                     )
-                if task.rehearsal:
-                    return
+                    if (grid := metrics.get("uv_grid")) is not None:
+                        if self._scan_grid is None or self._scan_grid[0] is not grid or self._scan_grid[1] != task.scan_size:
+                            fitted = CoordinateMapping.for_scan(grid, task.buffer.shape[:2], task.scan_size)
+                            self._scan_grid = grid, task.scan_size, fitted
+                        metrics["uv_grid"] = self._scan_grid[2]
 
                 # CPU renders have no in-shader histogram; bin the float output here.
                 if task.readback_metrics and "histogram_raw" not in metrics and isinstance(result, np.ndarray):
@@ -627,14 +638,16 @@ class RenderWorker(QObject):
             metrics["base_positive"] = result
             # Buffer resolution this frame rendered at, so the canvas reports zoom against
             # source pixels rather than against whichever proxy the pipeline was handed.
-            metrics["render_long_edge"] = int(max(task.buffer.shape[:2])) if isinstance(task.buffer, np.ndarray) else 0
+            metrics["render_long_edge"] = _printed_long_edge(task.buffer, metrics)
             # Render identity, so the controller can reject stale/ephemeral bounds writeback.
             metrics["source_hash"] = task.source_hash
             # The config these pixels ran on, so the thumbnail fingerprints what ran, not a later edit.
             # A crop-tool render shows the uncropped frame, which no config describes.
             found = metrics.pop("autocrop_geometry", None)
             config = task.config if found is None or task.diptych is not None else replace(task.config, geometry=found)
-            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, config)
+            identity = None if task.crop_preview_full else (task.source_hash, config)
+            metrics["render_identity"] = None if task.config_override else identity
+            metrics["override_identity"] = identity if task.config_override else None
             metrics["ephemeral"] = task.ephemeral
             metrics["memo_key"] = task.memo_key
             metrics["compare"] = task.compare
@@ -656,8 +669,7 @@ class RenderWorker(QObject):
 
         except Exception as e:
             logger.exception("Render pipeline failed")
-            if not task.rehearsal:
-                self.error.emit(str(e))
+            self.error.emit(str(e))
 
     @pyqtSlot(ProofTask)
     def build_proof(self, task: ProofTask) -> None:
@@ -1484,6 +1496,9 @@ def _task_decode_sig(task: PreviewLoadTask) -> tuple:
         task.lens_flatfield,
         task.ice,
         task.rgbscan,
+        task.stitch,
+        task.hdr,
+        task.flatfield_profile_id,
     )
 
 
@@ -1513,6 +1528,38 @@ def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[t
         lens_flatfield=task.lens_flatfield,
         ice=task.ice,
         full_resolution=task.full_resolution,
+    )
+
+
+def load_preview_task(preview_service: Any, task: PreviewLoadTask, cancelled: Callable[[], bool]) -> tuple:
+    """The ``(buffer, dims, metadata)`` of *task*, whatever its photo is assembled from. No splash."""
+    common: dict = dict(
+        use_camera_wb=task.use_camera_wb,
+        full_resolution=task.full_resolution,
+        file_hash=task.file_hash,
+        demosaic=task.demosaic,
+        should_cancel=cancelled,
+    )
+    bright: dict = dict(highlight_mode=task.highlight_mode, bake_camera_wb=task.bake_camera_wb)
+    path, space = task.file_path, task.workspace_color_space
+    if stitch_active(task.stitch):
+        return preview_service.load_linear_preview_stitch(
+            path, task.stitch, space, flatfield_profile_id=task.flatfield_profile_id, **common, **bright
+        )
+    if hdr_active(task.hdr):
+        return preview_service.load_linear_preview_hdr(path, task.hdr, space, **common, **bright)
+    if is_rgb_triplet(task.rgbscan):
+        return preview_service.load_linear_preview_rgb(path, task.rgbscan, space, **common)
+    return preview_service.load_linear_preview(
+        path,
+        space,
+        half_slice=task.half_slice,
+        positive_decode=task.positive_decode,
+        lens_corrections=task.lens_corrections,
+        lens_flatfield=task.lens_flatfield,
+        ice=task.ice,
+        **common,
+        **bright,
     )
 
 
@@ -1572,9 +1619,6 @@ class PreviewLoadWorker(QObject):
     finished = pyqtSignal(str, object, object, str, object, str, object, object, int, object)
     splash = pyqtSignal(str, object, object, int)  # (file_path, buffer, dims, generation) — first paint
     error = pyqtSignal(str)
-    # (file_path, applied long-edge cap px): an HQ load exceeded the GPU's VRAM budget
-    # and was downsampled instead of crashing. Emitted alongside `finished`.
-    vram_capped = pyqtSignal(str, int)
     # (file_path, message): the error carries no path, so badge attribution needs this
     load_failed = pyqtSignal(str, str)
     prefetch_finished = pyqtSignal(int, str)
@@ -1633,6 +1677,10 @@ class PreviewLoadWorker(QObject):
         if not self._is_current(task):
             return
         self._state.set_foreground_sig(task.generation, _task_decode_sig(task))
+        composite = stitch_active(task.stitch) or hdr_active(task.hdr)
+        if not composite and peek_preview_task(self._preview_service, task) is not None:
+            self._process_locked(task)  # nothing to decode, so it waits for no other decode
+            return
         with _DECODE_MEMORY_GATE.hold("foreground", _task_decode_paths(task), abandoned=lambda: not self._is_current(task)) as entered:
             if entered and self._is_current(task):
                 self._process_locked(task)
@@ -1728,9 +1776,6 @@ class PreviewLoadWorker(QObject):
                     (time.perf_counter() - t0) * 1000,
                     task.file_path,
                 )
-                capped = metadata.get("vram_capped_long_edge")
-                if capped:
-                    self.vram_capped.emit(task.file_path, int(capped))
                 self.finished.emit(
                     task.file_path,
                     raw,
@@ -1776,9 +1821,6 @@ class PreviewLoadWorker(QObject):
                     (time.perf_counter() - t0) * 1000,
                     task.file_path,
                 )
-                capped = metadata.get("vram_capped_long_edge")
-                if capped:
-                    self.vram_capped.emit(task.file_path, int(capped))
                 self.finished.emit(
                     task.file_path,
                     raw,
@@ -1822,9 +1864,6 @@ class PreviewLoadWorker(QObject):
                     (time.perf_counter() - t0) * 1000,
                     task.file_path,
                 )
-                capped = metadata.get("vram_capped_long_edge")
-                if capped:
-                    self.vram_capped.emit(task.file_path, int(capped))
                 self.finished.emit(
                     task.file_path,
                     raw,
@@ -1897,9 +1936,6 @@ class PreviewLoadWorker(QObject):
                 (time.perf_counter() - t0) * 1000,
                 task.file_path,
             )
-            capped = metadata.get("vram_capped_long_edge")
-            if capped:
-                self.vram_capped.emit(task.file_path, int(capped))
             self.finished.emit(
                 task.file_path,
                 raw,

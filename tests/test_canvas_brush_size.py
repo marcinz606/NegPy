@@ -64,7 +64,7 @@ def test_a_plain_wheel_still_zooms(qapp):
     canvas.wheelEvent(_wheel(-120, alt=False))
 
     canvas._controller.adjust_brush_size.assert_not_called()
-    assert canvas.zoom_level != before, "the wheel is still the zoom"
+    assert canvas._zoom_glide.zoom() != before, "the wheel is still the zoom"
 
 
 def test_alt_wheel_sizes_the_brush_instead_of_zooming(qapp):

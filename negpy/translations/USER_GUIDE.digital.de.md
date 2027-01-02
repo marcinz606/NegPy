@@ -127,7 +127,7 @@ Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (
 
 **Abzugsnotizen** (`Shift+N`) markieren die Masken mit ihren Nummern und Werten im Bild, wie Notizen eines Druckers im Labor.
 
-<!-- panel:lab src:1f40a052 -->
+<!-- panel:lab src:4714795f -->
 ### 6.1 Lab: Farbe und Detail
 
 Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
@@ -138,7 +138,7 @@ Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
 *   **Schärfen**: schärft Details ohne farbige Kanten. Die Falte enthält **Methode** (Unsharp Mask macht Kanten klarer, Dekonvolution macht die Unschärfe des Scanners rückgängig), **Radius** (die Größe des Details in exportierten Pixeln; beurteile ihn in der **Exportgröße** oder mit der **Kornschärfe-Lupe**) und **Maskierung** (schärft nur Kanten, damit Himmel und Haut glatt bleiben).
 *   **Auto-Maskierung** (der Zauberstab neben Methode, auch in der Kopfzeile des Tabs): stellt die Maskierung aus dem Korn jedes Bildes ein. Die Maskierung zeigt den verwendeten Wert, und ein Ziehen verschiebt ihn von dort nach oben oder unten. Ein Export misst das Korn in seiner eigenen Größe neu.
 *   **Klarheit** (Dunkelkammer: CLAHE): lokaler Kontrast, um Details hervorzuheben. Hohe Werte können unnatürlich wirken.
-*   **Kornreduzierung**: glättet das Filmkorn und erhält Kanten. Sie misst das Korn jedes Scans, daher passt ein Wert zu jedem Film und Scanner. Eine kleine Vorschau zeigt die Wirkung nicht: Verwenden Sie **Exportgröße**, die **Kornschärfe-Lupe** oder die **HQ-Vorschau**. Bei 0 ist sie aus.
+*   **Kornreduzierung**: glättet das Filmkorn und erhält Kanten. Sie misst das Korn jedes Scans, daher passt ein Wert zu jedem Film und Scanner. Bei 100 % Zoom ist die Wirkung zu sehen. Ohne GPU-Beschleunigung verwenden Sie **Exportgröße** oder die **Kornschärfe-Lupe**. Bei 0 ist sie aus.
 *   **Glühen** (Falte Effekte): ein weiches Glühen um helle Bereiche, wie der Weichzeichner eines Minilab-Scanners.
 *   **Lichthof** (Falte Effekte): ein rotes Glühen um helle Bereiche, wie es manche Filme zeigen.
 

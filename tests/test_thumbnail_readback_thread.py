@@ -154,9 +154,16 @@ class TestWorkerAttachesTheHostCopy(unittest.TestCase):
 
         arr = np.full((8, 8, 3), 0.5, dtype=np.float32)
         task = self._task(arr, wants_thumbnail=False)
-        self.assertEqual(self._run(self._worker(arr), task)["render_identity"], ("h", DEFAULT_WORKSPACE_CONFIG))
-        self.assertIsNone(self._run(self._worker(arr), replace(task, config_override=True))["render_identity"])
-        self.assertIsNone(self._run(self._worker(arr), replace(task, crop_preview_full=True))["render_identity"])
+        identity = ("h", DEFAULT_WORKSPACE_CONFIG)
+        for fields, edit, peek in (
+            ({}, identity, None),
+            (dict(config_override=True), None, identity),
+            (dict(crop_preview_full=True), None, None),
+            (dict(crop_preview_full=True, config_override=True), None, None),
+        ):
+            with self.subTest(**fields):
+                metrics = self._run(self._worker(arr), replace(task, **fields))
+                self.assertEqual((metrics["render_identity"], metrics["override_identity"]), (edit, peek))
 
 
 if __name__ == "__main__":

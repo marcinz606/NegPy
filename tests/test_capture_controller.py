@@ -44,12 +44,13 @@ def _hydrate_and_load(controller, path, process_mode):
         controller.state.config,
         process=replace(controller.state.config.process, process_mode=process_mode),
     )
-    controller.state.hq_preview = False
+    controller.state.preview_full = False
     controller.state.workspace_color_space = WORKING_COLOR_SPACE
     controller.state.current_file_path = path
     controller._prefetch_gen = 0
     controller._file_hash_for_path.return_value = None
 
+    controller._foreground_task = lambda *args, **how: AppController._foreground_task(controller, *args, **how)
     AppController.load_file(controller, path)
     return controller.preview_load_requested.emit.call_args.args[0]
 

@@ -160,11 +160,8 @@ qt_platform = "auto"
 # Cap GPU texture size in pixels — useful on low-VRAM cards. "auto" = no limit.
 max_texture_size = "auto"
 
-# Force HQ preview on/off. Uncomment to override saved preference.
-# force_hq_preview = false
-
-# Long edge of the interactive preview in pixels (512-8192). Higher is a sharper
-# canvas and more VRAM per frame.
+# Long edge of the small preview in pixels (512-8192). An edit shows on it first.
+# Higher is slower and uses more VRAM.
 # preview_render_size = 1600
 
 # Preview cache size — keeps recently-viewed photos in memory for instant navigation.

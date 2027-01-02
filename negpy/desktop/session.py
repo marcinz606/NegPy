@@ -215,7 +215,7 @@ class AppState:
     preview_lens: Optional[LensMetadata] = None
     preview_lens_path: str = ""
     preview_lens_token: str = ""
-    # Preview-resolution stand-in for preview_raw while HQ is on. Interactive frames render
+    # Preview-resolution stand-in for a full-size preview_raw. Interactive frames render
     # against it. None when preview_raw is already small enough.
     preview_proxy: Optional[Any] = None
     preview_ir: Optional[Any] = None  # downsampled IR float32 [0,1] (H,W); None if source has no IR
@@ -288,8 +288,8 @@ class AppState:
     # file_hash -> L2-normalized embedding. Scoped to uploaded_files, like thumbnails.
     embeddings: Dict[str, Any] = field(default_factory=dict)
 
-    # High Quality / Full Resoluiton Preview Toggle
-    hq_preview: bool = False
+    # `preview_raw` is the photo at full size: a half-frame pair, which has no sharp view to add the detail
+    preview_full: bool = False
 
     # Canvas background color swatch index (0=Black, 1=Dark Gray, 2=Mid Gray, 3=White, 4=Light Gray)
     canvas_bg_index: int = 2
@@ -1255,12 +1255,6 @@ class DesktopSessionManager(QObject):
         if saved_semantic is not None:
             self.state.semantic_search_enabled = bool(saved_semantic)
 
-        saved_hq = self.repo.get_global_setting("hq_preview")
-        if saved_hq is not None:
-            self.state.hq_preview = bool(saved_hq)
-        if APP_CONFIG.force_hq_preview is not None:
-            self.state.hq_preview = APP_CONFIG.force_hq_preview
-
         saved_bg = self.repo.get_global_setting("canvas_bg_index")
         if saved_bg is not None:
             self.state.canvas_bg_index = int(saved_bg)
@@ -1419,13 +1413,6 @@ class DesktopSessionManager(QObject):
         if self.state.semantic_search_enabled != enabled:
             self.state.semantic_search_enabled = enabled
             self.repo.save_global_setting("semantic_search_enabled", enabled)
-            self.state_changed.emit()
-
-    def set_hq_preview(self, enabled: bool) -> None:
-        """Updates and persists the HQ preview preference."""
-        if self.state.hq_preview != enabled:
-            self.state.hq_preview = enabled
-            self.repo.save_global_setting("hq_preview", enabled)
             self.state_changed.emit()
 
     def set_sticky_zoom(self, enabled: bool) -> None:

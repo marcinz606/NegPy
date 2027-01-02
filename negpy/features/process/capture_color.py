@@ -24,6 +24,8 @@ from typing import Optional, Sequence, Tuple
 import negpy_core
 import numpy as np
 
+from negpy.kernel.image.logic import working_oetf_encode
+
 # Adobe RGB (1998) D65, the working space (see infrastructure.display.color_spaces).
 _XYZ_TO_WORKING = np.array(
     [
@@ -159,6 +161,12 @@ def apply_camera_matrix(img: np.ndarray, matrix: Optional[np.ndarray]) -> np.nda
     if matrix is None:
         return img
     return negpy_core.matmul_3x3(np.ascontiguousarray(img, dtype=np.float32), np.asarray(matrix, dtype=np.float32))
+
+
+def lightbox_view(img: np.ndarray, matrix: Optional[np.ndarray], level: Optional[float]) -> np.ndarray:
+    """Camera RGB as on a light table, display-encoded, at the `lightbox_level` of the whole frame."""
+    img = apply_camera_matrix(img, matrix)
+    return working_oetf_encode(img if level is None else img * level)
 
 
 # Percentile of the whole frame taken as the light, and where it lands in the working

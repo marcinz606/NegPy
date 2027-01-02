@@ -27,13 +27,24 @@ if not QApplication.instance():
     _app = QApplication(sys.argv)
 
 
-def _sidebar(sharpen_method=SharpenMethod.USM, meters=None, preview=None, **lab_fields) -> LabSidebar:
+class _Signal:
+    def __init__(self) -> None:
+        self.slots: list = []
+
+    def connect(self, slot) -> None:
+        self.slots.append(slot)
+
+
+def _sidebar(sharpen_method=SharpenMethod.USM, meters=None, preview=None, sharp_view=False, **lab_fields) -> LabSidebar:
     lab = replace(WorkspaceConfig().lab, sharpen_method=sharpen_method, **lab_fields)
     config = replace(WorkspaceConfig(), lab=lab)
     state = SimpleNamespace(config=config, auto_meters={"h": meters or {}}, current_file_hash="h")
     state.preview_raw, state.original_res, state.export_size_view = preview, (4000, 6000), False
     signal = SimpleNamespace(connect=lambda _slot: None)
-    controller = SimpleNamespace(state=state, image_updated=signal, export_size_view_changed=signal)
+    viewer = SimpleNamespace(prints_view=lambda: sharp_view, failed_changed=_Signal())
+    controller = SimpleNamespace(
+        state=state, image_updated=signal, export_size_view_changed=signal, zoom_changed=signal, sharp_viewer=viewer
+    )
     return LabSidebar(controller)
 
 
@@ -108,9 +119,21 @@ def test_grain_reduction_says_when_the_preview_is_too_small_to_show_it() -> None
     assert not _hint_shown(small, 0.0)
     assert _hint_shown(small, 0.5)
     assert not _hint_shown(full, 0.5)
+    assert not _hint_shown(small, 0.5, sharp_view=True), "the sharp view shows it"
 
 
-def _hint_shown(preview, amount: float) -> bool:
-    sidebar = _sidebar(preview=preview, grain_reduction=amount)
+def test_the_grain_hint_comes_back_where_the_sharp_view_fails() -> None:
+    sidebar = _sidebar(preview=np.zeros((1066, 1600, 3), dtype=np.float32), sharp_view=True, grain_reduction=0.5)
+    sidebar.sync_ui()
+    assert sidebar.grain_hint.isHidden()
+    viewer = sidebar.controller.sharp_viewer
+    viewer.prints_view = lambda: False
+    for slot in viewer.failed_changed.slots:
+        slot()
+    assert not sidebar.grain_hint.isHidden()
+
+
+def _hint_shown(preview, amount: float, sharp_view=False) -> bool:
+    sidebar = _sidebar(preview=preview, sharp_view=sharp_view, grain_reduction=amount)
     sidebar.sync_ui()
     return not sidebar.grain_hint.isHidden()

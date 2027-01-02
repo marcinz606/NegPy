@@ -6,6 +6,7 @@ tiles, so a setting the replay forgets is dropped from exports only.
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -112,6 +113,23 @@ class TestGpuTiledParity(unittest.TestCase):
         # the parity tolerance sits well under it, so a dropped plane fails both.
         self._assert_changes_export(settings, "Diffusion did nothing to the tiled export", tol=1e-4)
         self._assert_parity(settings, "Tiled export dropped the Diffusion", tol=1e-5)
+
+    def test_tiled_builds_its_own_planes(self):
+        """The engine can still hold those of another photo."""
+        base = _base()
+        settings = replace(base, exposure=replace(base.exposure, diffusion=1.0, contrast_mask_strength=0.8))
+        engine = self.engine
+        seen = []
+        whole = engine.process_to_texture
+
+        def reference(*args, **kwargs):
+            seen.append((engine._mask_plane, engine._diffusion_grid, engine._diffusion_plane))
+            return whole(*args, **kwargs)
+
+        engine._mask_plane = engine._diffusion_grid = engine._diffusion_plane = ("another photo",)
+        with patch.object(engine, "process_to_texture", reference):
+            engine._process_tiled(self.img, settings, scale_factor=1.0)
+        self.assertEqual(seen[0], (None, None, None))
 
     def test_tiled_local_mask_follows_keystone(self):
         base = _base()

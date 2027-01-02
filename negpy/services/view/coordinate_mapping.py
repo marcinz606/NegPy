@@ -74,6 +74,17 @@ class CoordinateMapping:
         return uv_grid
 
     @staticmethod
+    def for_scan(uv_grid: np.ndarray, preview: Tuple[int, int], scan: Tuple[int, int]) -> np.ndarray:
+        """The grid of a render of a `preview` (height, width) with the raw coordinates that `scan`, the photo it is a
+        smaller copy of, has at the same places. 0 and 1 are the centers of the outermost pixels, and those of the
+        preview lie further in by up to half a pixel of it."""
+        (h, w), (scan_h, scan_w) = preview, scan
+        if min(h, w, scan_h, scan_w) < 2 or (scan_h <= h and scan_w <= w):
+            return uv_grid
+        k = np.array([(w - 1) * scan_w / w / (scan_w - 1), (h - 1) * scan_h / h / (scan_h - 1)], dtype=np.float32)
+        return uv_grid * k + (1.0 - k) / 2.0
+
+    @staticmethod
     def _grid_homography(uv_grid: np.ndarray) -> np.ndarray:
         """The grid as a projective map, viewport (0-1) -> raw (0-1).
 

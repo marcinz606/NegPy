@@ -1,8 +1,8 @@
 """The proof view: the current edit and its alternatives on the canvas, all at one zoom and pan."""
 
-from typing import TYPE_CHECKING, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -62,8 +62,9 @@ class ProofView(QWidget):
         self._drag: Optional[QPointF] = None
         # The round on screen, and which of its pictures the last repaint had.
         self._drawn_cells: List[ProofCell] = []
-        self._drawn: Set[ExposureConfig] = set()
-        self._aspect = 0.0  # of the center, which holds the layout
+        self._drawn: Dict[ExposureConfig, List[QImage]] = {}
+        # The center's size as it first came. It holds the layout: a sharper print is rounded to another shape.
+        self._size = QSize()
         self._columns: _Headings = []
         self._rows: _Headings = []
         self._spin_angle = 0
@@ -86,13 +87,13 @@ class ProofView(QWidget):
                 if self.hasFocus():
                     self._overlay.setFocus()
                 self.hide()
-                self._drawn_cells, self._drawn = [], set()
+                self._drawn_cells, self._drawn = [], {}
                 self._press = self._drag = self._hover = self._key_slot = None
                 self.view_changed.emit()
             return
         center = proof.frame(0)
-        if center is not None:
-            self._aspect = center[0].width() / center[0].height()
+        if center is not None and (self._size.isEmpty() or proof.cells[0].exposure not in proof.sharp):
+            self._size = center[0].size()
         words, hover = (self._columns, self._rows), self._hover
         self._columns, self._rows = self._headings()
         if self.isHidden():
@@ -114,14 +115,15 @@ class ProofView(QWidget):
     def _repaint_new(self, proof: ProofSession, moved: bool) -> None:
         """Repaint the cells whose picture has just come; all of them when anything else changed. A new round and
         a new center move the layout."""
-        new = [i for i, cell in enumerate(proof.cells) if cell.exposure in proof.frames and cell.exposure not in self._drawn]
+        frames = proof.frames
+        new = [i for i, x in enumerate(c.exposure for c in proof.cells) if x in frames and frames[x] is not self._drawn.get(x)]
         rects = self._rects()
         if moved or not rects or proof.cells is not self._drawn_cells or 0 in new:
             self.update()
         else:
             for i in new:
                 self.update(self._reach(rects[i]))
-        self._drawn_cells, self._drawn = proof.cells, set(proof.frames)
+        self._drawn_cells, self._drawn = proof.cells, dict(proof.frames)
 
     @staticmethod
     def _reach(rect: QRectF) -> QRect:
@@ -177,7 +179,7 @@ class ProofView(QWidget):
         """The pictures, and the lines of a column heading: two where one is too wide for its column,
         none where the pictures are too small for any words."""
         proof = self.state.proof
-        if proof is None or not self._aspect:
+        if proof is None or self._size.isEmpty():
             return [], 0
         area = QRectF(self.rect()).adjusted(_GAP_PX, _GAP_PX, -_GAP_PX, -_GAP_PX)
         plain, bold = (QFontMetricsF(font) for font in self._fonts())
@@ -191,7 +193,9 @@ class ProofView(QWidget):
             if lines and self._rows:
                 side = _SIDE_OFFSET_PX + max(max(bold.horizontalAdvance(n), plain.horizontalAdvance(v)) for _, n, v in self._rows)
             caption = _CAPTION_PX if lines and named else 0.0
-            placed = layout(proof.cells, self._aspect, area.width() - side, area.height() - head, _GAP_PX, caption)
+            placed = layout(
+                proof.cells, self._size.width() / self._size.height(), area.width() - side, area.height() - head, _GAP_PX, caption
+            )
             width = placed[0][2] if placed else 0.0
             if not lines or (width >= _WORDS_MIN_CELL_PX and (lines == 2 or in_one_line <= width)):
                 break
@@ -244,13 +248,11 @@ class ProofView(QWidget):
     def fit_scale(self) -> float:
         """Device pixels per source pixel at fit."""
         rects = self._rects()
-        proof = self.state.proof
-        frame = proof.frame(0) if proof is not None else None
-        if not rects or frame is None:
+        if not rects:
             return 1.0
         source_edge = max(self.state.original_res or (0, 0))
         reduced = min(1.0, APP_CONFIG.preview_render_size / source_edge) if source_edge else 1.0
-        return rects[0].width() * self.devicePixelRatioF() / frame[0].width() * reduced
+        return rects[0].width() * self.devicePixelRatioF() / self._size.width() * reduced
 
     def _draw_picture(self, painter: QPainter, rect: QRectF, levels: List[QImage]) -> None:
         x, y, w, h = source_window(self.zoom, *self._pan)

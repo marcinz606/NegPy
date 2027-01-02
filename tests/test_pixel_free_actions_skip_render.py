@@ -26,8 +26,8 @@ def test_an_edit_renders() -> None:
     controller._render_debounce.start.assert_called_once()
 
 
-def test_turning_hq_preview_on_renders() -> None:
+def test_a_preview_of_another_size_renders() -> None:
     controller = _controller()
-    controller.state.hq_preview = not controller.state.hq_preview
+    controller.state.preview_full = not controller.state.preview_full
     AppController._render_if_state_moved(controller)
     controller._render_debounce.start.assert_called_once()

@@ -1,7 +1,7 @@
 from negpy.kernel.system.i18n import tr
 import os
 from dataclasses import replace
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Tuple
 
 import numpy as np
 from PIL import Image
@@ -49,11 +49,13 @@ from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
 from negpy.desktop.view.widgets.model_download_dialog import OrientDownloadDialog
 from negpy.desktop.view.widgets.pinnable_dock import PinnableDockWidget
 from negpy.domain.models import AspectRatio
-from negpy.infrastructure.gpu.resources import GPUTexture
+from negpy.infrastructure.gpu.device import GPUDevice
+from negpy.infrastructure.gpu.resources import GPUTexture, UploadedPicture
 from negpy.kernel.image.logic import float_to_uint8
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.services.export.print import PrintService
+from negpy.services.rendering.gpu_engine import DIRECT_MAX_EDGE
 
 logger = get_logger(__name__)
 
@@ -169,6 +171,8 @@ _STRIP_SIZES_KEY = "film_strip_sizes"
 _STRIP_AND_TOOLBAR_SIZES_KEY = "film_strip_splitter_sizes"
 _TOOLBAR_IN_STRIP = 52
 _CANVAS_MIN_HEIGHT = 120
+_NOTES_LONG_EDGE = 6144  # px, of the picture in a saved notes sheet
+_NOTES_RETRY_MS = 50
 _LOADING_MESSAGE = tr("Processing…")
 # The Film Strip section's key, so a strip folded before keeps its fold.
 _STRIP_EXPANDED_KEY = "section_expanded_frames"
@@ -188,6 +192,8 @@ class MainWindow(QMainWindow):
         self.controller = controller
         self.state = controller.state
         self._export_size_shape: Optional[tuple[int, ...]] = None
+        self._notes_on_the_way: Optional[tuple] = None  # (photo, edit, path) of the sheet that waits for a larger print
+        self._notes_photo: Optional[str] = None  # the one whose notes wait for its print
         # (buffer size, picture rect) of the last print.
         self._print_layout: Optional[tuple] = None
         # (print layout, print pixels per film pixel) of a Fine Rotation drag, or () when it began on a fitted canvas.
@@ -236,6 +242,7 @@ class MainWindow(QMainWindow):
             self.setWindowState(Qt.WindowState.WindowMaximized)
 
     def closeEvent(self, event) -> None:
+        self._write_waiting_notes()
         space_pan_filter = getattr(self, "space_pan_filter", None)
         if space_pan_filter is not None:
             space_pan_filter.uninstall()
@@ -802,6 +809,7 @@ class MainWindow(QMainWindow):
         """Wire controller and view."""
         browser = self.file_browser
         self.controller.session.canvas_bg_changed.connect(self._sync_canvas_ground)
+        self.controller.session.active_file_changing.connect(self._write_waiting_notes)
         browser.light_table_opened.connect(lambda: self.set_light_table(False))
         browser.frame_opened.connect(self._show_frame_tab)
         # A canvas tool or peek acts on the photo, so turning one on shows the canvas.
@@ -930,8 +938,13 @@ class MainWindow(QMainWindow):
         self.controller.compare_render_starting.connect(self.canvas.preserve_gpu_edit)
         self.controller.compare_before_staged.connect(self.canvas.stage_compare_before)
         self.controller.compare_changed.connect(lambda _on: self.canvas.refresh_compare())
+        self.controller.sharp_viewer.failed_changed.connect(lambda: self._on_zoom_info_changed(self.canvas.zoom_level))
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.on_compare_hold_changed())
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.refresh_compare())
+        # After the canvas has taken the change.
+        c = self.controller
+        for changed in (c.compare_changed, c.compare_hold_changed, c.compare_before_staged, c.compare_frame_ready):
+            changed.connect(lambda *_: self.controller.sharp_viewer.refresh())
         self.controller.proof_changed.connect(self.canvas.proof_view.sync)
         self.controller.proof_changed.connect(self._refresh_image_info)
         self.canvas.proof_picked.connect(self.controller.pick_proof_cell)
@@ -1019,20 +1032,49 @@ class MainWindow(QMainWindow):
         self.canvas.hud.hide_progress()
         self.canvas.hud.clear_message(self._batch_message)
 
-    def _save_printing_notes(self) -> None:
+    def _save_printing_notes(self, photo: Optional[str] = None, now: bool = False) -> None:
         """Write the marked-up work print. The annotated pixels are the canvas's own
-        render, so the composing happens here rather than in an export worker."""
-        sheet = self.canvas.overlay.printing_notes_sheet()
-        if sheet is None:
+        render, so the composing happens here rather than in an export worker. A preview gets the
+        photo's pixels from a larger print of it, once its last edit is on the canvas. `photo`: the one that was asked
+        for, while that takes a moment. `now`: from what the canvas shows, as the app quits or another photo opens."""
+        shown, edit = self.state.current_file_hash, self.state.config
+        if self._notes_photo != photo and (photo is not None or self._notes_photo == shown):
+            return  # written by now, or a second click
+        if not now and photo in (None, shown) and self.controller.is_rendering_or_loading():
+            self._notes_photo = shown
+            QTimer.singleShot(_NOTES_RETRY_MS, lambda: self._save_printing_notes(shown))
+            return
+        self._notes_photo = None
+        compose = self.canvas.overlay.printing_notes() if photo in (None, shown) else None
+        if compose is None:
             self.controller.set_status(tr("Printing notes need a rendered frame"), 4000)
             return
-        path = self.controller.printing_notes_target_path()
+        coming = self._notes_on_the_way
+        if coming is not None and coming[:2] == (shown, edit):
+            return
+        path = self.controller.printing_notes_target_path(taken=coming and coming[2])
         if not path:
             return
-        if sheet.save(path, "JPEG", self.controller.state.config.export.jpeg_quality):
-            self.controller.set_status(tr("Printing notes saved: {value}", value=os.path.basename(path)), 4000)
+        quality = self.controller.state.config.export.jpeg_quality
+
+        def write(larger: Optional[np.ndarray]) -> None:
+            if compose(larger).save(path, "JPEG", quality):
+                self.controller.set_status(tr("Printing notes saved: {value}", value=os.path.basename(path)), 4000)
+            else:
+                self.controller.set_status(tr("Could not write {path}", path=path), 4000, kind="error")
+
+        def write_printed(larger: Optional[np.ndarray]) -> None:
+            self._notes_on_the_way = None
+            write(larger)
+
+        if not now and self.controller.sharp_viewer.print_whole(_NOTES_LONG_EDGE, write_printed):
+            self._notes_on_the_way = shown, edit, path
         else:
-            self.controller.set_status(tr("Could not write {path}", path=path), 4000, kind="error")
+            write(None)
+
+    def _write_waiting_notes(self) -> None:
+        if self._notes_photo is not None:
+            self._save_printing_notes(self._notes_photo, now=True)
 
     def _on_loading_started(self) -> None:
         """Keep the previous frame visible (dimmed) instead of blanking."""
@@ -1047,6 +1089,7 @@ class MainWindow(QMainWindow):
     def _on_load_failed(self) -> None:
         self._stop_loading()
         self.canvas.clear()
+        self.controller.sharp_viewer.release()
         # With nothing else open, a black canvas after the toast expires is a dead end.
         self.empty_state.setVisible(not self.state.uploaded_files)
 
@@ -1055,6 +1098,7 @@ class MainWindow(QMainWindow):
         not linger with no way to dismiss it) and bring the empty-state hint back."""
         self._stop_loading()
         self.canvas.clear()
+        self.controller.sharp_viewer.release()
         self.empty_state.setVisible(True)
         self._refresh_image_info()
 
@@ -1108,20 +1152,28 @@ class MainWindow(QMainWindow):
                 except Exception as e:
                     logger.error(f"Border preview failure: {e}")
 
+        viewer = self.controller.sharp_viewer
+        if isinstance(buffer, np.ndarray) and viewer.on_cpu_view() and viewer.whole_shape() is not None:
+            if max(buffer.shape[:2]) <= GPUDevice.get().limits.get("max-texture-dimension-2d", DIRECT_MAX_EDGE):
+                buffer = UploadedPicture(buffer)  # its sharp parts are laid over it on the GPU
+
         # Shared with the filmstrip thumbnail, so the same frame cannot render two different
         # colors in the two places (see display_transform_params).
         display_cs, monitor_bytes, proof = self.controller.display_transform_params(
             splash=bool(shown("splash")), proofed=bool(shown("proof", True))
         )
-        film = None
+        film, place = None, self._sharp_place(buffer, content_rect)
         if shown("rotation_view") and hasattr(buffer, "width"):
             film = self._film_now()
         elif not shown("crop_preview_full"):
             size = (buffer.width, buffer.height) if hasattr(buffer, "width") else buffer.shape[1::-1]
-            self._print_layout, self._film_layout = (size, content_rect or (0, 0, *size)), None
+            self._print_layout = (size, content_rect or (0, 0, *size)) if place is None else (place.size, place.rect)
+            self._film_layout = None
         self.canvas.gpu_widget.set_shown_rotation(*self._shown_rotation(buffer, content_rect))
         if film is None and shown("render_identity") and self._is_outdated():
             film = self._print_now()
+        printed = viewer.print_key(None if shown("interactive") else shown("render_identity") or shown("override_identity"))
+        self.canvas.drop_sharp(unless=printed, repaired=viewer.repaired_since(self.canvas.sharp_key(), printed))
         self.canvas.update_buffer(
             buffer,
             display_cs,
@@ -1129,7 +1181,7 @@ class MainWindow(QMainWindow):
             monitor_icc_bytes=monitor_bytes,
             proof=proof,
             film=film,
-            place=self._sharp_place(buffer, content_rect) if film is None else None,
+            place=place if film is None else None,
         )
         # An export frame of a new size opens at 100%: Export Size is for judging pixels. An edit
         # that keeps the size keeps the zoom and pan.
@@ -1137,6 +1189,9 @@ class MainWindow(QMainWindow):
         if shown("export_view") and self.state.export_size_view and buffer.shape[:2] != self._export_size_shape:
             self._export_size_shape = buffer.shape[:2]
             self.canvas.zoom_to_percent(100.0)
+        if not self.controller.is_rendering_or_loading():
+            self.canvas.limit_zoom()
+        self.controller.sharp_viewer.refresh()
 
     def _on_display_transform_changed(self) -> None:
         """Repaint the frame on screen through the new display LUT, before the render the
@@ -1154,11 +1209,12 @@ class MainWindow(QMainWindow):
     def _film_view(self, geometry) -> FilmView:
         """The whole film under `geometry`. A zoomed-in canvas keeps the crop where the print has it, because the
         user zoomed to a detail there. With the print on its way, the film is laid out as that print."""
-        raw, layout = self.state.preview_raw, self._print_layout
+        layout = self._print_layout
         if self.controller.print_awaited and self.controller.hand_geometry is None:
             self._film_layout = None
-            return print_view(replace(self.state.config, geometry=geometry), raw.shape, self.controller.preview_long_edge(raw))
-        fitted = film_view(geometry, raw.shape)
+            return self._coming_print(geometry)
+        shape, scale = self._print_source()
+        fitted = film_view(geometry, shape).scaled(scale)
         if self.state.active_tool == ToolMode.CROP_MANUAL:
             held = self.canvas.film
             stays = self._zoomed_in() and held is not None and held.paper is None
@@ -1172,7 +1228,21 @@ class MainWindow(QMainWindow):
             # Held for the drag: a crop that shrinks with the angle shrinks on screen, and the film keeps its size.
             zoomed = self._zoomed_in() and layout is not None
             self._film_layout = (layout, print_film_scale(fitted, layout)) if zoomed else ()
-        return film_view(geometry, raw.shape, *self._film_layout) if self._film_layout else fitted
+        if not self._film_layout:
+            return fitted
+        layout, film_scale = self._film_layout
+        return film_view(geometry, shape, layout, film_scale * scale)
+
+    def _print_source(self) -> Tuple[Tuple[int, ...], float]:
+        """The size of the source whose crop the settled print has, and a pixel of the preview in pixels of it."""
+        raw = self.state.preview_raw
+        whole = self.controller.sharp_viewer.whole_shape()
+        return (raw.shape, 1.0) if whole is None else (whole, max(raw.shape[:2]) / max(whole))
+
+    def _coming_print(self, geometry) -> FilmView:
+        shape, scale = self._print_source()
+        long_edge = self.controller.preview_long_edge(self.state.preview_raw) if scale == 1.0 else float(max(shape))
+        return print_view(replace(self.state.config, geometry=geometry), shape, long_edge).scaled(scale)
 
     def _film_now(self) -> FilmView:
         """The film as the edit has it, on a texture that may be from before a quarter turn or flip."""
@@ -1192,9 +1262,10 @@ class MainWindow(QMainWindow):
         if self.state.config.finish.carrier_width > 0.0 or not np.allclose(film_to_texture(geometry, rendered), np.eye(3)):
             return None
         if self.state.active_tool == ToolMode.CROP_MANUAL:
-            coming = film_view(geometry, raw.shape)
+            shape, scale = self._print_source()
+            coming = film_view(geometry, shape).scaled(scale)
         else:
-            coming = print_view(replace(self.state.config, geometry=geometry), raw.shape, self.controller.preview_long_edge(raw))
+            coming = self._coming_print(geometry)
             if coming.paper is None:
                 return None
         return print_as(film_view(rendered, raw.shape), coming)
@@ -1253,12 +1324,19 @@ class MainWindow(QMainWindow):
     def _sharp_place(self, buffer, content_rect) -> Optional[PicturePlace]:
         """Where a soft picture goes so that nothing moves when the sharp one lands, or None for any other picture."""
         shown, raw, proxy = self.state.canvas_value, self.state.preview_raw, self.state.preview_proxy
-        identity = shown("render_identity")
-        if not shown("interactive") or not identity or raw is None or proxy is None or not hasattr(buffer, "width"):
+        identity, whole = shown("render_identity") or shown("override_identity"), self.controller.sharp_viewer.whole_shape()
+        if not identity or raw is None or not hasattr(buffer, "width"):
             return None
-        soft, sharp = ((source.shape, self.controller.preview_long_edge(source)) for source in (proxy, raw))
+        if whole is not None:
+            source = proxy if shown("interactive") and proxy is not None else raw
+            soft, sharp = (source.shape, self.controller.preview_long_edge(source)), (whole, float(max(whole)))
+        elif shown("interactive") and proxy is not None:
+            soft, sharp = ((source.shape, self.controller.preview_long_edge(source)) for source in (proxy, raw))
+        else:
+            return None
         size = (buffer.width, buffer.height)
-        return sharp_place(identity[1], soft, sharp, (size, tuple(content_rect or (0, 0, *size))))
+        bare = isinstance(buffer, UploadedPicture)
+        return sharp_place(identity[1], soft, sharp, (size, tuple(content_rect or (0, 0, *size))), bare)
 
     def _shown_rotation(self, buffer, content_rect):
         """Fine Rotation of these pixels and the point the print turns about until the whole film arrives, or None
@@ -1332,7 +1410,9 @@ class MainWindow(QMainWindow):
         """The zoom readout: under the navigator while it is up, else at the strip's right end."""
         if not self.state.current_file_path:
             return
-        note = self.canvas.zoom_note()
+        viewer = self.controller.sharp_viewer
+        sharpened = viewer.whole_shape() is not None and not viewer.failed and not self.state.canvas_value("crop_preview_full")
+        note = self.canvas.zoom_note(sharp_view=sharpened)
         percent = f"{self.canvas.current_zoom_percent()}%"
         if not self.canvas.navigator.isHidden():
             self.canvas.navigator.set_caption(" · ".join(s for s in (percent, note) if s))

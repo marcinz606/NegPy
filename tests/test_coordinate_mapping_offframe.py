@@ -191,3 +191,20 @@ def test_degenerate_one_row_or_col_grid_handles_off_frame_points() -> None:
         grid[..., 1] = 0.75
         assert CoordinateMapping.map_click_to_raw(1.4, -0.2, grid) == pytest.approx((0.25, 0.75))
         assert CoordinateMapping.map_raw_to_viewport(1.4, -0.2, grid) == (0.5, 0.5)
+
+
+def test_a_click_on_the_small_preview_hits_the_pixel_of_the_scan():
+    """0 and 1 are the centers of a photo's outermost pixels, and those of a smaller copy are not the scan's."""
+    (h, w), (scan_h, scan_w) = (1066, 1600), (6376, 9568)
+    grid = CoordinateMapping.create_uv_grid(h, w, 1, 0.0)
+    fitted = CoordinateMapping.for_scan(grid, (h, w), (scan_h, scan_w))
+    for column, row in ((0, 0), (1200, 900), (9567, 6375), (4784, 3188)):
+        rx, ry = column / (scan_w - 1), row / (scan_h - 1)
+        nx, ny = CoordinateMapping.map_raw_to_viewport(rx, ry, fitted)
+        # A quarter turn: the scan's rows run along the width of the print.
+        across = {ny: (column + 0.5) / scan_w, 1.0 - ny: (column + 0.5) / scan_w}
+        assert min(abs(place - wanted) for place, wanted in across.items()) * scan_w < 0.1
+        back = CoordinateMapping.map_click_to_raw(nx, ny, fitted)
+        assert abs(back[0] - rx) * scan_w < 0.1 and abs(back[1] - ry) * scan_h < 0.1
+    assert CoordinateMapping.for_scan(grid, (h, w), (h, w)) is grid
+    assert CoordinateMapping.for_scan(grid, (h, w), (0, 0)) is grid, "a photo whose size is not known"

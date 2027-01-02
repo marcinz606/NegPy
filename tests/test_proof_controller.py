@@ -2,10 +2,12 @@
 
 import gc
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from PyQt6.QtGui import QImage
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
@@ -407,3 +409,87 @@ def test_new_display_colors_print_the_round_again(ctl):
     assert ctl.state.proof is proof and not proof.frames
     assert ctl.jobs[-1].display[1] == b"another screen"
     assert ctl.jobs[-1].exposures == ctl.jobs[jobs - 1].exposures
+
+
+def _small(ctl, size=(640, 427)) -> None:
+    """Stand in for the worker with pictures of `size`, from the small preview."""
+    job = ctl.jobs[-1]
+    for exposure in job.exposures:
+        ctl.on_proof_frame(job.request, exposure, [QImage(*size, QImage.Format.Format_RGB32)])
+
+
+@pytest.fixture
+def scan(ctl):
+    """The whole scan has more pixels than the preview. Lists the versions asked from it."""
+    asked = []
+    ctl.sharp_viewer = SimpleNamespace(
+        whole_shape=lambda: (6376, 9568),
+        print_versions=lambda exposures, edge, display, number: asked.append((exposures, number)),
+        drop_versions=lambda: asked.append("dropped"),
+        load_task=None,
+        leave=lambda: None,
+        refresh=lambda: None,
+        close=lambda: None,
+    )
+    return asked
+
+
+def _sharp(ctl, asked, only=None) -> None:
+    exposures, number = asked[-1]
+    for exposure in exposures[:only]:
+        ctl.on_sharp_proof(number, exposure, [QImage(1600, 1067, QImage.Format.Format_RGB32)])
+
+
+def test_the_versions_of_a_crop_are_printed_again_from_the_scan(ctl, scan):
+    ctl.toggle_test_strip()
+    proof = ctl.state.proof
+    job = ctl.jobs[-1]
+    for exposure in job.exposures[:-1]:
+        ctl.on_proof_frame(job.request, exposure, [QImage(640, 427, QImage.Format.Format_RGB32)])
+    assert scan == ["dropped"], "not before every version has a picture"
+    ctl.on_proof_frame(job.request, job.exposures[-1], [QImage(640, 427, QImage.Format.Format_RGB32)])
+    assert scan[1:] == [(job.exposures, job.request)]
+    _sharp(ctl, scan)
+    assert all(proof.frame(i)[0].width() == 1600 for i in range(9)) and proof.sharp == set(job.exposures)
+
+
+def test_a_pick_prints_only_what_is_soft_from_the_scan(ctl, scan):
+    ctl.toggle_test_strip()
+    _small(ctl)
+    _sharp(ctl, scan, only=7)
+    proof, late = ctl.state.proof, scan[-1]
+    ctl.pick_proof_cell(_index(proof, LIGHTER))
+    assert scan[-1] == "dropped", "the rest of the last round is not waited for"
+    ctl.on_sharp_proof(late[1], late[0][-1], [QImage(1600, 1067, QImage.Format.Format_RGB32)])
+    assert late[0][-1] not in proof.sharp
+    _small(ctl)
+    soft = {cell.exposure for cell in proof.cells} - set(late[0][:7])
+    assert set(scan[-1][0]) == soft >= set(ctl.jobs[-1].exposures)
+
+
+def test_a_round_that_needs_no_print_still_gets_its_sharp_ones(ctl, scan):
+    ctl.toggle_paper_strip()
+    _small(ctl)
+    jobs, every = len(ctl.jobs), scan[-1][0]
+    ctl.pick_proof_cell(2)
+    assert len(ctl.jobs) == jobs and set(scan[-1][0]) == set(every) and scan[-1][1] == ctl._proof_request
+
+
+def test_other_colors_of_the_display_start_over(ctl, scan):
+    ctl.toggle_test_strip()
+    _small(ctl)
+    _sharp(ctl, scan)
+    ctl.display_transform_params = lambda: ("sRGB", None, None)
+    ctl.set_proof_step(ctl.state.proof.step)
+    ctl._print_proof()
+    assert not ctl.state.proof.sharp and len(ctl.jobs[-1].exposures) == 9
+
+
+def test_the_versions_of_a_whole_photo_are_printed_once(ctl, scan):
+    ctl.toggle_test_strip()
+    _small(ctl, (1600, 1067))
+    ctl.keep_proof()
+    ctl.toggle_test_strip()
+    ctl.sharp_viewer.whole_shape = lambda: None  # the preview is the scan
+    _small(ctl)
+    assert set(scan) == {"dropped"}
