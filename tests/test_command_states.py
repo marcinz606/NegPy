@@ -27,6 +27,7 @@ from negpy.infrastructure.storage.repository import StorageRepository
 NO_STATE = {
     "toggle_keep",
     "toggle_reject",
+    "toggle_roll_done",
     "toggle_compare",
     "toggle_flat_peek",
     "toggle_negative_peek",

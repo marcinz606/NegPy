@@ -771,6 +771,20 @@ def rename_roll(repo: Any, roll_id: str, name: str) -> None:
         _write(repo, store)
 
 
+def set_rolls_done(repo: Any, roll_ids: Collection[str], done: bool) -> None:
+    """Mark rolls as done, or clear the mark. It is a judgement on the roll, not a setting: Reset Roll
+    keeps it and a new roll never copies it. An unknown id is skipped."""
+    store = _read(repo)
+    for roll_id in roll_ids:
+        if roll_id not in store:
+            continue
+        if done:
+            store[roll_id]["done"] = True
+        else:
+            store[roll_id].pop("done", None)
+    _write(repo, store)
+
+
 def rename_folder_roll_disk(repo: Any, roll_id: str, new_name: str) -> Optional[str]:
     """Rename a folder roll's actual folder on disk to *new_name*, in its current
     parent directory, and update the roll's own folder_path to match. Returns the

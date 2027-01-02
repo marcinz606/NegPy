@@ -2,7 +2,7 @@
 
 NegPy ist eine virtuelle Dunkelkammer, die Filmscans zu fertigen Bildern macht. Deine Originaldateien bleiben unverändert. NegPy speichert deine Bearbeitungen in einer lokalen Datenbank. Wähle die Sprache unter Einstellungen → Oberfläche → Sprache und starte NegPy neu. Die Option „Systemstandard“ folgt der Systemsprache und nutzt Englisch, wenn NegPy diese Sprache nicht kennt. Fehlt eine Übersetzung für einen Bereich, zeigt NegPy den englischen Text.
 
-<!-- panel:library src:8af7450c -->
+<!-- panel:library src:317279f5 -->
 ### Bibliothek
 
 Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. NegPy verschiebt, benennt oder löscht deine Dateien nie.
@@ -10,14 +10,14 @@ Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine b
 *   **+**: **Ordner als Rolle importieren…** macht aus einem Ordner eine Rolle und öffnet sie. **Unterordner als Rollen importieren…** macht aus jedem Unterordner mit Bildern eine Rolle. Auf die Bibliothek gezogene Ordner werden ebenfalls importiert.
 *   **Neue Rolle scannen…**: richtet die nächste zu scannende Rolle ein.
 *   **Klicke** auf eine Rolle, um über der Liste einige ihrer Fotos und ihre Angaben zu sehen. **Doppelklicke** darauf (oder drücke Enter), um sie zu öffnen.
-*   **⋮** oder Rechtsklick zeigt, was du mit einer Rolle gerade tun kannst: **Öffnen**, **Alle entladen…**, **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
-*   **Rollen filtern…** (`Ctrl+F`) findet Rollen nach Name, Ordner oder Film. **Sortieren** ordnet sie nach Name oder nach dem Datum, an dem du sie hinzugefügt hast. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
+*   **⋮** oder Rechtsklick zeigt, was du mit einer Rolle gerade tun kannst: **Öffnen**, **Als fertig markieren** (ein Häkchen und ein blasserer Name), **Alle entladen…**, **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
+*   **Rollen filtern…** (`Ctrl+F`) findet Rollen nach Name, Ordner oder Film. **Sortieren** ordnet sie nach Name oder nach dem Datum, an dem du sie hinzugefügt hast, und **Fertige Rollen ausblenden** blendet dort die fertigen aus. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
 
 Eine Rolle, deren Ordner oder Bilder außerhalb von NegPy verschoben wurden, zeigt **Ordner fehlt** oder **Dateien fehlen**. **Ordner suchen…** findet den neuen Ordner. Passt ein Ordnername zu deiner Ausrüstung ("penf" für "Pen F"), öffnen sich die Rolleneinstellungen schon ausgefüllt.
 
 Eine Ordnerrolle enthält nur die Dateien ihres Ordners. Eine Datei, die du aus einem anderen Ordner hinzufügst, bleibt nur für diese Sitzung.
 
-Um die Bilder im Filmstreifen als Rolle zu speichern, nutze den Filmstreifen. **In Ordnerrolle speichern** macht aus Bildern, die alle aus einem Ordner stammen, die Rolle dieses Ordners. Seine anderen Dateien erscheinen als entfernt. **Als virtuelle Rolle speichern…** behält genau diese Bilder, aus beliebigen Ordnern. In Ordnerrolle speichern macht auch aus einer virtuellen Rolle eines Ordners die Rolle dieses Ordners. Die neue Rolle startet mit den Einstellungen, den Kartensperren und den nur in dieser Rolle gemachten Bearbeitungen der geöffneten Rolle. Ein Bild hat in jeder Rolle, die es enthält, dieselbe Bearbeitung. Rechtsklick → **In dieser Rolle unabhängig bearbeiten** gibt ihm in einer Rolle eine eigene Bearbeitung.
+Um die Bilder im Filmstreifen als Rolle zu speichern, nutze den Filmstreifen. **In Ordnerrolle speichern** macht aus Bildern oder einer virtuellen Rolle, die alle aus einem Ordner stammen, die Rolle dieses Ordners. Seine anderen Dateien erscheinen als entfernt. **Als virtuelle Rolle speichern…** behält genau diese Bilder, aus beliebigen Ordnern. Die neue Rolle startet mit den Einstellungen, den Kartensperren und den nur in dieser Rolle gemachten Bearbeitungen der geöffneten Rolle. Ein Bild hat in jeder Rolle, die es enthält, dieselbe Bearbeitung. Rechtsklick → **In dieser Rolle unabhängig bearbeiten** gibt ihm in einer Rolle eine eigene Bearbeitung.
 
 <!-- panel:frames src:6fc745ad -->
 ### Filmstreifen

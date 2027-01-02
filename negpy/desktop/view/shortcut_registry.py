@@ -353,6 +353,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "close_roll": ShortcutEntry("", tr("Unload every frame from the Film Strip"), tr("Actions")),
     "remove_from_roll": ShortcutEntry("", tr("Remove the selected frames from the roll…"), tr("Actions")),
     "locate_roll_folder": ShortcutEntry("", tr("Locate the open roll's folder after it was renamed or moved…"), tr("Actions")),
+    "toggle_roll_done": ShortcutEntry("", tr("Mark the open roll as done, or not done"), tr("Actions")),
     "restore_removed_frames": ShortcutEntry("", tr("Restore the frames removed from the roll…"), tr("Actions")),
     "remove_missing_frames": ShortcutEntry("", tr("Remove the frames not on disk from the virtual roll…"), tr("Actions")),
     "reset_tab": ShortcutEntry("", tr("Reset this tab to defaults"), tr("Actions")),

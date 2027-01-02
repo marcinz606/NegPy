@@ -842,6 +842,7 @@ class ShortcutManager:
             "close_roll": lambda: _unload_all(self.window, controller),
             "remove_from_roll": lambda: remove_from_roll(self.window, controller),
             "locate_roll_folder": lambda: self.window.right_panel.library_tree.locate_open_roll_folder(),
+            "toggle_roll_done": lambda: self.window.right_panel.library_tree.toggle_open_roll_done(),
             "restore_removed_frames": lambda: restore_removed_frames(self.window, controller),
             "remove_missing_frames": lambda: remove_missing_frames(self.window, controller),
             "reset_tab": lambda: _fire_tab_header(right, "reset"),

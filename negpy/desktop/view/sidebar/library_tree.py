@@ -117,6 +117,7 @@ _GONE_ROLE = Qt.ItemDataRole.UserRole + 9
 _NOTE_ROLE = Qt.ItemDataRole.UserRole + 10
 # The files the details card shows.
 _PHOTOS_ROLE = Qt.ItemDataRole.UserRole + 11
+_DONE_ROLE = Qt.ItemDataRole.UserRole + 12
 
 
 def _gone(item: QTreeWidgetItem) -> tuple[bool, int]:
@@ -176,7 +177,7 @@ def _short_date(timestamp: float) -> str:
 
 class _RollDelegate(QStyledItemDelegate):
     """A roll row: its name, film mode and photo count in columns, the open roll marked with an Open
-    pill. A folder row heads its rolls with a line and how many it holds."""
+    pill, a done roll with a check and a dimmer name. A folder row heads its rolls with a line and how many it holds."""
 
     def __init__(self, tree: QTreeWidget, active_roll):
         super().__init__(tree)
@@ -257,6 +258,10 @@ class _RollDelegate(QStyledItemDelegate):
                 p.setBrush(QColor(dot))
                 p.drawEllipse(right, rect.center().y() - 3, 7, 7)
             right -= THEME.space_lg
+        done = bool(index.data(_DONE_ROLE))
+        if done:
+            qta.icon("ph.check", color=ink).paint(p, QRect(right - ICON, rect.center().y() - ICON // 2, ICON, ICON))
+            right -= ICON + THEME.space_lg
         note = index.data(_NOTE_ROLE)
         if note:
             width = small_metrics.horizontalAdvance(note)
@@ -264,7 +269,7 @@ class _RollDelegate(QStyledItemDelegate):
             right -= width + THEME.space_lg
         if is_open:
             right = paint_pill(p, right, rect.center().y(), tr("Open"), small, accent=True) - THEME.space_lg
-        name_text(THEME.text_primary, right - x)
+        name_text(THEME.text_secondary if done and not (is_open or selected) else THEME.text_primary, right - x)
         if hover or selected or is_open:
             paint_more(p, row)
         p.restore()
@@ -367,10 +372,17 @@ class LibraryTree(QWidget):
         self.filter_input.textChanged.connect(self._apply_filter)
         self.apply_shortcut_tooltips()
 
-        self.sort_btn = SortButton((("name", tr("Name")), ("date", tr("Date Added"))), tr("Sort the roll list"))
-        self.sort_btn.setAccessibleName(tr("Sort the roll list"))
+        self.sort_btn = SortButton((("name", tr("Name")), ("date", tr("Date Added"))), tr("Sort the roll list, or hide the done rolls"))
+        self.sort_btn.setAccessibleName(tr("Sort the roll list, or hide the done rolls"))
         self.sort_btn.order_selected.connect(lambda order: self.set_sort(order, self._sort_descending, save=True))
         self.sort_btn.direction_selected.connect(lambda descending: self.set_sort(self._sort_order, descending, save=True))
+
+        sort_menu = self.sort_btn.menu()
+        sort_menu.addSeparator()
+        self.hide_done_action = sort_menu.addAction(tr("Hide Done Rolls"))
+        self.hide_done_action.setCheckable(True)
+        self.hide_done_action.setChecked(bool(self.repo.get_global_setting("library_hide_done", False)))
+        self.hide_done_action.toggled.connect(self._on_hide_done)
 
         self.new_roll_btn = QToolButton()
         self.new_roll_btn.setIcon(qta.icon("np.film-strip", color=THEME.text_primary))
@@ -456,6 +468,7 @@ class LibraryTree(QWidget):
         layout.addWidget(self.tree, 1)
 
         self.tally_label = hint_label("")
+        self.tally_label.linkActivated.connect(lambda _: self.hide_done_action.setChecked(False))
         layout.addWidget(self.tally_label)
 
         # An empty library is told what a roll is, with the import it needs in reach.
@@ -715,6 +728,8 @@ class LibraryTree(QWidget):
         if self.controller.state.active_roll_id != self._shown_open_roll:
             # The open roll's mark follows the session, which never rebuilds the tree.
             self.tree.viewport().update()
+            # Hide Done Rolls leaves the open roll in view.
+            self._apply_filter()
             self._show_open_roll()
             self._show_details()
 
@@ -1026,6 +1041,10 @@ class LibraryTree(QWidget):
     def _set_detail(self, item: QTreeWidgetItem, roll_id: str, entry: dict) -> None:
         """What the row and the details card say of a roll: its photos, film mode, stock, scenes and import date."""
         missing = item.data(0, _MISSING_ROLE)
+        done = bool(entry.get("done"))
+        item.setData(0, _DONE_ROLE, done)
+        # The delegate paints the check, which a screen reader cannot see.
+        item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, tr("done") if done else None)
         # Only what is out of the ordinary has an icon: missing files, and a virtual roll.
         if missing:
             item.setIcon(0, qta.icon("ph.warning", color=THEME.warn_amber))
@@ -1033,7 +1052,8 @@ class LibraryTree(QWidget):
             item.setIcon(0, QIcon() if entry.get("kind") == "folder" else qta.icon("np.list-search", color=THEME.text_secondary))
         if missing:
             note = tr("folder missing") if entry.get("kind") == "folder" else tr("files missing")
-            for role, value in ((_DETAIL_ROLE, note), (_NOTE_ROLE, note), (_MODE_ROLE, ("", "")), (_FRAMES_ROLE, 0), (_PHOTOS_ROLE, [])):
+            detail = f"{note} · {tr('done')}" if done else note
+            for role, value in ((_DETAIL_ROLE, detail), (_NOTE_ROLE, note), (_MODE_ROLE, ("", "")), (_FRAMES_ROLE, 0), (_PHOTOS_ROLE, [])):
                 item.setData(0, role, value)
             return
         defaults = entry.get("defaults") or {}
@@ -1049,6 +1069,8 @@ class LibraryTree(QWidget):
         removed = self.controller.removed_frame_count(roll_id) if entry.get("kind") == "folder" else 0
         if removed:
             parts.append(count_of(removed, "removed", "removed"))
+        if done:
+            parts.append(tr("done"))
         mode = defaults.get("process_mode")
         label, color = _MODES.get(ProcessMode(mode), ("", "")) if mode else ("", "")
         if label:
@@ -1064,12 +1086,17 @@ class LibraryTree(QWidget):
         item.setData(0, _MODE_ROLE, (label, color))
 
     def _apply_filter(self) -> None:
-        """Hide the rolls the filter box rules out, a folder row with them, and say how many show."""
+        """Hide the rolls the filter box or Hide Done Rolls rules out, a folder row with them, and say how
+        many show. A typed filter searches every roll, the done ones too."""
         needle = self.filter_input.text().strip().casefold()
+        hide_done = self.hide_done_action.isChecked() and not needle
+        active = self.controller.state.active_roll_id
         shown = 0
         rolls_ = self._roll_items()
         for item in rolls_:
             visible = not needle or needle in f"{item.data(0, _NAME_ROLE)} {item.data(0, _DETAIL_ROLE) or ''}".casefold()
+            if hide_done and item.data(0, _DONE_ROLE) and item.data(0, _ROLL_ID_ROLE) != active:
+                visible = False
             item.setHidden(not visible)
             shown += visible
         for item in reversed(self._folder_items()):
@@ -1080,6 +1107,8 @@ class LibraryTree(QWidget):
         total = len(rolls_)
         if needle:
             text = tr("{shown} of {total}", shown=shown, total=count_of(total, "roll"))
+        elif shown < total:
+            text = f'{tr("{shown} of {total}", shown=shown, total=count_of(total, "roll"))} · <a href="#done">{tr("Show Done Rolls")}</a>'
         else:
             frames = sum(item.data(0, _FRAMES_ROLE) or 0 for item in rolls_)
             text = f"{count_of(total, 'roll')} · {count_of(frames, 'photo')}"
@@ -1145,7 +1174,7 @@ class LibraryTree(QWidget):
         return [
             (item.data(0, _ROLL_ID_ROLE), item.data(0, _NAME_ROLE))
             for item in self.tree.selectedItems()
-            if item.data(0, _ROLL_ID_ROLE) is not None
+            if item.data(0, _ROLL_ID_ROLE) is not None and not item.isHidden()
         ]
 
     def _show_context_menu(self, pos) -> None:
@@ -1161,10 +1190,20 @@ class LibraryTree(QWidget):
             roll_id = item.data(0, _ROLL_ID_ROLE)
             selection = self._selected_roll_items()
             if len(selection) > 1 and roll_id in dict(selection):
+                ids = [selected_id for selected_id, _name in selection]
+                all_done = all((rolls.roll_for_id(self.repo, i) or {}).get("done") for i in ids)
+                label = (
+                    tr("Mark {value} Rolls as Not Done", value=len(ids)) if all_done else tr("Mark {value} Rolls as Done", value=len(ids))
+                )
+                menu.addAction(label).triggered.connect(lambda: self._set_done(ids, not all_done))
                 menu.addAction(tr("Delete {value} Rolls…", value=len(selection))).triggered.connect(lambda: self._delete_rolls(selection))
             else:
                 name = item.data(0, _NAME_ROLE)
                 menu.addAction(tr("Open")).triggered.connect(lambda: self.controller.open_roll(roll_id))
+                done = bool(item.data(0, _DONE_ROLE))
+                # No shortcut label: the shortcut acts on the open roll, not the one clicked here.
+                done_action = menu.addAction(tr("Mark as Not Done") if done else tr("Mark as Done"))
+                done_action.triggered.connect(lambda: self._set_done([roll_id], not done))
                 is_active = roll_id == self.controller.state.active_roll_id
                 if is_active:
                     menu.addAction(label_with_shortcut(tr("Unload All…"), "close_roll")).triggered.connect(
@@ -1208,6 +1247,32 @@ class LibraryTree(QWidget):
             menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.prompt_import_folder)
             menu.addAction(tr("Import Subfolders as Rolls…")).triggered.connect(self.prompt_import_subfolders)
         menu.exec(global_pos)
+
+    def _on_hide_done(self, hide: bool) -> None:
+        self.repo.save_global_setting("library_hide_done", hide)
+        self._apply_filter()
+
+    def _set_done(self, roll_ids: list[str], done: bool) -> None:
+        """Updates the rows in place: a reload reads every roll's folder."""
+        rolls.set_rolls_done(self.repo, roll_ids, done)
+        for item in self._roll_items():
+            entry = rolls.roll_for_id(self.repo, item.data(0, _ROLL_ID_ROLE))
+            if entry is not None and item.data(0, _ROLL_ID_ROLE) in roll_ids:
+                self._set_detail(item, item.data(0, _ROLL_ID_ROLE), entry)
+        self._apply_filter()
+        self._show_details()
+        entry = rolls.roll_for_id(self.repo, roll_ids[0]) or {}
+        value = f"“{rolls.roll_leaf_name(entry)}”" if len(roll_ids) == 1 else count_of(len(roll_ids), "roll")
+        self.controller.set_status(
+            tr("Marked {value} as done", value=value) if done else tr("Marked {value} as not done", value=value), 3000
+        )
+
+    def toggle_open_roll_done(self) -> None:
+        """The shortcut: mark the open roll as done, or clear the mark."""
+        roll_id = self.controller.state.active_roll_id
+        entry = rolls.roll_for_id(self.repo, roll_id) if roll_id else None
+        if entry is not None:
+            self._set_done([roll_id], not entry.get("done"))
 
     def locate_open_roll_folder(self) -> None:
         """The shortcut: locate the open roll's folder when it is gone."""
