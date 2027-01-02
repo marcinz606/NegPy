@@ -921,3 +921,522 @@ def test_portrait_evidence_does_not_shape_the_roll_template() -> None:
         assert resolved[key].crop_rect == pytest.approx(crop.crop_rect)
     for index in range(3):
         assert resolved[f"portrait-{index}"].correction_angle == pytest.approx(5.0)
+
+
+def test_roll_picture_gate_anchors_single_sided_dark_edge_on_shifted_strip() -> None:
+    shape = (1000, 1500)
+    # 6 clean frames establishing an exact 3:2 exposed picture gate (0.94 x 0.94 on 1000x1500).
+    clean = [
+        _evidence(
+            f"clean-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="Free",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.03, 0.03, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    # Shifted frame: clean left edge at 0.015, pitch-dark shadow on the right (NaN).
+    shifted = _evidence(
+        "shifted-dark-right",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        supported_sides=frozenset(),
+        geometry_score=0.0,
+        border=(0.03, 0.03, 0.015, float("nan")),
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*clean, shifted])["shifted-dark-right"]
+
+    assert resolved.crop_rect == pytest.approx((0.015, 0.03, 0.955, 0.97), abs=2e-3)
+
+
+def test_roll_picture_gate_rescues_overcropped_dark_shadow_by_occupancy() -> None:
+    shape = (1000, 1500)
+    clean = [
+        _evidence(
+            f"clean-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="Free",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.03, 0.03, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    # Left over-cropped into shadow (0.042 vs true 0.005); right landed right on the
+    # occupancy cliff at 0.055 (cols 1418..1500 are flat 0.05 rebate).
+    col_occ = np.full(1500, 0.95, dtype=np.float32)
+    col_occ[:8] = 0.05
+    col_occ[1418:] = 0.05
+    row_occ = np.full(1000, 0.95, dtype=np.float32)
+    row_occ[:30] = 0.05
+    row_occ[970:] = 0.05
+    over = CropEvidence(
+        key="over-left",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        border=(0.03, 0.03, 0.042, 0.055),
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*clean, over])["over-left"]
+
+    # Occupancy prefers anchoring on the clean right edge (x2 = 0.945) rather than sliding
+    # into the low-occupancy right rebate.
+    assert resolved.crop_rect[2] == pytest.approx(0.945, abs=3e-3)
+    assert resolved.crop_rect[0] == pytest.approx(0.005, abs=3e-3)
+
+
+def test_roll_picture_gate_rejects_infeasible_lone_anchor_and_uses_occupancy() -> None:
+    shape = (1000, 1500)
+    clean = [
+        _evidence(
+            f"clean-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="Free",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.03, 0.05, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    # Top abstained (NaN); bottom walked deep into dark rocks (0.095), which would push top
+    # negative (1 - 0.095 - 0.92 = -0.015 < sprocket floor 0.015). Row occupancy drops cleanly
+    # at y = 960 (bottom = 0.04).
+    row_occ = np.full(1000, 0.65, dtype=np.float32)
+    row_occ[:40] = 0.10
+    row_occ[960:] = 0.10
+    col_occ = np.full(1500, 0.65, dtype=np.float32)
+    col_occ[:45] = 0.10
+    col_occ[1455:] = 0.10
+    outlier = CropEvidence(
+        key="deep-bottom",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        border=(float("nan"), 0.095, 0.03, 0.03),
+        sprocket_border=(0.015, 0.018, 0.0, 0.0),
+        has_sprockets=True,
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*clean, outlier])["deep-bottom"]
+
+    assert resolved.crop_rect[1] == pytest.approx(0.04, abs=5e-3)
+    assert resolved.crop_rect[3] == pytest.approx(0.96, abs=5e-3)
+
+
+def test_dark_frame_with_sprockets_recovers_without_double_crop_while_flat_abstains() -> None:
+    shape = (1000, 1500)
+    # Real-box roll (e.g. dark-border slides) where detected film boxes already sit at [60:940, 90:1410].
+    trusted = [
+        _evidence(
+            f"slide-{i}",
+            canvas_shape=shape,
+            roi=(60, 940, 90, 1410),
+            correction_angle=0.0,
+            confidence=0.9,
+            target_ratio="Free",
+            border=(0.0, 0.0, 0.0, 0.0),
+        )
+        for i in range(6)
+    ]
+    # Dark space slide: no film box, no edge profile contrast, full-canvas fallback measured
+    # 0.06 border on all sides, AND periodic sprocket holes confirmed real film structure.
+    dark_slide = CropEvidence(
+        key="dark-slide",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        border=(0.06, 0.06, 0.06, 0.06),
+        sprocket_border=(0.02, 0.02, 0.0, 0.0),
+        has_sprockets=True,
+        vertical_edge_contrast=0.01,
+        vertical_edge_profile=np.zeros(150, dtype=np.float32),
+        reason="no_consensus",
+    )
+    # Blank flat-field frame: no box, no profile contrast, no sprockets, no skew fit.
+    flat_field = CropEvidence(
+        key="flat-field",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        has_sprockets=False,
+        angle_confident=False,
+        vertical_edge_contrast=0.01,
+        vertical_edge_profile=np.zeros(150, dtype=np.float32),
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*trusted, dark_slide, flat_field])
+
+    assert "flat-field" not in resolved
+    assert "dark-slide" in resolved
+    # Must match the template box (0.06, 0.06, 0.94, 0.94) without subtracting 0.06 twice!
+    assert resolved["dark-slide"].crop_rect == pytest.approx((0.06, 0.06, 0.94, 0.94), abs=3e-3)
+
+
+def test_mixed_free_enriches_explicit_ratio_without_mixing_two_explicit_ratios() -> None:
+    shape = (1000, 1500)
+    free_frames = [
+        _evidence(
+            f"free-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="Free",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.04, 0.04, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    explicit_32 = [
+        _evidence(
+            f"r32-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="3:2",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.04, 0.04, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i in range(2)
+    ]
+    resolved_mixed = _resolved_by_key([*free_frames, *explicit_32])
+    # Enriched from Free's pooled borders instead of staying untrimmed at full canvas.
+    assert resolved_mixed["r32-0"].crop_rect[1] == pytest.approx(0.04, abs=3e-3)
+    assert resolved_mixed["r32-0"].crop_rect[3] == pytest.approx(0.96, abs=3e-3)
+
+    # Without Free frames, 3:2 and 4:3 never borrow borders from each other.
+    explicit_43 = [
+        _evidence(
+            f"r43-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="4:3",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.10, 0.10, 0.10, 0.10),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    resolved_separate = _resolved_by_key([*explicit_43, *explicit_32])
+    assert resolved_separate["r32-0"].crop_rect[1] == pytest.approx(0.0, abs=2e-3)
+
+    # Reverse direction: a single Free frame on an otherwise 3:2 roll borrows the
+    # dominant explicit group's physical border and picture-gate pool.
+    col_occ = np.full(1500, 0.95, dtype=np.float32)
+    col_occ[:240] = 0.05  # dark subject touching the left edge (like a black coat)
+    col_occ[1440:] = 0.05  # right rebate border
+    row_occ = np.full(1000, 0.95, dtype=np.float32)
+    dominant_32 = [
+        _evidence(
+            f"dom32-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="3:2",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.02, 0.02, 0.04, 0.04),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    lone_free = CropEvidence(
+        key="lone-free",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        border=(0.02, 0.02, float("nan"), 0.04),
+        bright_border=(0.02, 0.02, float("nan"), 0.04),
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
+        reason="no_consensus",
+    )
+    resolved_reverse = _resolved_by_key([*dominant_32, lone_free])
+    # Right border at 0.96 is trimmed cleanly instead of sliding into the right rebate.
+    assert resolved_reverse["lone-free"].crop_rect == pytest.approx((0.04, 0.04, 0.96, 0.96), abs=3e-3)
+
+    # Competing explicit groups (6x 3:2 and 6x 4:3) must not enrich a lone Free frame.
+    resolved_ambiguous = _resolved_by_key([*dominant_32, *explicit_43, lone_free])
+    assert resolved_ambiguous["lone-free"].crop_rect[2] > 0.97
+
+
+def test_apply_target_ratio_slides_window_away_from_low_occupancy_border() -> None:
+    shape = (1000, 1600)
+    # Left 1380 cols are high-occupancy picture; rightmost 220 cols are low-occupancy border.
+    col_occ = np.full(1600, 0.95, dtype=np.float32)
+    col_occ[1380:] = 0.05
+    row_occ = np.full(1000, 0.95, dtype=np.float32)
+    roi = batch_autocrop._apply_target_ratio((50, 950, 0, 1600), shape, "3:2", row_occ, col_occ)
+    # 900 px tall at 3:2 -> 1350 px wide; must slide left inside [0, 1380] instead of centering [125, 1475].
+    y1, y2, x1, x2 = roi
+    assert y2 - y1 == 900
+    assert x2 - x1 == 1350
+    assert x2 <= 1382
+
+
+def test_sprocket_rail_angle_deskews_when_four_edge_fit_abstains(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = np.zeros(600, dtype=np.float32)
+    empty = SimpleNamespace(
+        roi=None,
+        correction_angle=0.0,
+        confidence=0.0,
+        supported_sides=frozenset(),
+        supported_corners=frozenset(),
+        evidence_sources=(),
+        geometry_score=0.0,
+        vertical_edge_contrast=0.0,
+        vertical_edge_profile=profile,
+    )
+    monkeypatch.setattr(batch_autocrop, "detect_film_bounds_with_confidence", lambda _image: empty)
+    monkeypatch.setattr(batch_autocrop, "apply_fine_rotation", lambda image, _angle: image)
+    monkeypatch.setattr(batch_autocrop, "_edge_fit", lambda _image: None)
+    monkeypatch.setattr(batch_autocrop, "_sprocket_rail_angle", lambda _image: 0.95)
+    monkeypatch.setattr(
+        batch_autocrop,
+        "_border_without_a_film_box",
+        lambda _image: ((0, 400, 0, 600), (0.02, 0.02, 0.02, 0.02), (0.0, 0.0, 0.0, 0.0)),
+    )
+
+    evidence = detect_crop_candidate("sprocket-skew", np.ones((400, 600, 3), dtype=np.float32))
+
+    assert evidence.angle_confident is True
+    assert evidence.correction_angle == pytest.approx(0.95)
+
+
+def test_fallback_roll_preserves_each_frames_own_confirmed_tilt() -> None:
+    shape = (1000, 1500)
+    angles = (0.85, 0.92, 0.95, 1.02, 1.18, 1.22)
+    roll = [
+        _evidence(
+            f"frame-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=ang,
+            confidence=0.0,
+            angle_confident=True,
+            target_ratio="3:2",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.03, 0.03, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i, ang in enumerate(angles)
+    ]
+    unconfirmed = _evidence(
+        "flat-field",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        angle_confident=False,
+        target_ratio="3:2",
+        supported_sides=frozenset(),
+        geometry_score=0.0,
+        border=(0.03, 0.03, 0.03, 0.03),
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*roll, unconfirmed])
+
+    # Every frame with a confirmed fit keeps its own measured tilt; unconfirmed falls back to median.
+    for i, ang in enumerate(angles):
+        assert resolved[f"frame-{i}"].correction_angle == pytest.approx(ang, abs=1e-4)
+    assert resolved["flat-field"].correction_angle == pytest.approx(np.median(angles), abs=1e-4)
+
+
+def test_under_cropped_shifted_frame_anchors_on_bright_confirmed_side() -> None:
+    shape = (1000, 1500)
+    clean = [
+        _evidence(
+            f"clean-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="Free",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.03, 0.03, 0.03, 0.03),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    # Shifted left: clean left edge at 0.017 (below roll median 0.030 - 0.0075) proved by
+    # bright_border, while right stopped shallow at a holder edge (0.010) with bright=NaN.
+    shifted = _evidence(
+        "shifted-bright-left",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="Free",
+        supported_sides=frozenset(),
+        geometry_score=0.0,
+        border=(0.03, 0.03, 0.017, 0.010),
+        bright_border=(0.03, 0.03, 0.015, float("nan")),
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*clean, shifted])["shifted-bright-left"]
+
+    assert resolved.crop_rect == pytest.approx((0.017, 0.03, 0.957, 0.97), abs=2e-3)
+
+
+def test_over_cropped_shadow_walk_uses_proven_bright_border_candidate() -> None:
+    shape = (1000, 1500)
+    clean = [
+        _evidence(
+            f"clean-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="3:2",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.03, 0.05, 0.04, 0.04),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    # Bottom edge walk walked deep into a dark shadow (0.098), while the bright ring stop
+    # found the exact bottom rebate at 0.050 and top stopped slightly deep at 0.042.
+    row_occ = np.full(1000, 0.90, dtype=np.float32)
+    row_occ[:30] = 0.05
+    row_occ[950:] = 0.05
+    col_occ = np.full(1500, 0.90, dtype=np.float32)
+    col_occ[:60] = 0.05
+    col_occ[1440:] = 0.05
+    over_walk = CropEvidence(
+        key="shadow-bottom",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="3:2",
+        border=(0.042, 0.098, 0.04, 0.04),
+        bright_border=(0.030, 0.050, 0.04, 0.04),
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*clean, over_walk])["shadow-bottom"]
+
+    # Anchors on the proven 0.050 bright bottom edge instead of pushing y2 to 0.962 into rebate.
+    assert resolved.crop_rect[1] == pytest.approx(0.03, abs=3e-3)
+    assert resolved.crop_rect[3] == pytest.approx(0.95, abs=3e-3)
+
+
+def test_under_cropped_bare_light_side_does_not_override_clean_opposite_edge() -> None:
+    shape = (1000, 1500)
+    clean = [
+        _evidence(
+            f"clean-{i}",
+            canvas_shape=shape,
+            roi=None,
+            fallback_roi=(0, 1000, 0, 1500),
+            correction_angle=0.0,
+            confidence=0.0,
+            target_ratio="3:2",
+            supported_sides=frozenset(),
+            geometry_score=0.0,
+            border=(0.04, 0.04, 0.04, 0.04),
+            reason="no_consensus",
+        )
+        for i in range(6)
+    ]
+    # Left saw a bare-light-to-rebate drop at 0.010 (with bright=0.009) while right found the
+    # true picture edge at 0.036 (bright=0.0). Occupancy must choose the clean right anchor.
+    col_occ = np.full(1500, 0.92, dtype=np.float32)
+    col_occ[:66] = 0.08
+    col_occ[1446:] = 0.08
+    row_occ = np.full(1000, 0.92, dtype=np.float32)
+    row_occ[:40] = 0.08
+    row_occ[960:] = 0.08
+    frame = CropEvidence(
+        key="bare-left",
+        canvas_shape=shape,
+        roi=None,
+        fallback_roi=(0, 1000, 0, 1500),
+        correction_angle=0.0,
+        confidence=0.0,
+        target_ratio="3:2",
+        border=(0.04, 0.04, 0.010, 0.036),
+        bright_border=(0.04, 0.04, 0.009, 0.0),
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
+        reason="no_consensus",
+    )
+
+    resolved = _resolved_by_key([*clean, frame])["bare-left"]
+
+    assert resolved.crop_rect[0] == pytest.approx(0.044, abs=3e-3)
+    assert resolved.crop_rect[2] == pytest.approx(0.964, abs=3e-3)
