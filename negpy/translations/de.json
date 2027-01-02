@@ -4049,6 +4049,7 @@
   "preset {name}": "Vorgabe {name}",
   "preview cancelled": "Vorschau abgebrochen",
   "preview res": "Vorschauauflösung",
+  "preview res · HQ loading": "Vorschauauflösung · HQ lädt",
   "preview res · HQ off": "Vorschauauflösung · HQ aus",
   "processes": "Prozesse",
   "python-sane not importable. {value}": "python-sane lässt sich nicht importieren. {value}",
