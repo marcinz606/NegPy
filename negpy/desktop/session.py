@@ -25,6 +25,7 @@ from negpy.desktop.settings_catalog import (
     selected_flat_dict,
 )
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
+from negpy.services.assets.onnx_session import set_onnx_gpu_enabled
 from negpy.services.capture.presets import PresetStore
 from negpy.desktop.sticky import (
     ALWAYS_STICKY_PROCESS,
@@ -1250,6 +1251,7 @@ class DesktopSessionManager(QObject):
         saved_gpu = self.repo.get_global_setting("gpu_enabled")
         if saved_gpu is not None:
             self.state.gpu_enabled = bool(saved_gpu)
+        set_onnx_gpu_enabled(self.state.gpu_enabled)
 
         saved_semantic = self.repo.get_global_setting("semantic_search_enabled")
         if saved_semantic is not None:
@@ -1403,6 +1405,7 @@ class DesktopSessionManager(QObject):
 
     def set_gpu_enabled(self, enabled: bool) -> None:
         """Updates and persists the hardware acceleration preference."""
+        set_onnx_gpu_enabled(enabled)
         if self.state.gpu_enabled != enabled:
             self.state.gpu_enabled = enabled
             self.repo.save_global_setting("gpu_enabled", enabled)

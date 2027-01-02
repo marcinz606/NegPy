@@ -265,11 +265,16 @@ def _run_headless_render(launch, override_cfg) -> int:
 
     from negpy.desktop.headless import run_render
 
+    from negpy.services.assets.onnx_session import set_onnx_gpu_enabled
+
     apply_override(override_cfg, APP_CONFIG)
+    saved_gpu = True
     if os.path.isfile(APP_CONFIG.settings_db_path) and os.path.isfile(APP_CONFIG.edits_db_path):
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         apply_stored_override(override_cfg, APP_CONFIG, repo.get_global_setting)
         use_saved_orient_model(repo.get_global_setting)
+        saved_gpu = bool(repo.get_global_setting("gpu_enabled", True))
+    set_onnx_gpu_enabled(saved_gpu)
     app = QCoreApplication(sys.argv)
     app.setApplicationName("NegPy")
     try:
