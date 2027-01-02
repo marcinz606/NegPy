@@ -16,6 +16,7 @@ from negpy.features.exposure import models as exposure_models
 from negpy.features.exposure.models import RenderIntent
 from negpy.features.flatfield.logic import flatfield_token
 from negpy.features.geometry.logic import apply_geometry_orientation, crop_roi, is_warped, warp_window
+from negpy.features.geometry.models import GeometryConfig
 from negpy.features.lab.grain import FULL_SIZE_SHARE
 from negpy.features.lab.logic import effective_masking, masking_from_histogram
 from negpy.features.local.logic import compute_local_maps
@@ -40,7 +41,7 @@ _FRAMES = 2  # sizes of the photo kept: of the view, and of the print below it
 _WARP_FROM = 1.2  # times the size of a turned or tilted photo is what it is read from
 _SAMPLES, _SAMPLE = 5, 256  # in a row and in a column, and their size in px
 _NARROW_FEATHER = 32.0  # px, a mask with less is drawn for each part at its own size
-_PART_PIXELS = 2.5e6  # of one part at most: the canvas waits for the GPU while it prints, and a larger one takes GBs
+_PART_PIXELS = 2.5e6  # of one part at most: the canvas waits for the GPU while it prints
 
 
 MEMORY_SHARE = 1 / 6  # of the computer's memory that the scan, with the repaired copies of it, may take
@@ -53,6 +54,21 @@ def _holds(scan: "Source", config: WorkspaceConfig, gain_slices: tuple) -> bool:
     steps = corrected, scan.ir is not None, r.dust_remove, r.scratch_lines, r.manual_heal_strokes or r.manual_dust_spots, r.clone_strokes
     copies = 1 + sum(map(bool, (*steps, config.lab.grain_reduction > 0.0)))
     return memory is None or copies * scan.pixels.nbytes <= memory * MEMORY_SHARE
+
+
+def _unturned(window: Rect, g: GeometryConfig, shape: Tuple[int, int]) -> Rect:
+    """Where a `window` of the turned photo lies on the photo of `shape` (h, w)."""
+    x, y, w, h = window
+    turns = g.rotation % 4
+    photo_h, photo_w = shape if turns % 2 == 0 else shape[::-1]
+    if g.flip_vertical:
+        y = photo_h - y - h
+    if g.flip_horizontal:
+        x = photo_w - x - w
+    for _ in range(turns):  # back from np.rot90
+        photo_h, photo_w = photo_w, photo_h
+        x, y, w, h = photo_w - y - h, x, h, w
+    return x, y, w, h
 
 
 def split(width: float, height: float) -> Tuple[int, int]:
@@ -163,15 +179,14 @@ class SharpView:
         self._sides = _Side(), _Side(), _Side(), _Side()
 
     def forget(self) -> None:
-        """Let go of the photo, which holds a few hundred MB."""
+        """Let go of the photo."""
         self._sides = _Side(), _Side(), _Side(), _Side()
         for processor in (self._processor, self._repairs):
             processor.release_photo()
         self._processor.cleanup()
 
     def rest(self) -> None:
-        """Let go of the textures that a print is made in, several hundred MB. The next one makes new ones in a few ms.
-        What the versions for the proof view were made from goes too."""
+        """Let go of the textures that a print is made in, and of what the versions for the proof view were made from."""
         self._sides = *self._sides[:3], _Side()
         self._processor.cleanup(release_source_cache=False, collect=False)
 
@@ -487,8 +502,12 @@ class SharpView:
         warped = is_warped(g)
         photo_h, photo_w = photo.shape[:2]
         if size == (photo_w, photo_h):
-            turned = apply_geometry_orientation(photo, g.rotation, g.flip_horizontal, g.flip_vertical)
-            return warp_window(turned, g, (x, y, x + w, y + h)) if warped else np.ascontiguousarray(turned[y : y + h, x : x + w])
+            if warped:
+                turned = apply_geometry_orientation(photo, g.rotation, g.flip_horizontal, g.flip_vertical)
+                return warp_window(turned, g, (x, y, x + w, y + h))
+            x, y, w, h = _unturned(window, g, (photo_h, photo_w))
+            part = np.ascontiguousarray(photo[y : y + h, x : x + w])
+            return apply_geometry_orientation(part, g.rotation, g.flip_horizontal, g.flip_vertical)
 
         frame_key = (key, size, warped, g.rotation, g.flip_horizontal, g.flip_vertical)
         turned = next((s.frames[frame_key] for s in self._sides if frame_key in s.frames), None)

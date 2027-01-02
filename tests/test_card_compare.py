@@ -715,3 +715,24 @@ def test_gpu_hold_badge_tracks_before_geometry_while_awaiting_edit_and_resize_dr
     assert len(bound_entries) == 1
     assert bound_entries[0][0]["resource"] is before_tex.view
     assert bound_entries[0][4]["resource"] is before_tex.view
+
+
+def test_the_other_print_stays_on_the_gpu_beside_flat_scan():
+    """Flat Scan is a picture of the CPU, but its baseline is a print."""
+    from unittest.mock import patch
+
+    class _FakeGPUTex:
+        width, height, pooled = 100, 80, True
+
+        def clone_gpu(self):
+            return _FakeGPUTex()
+
+        def readback(self):
+            return np.zeros((80, 100, 4), np.float32)
+
+    for flat in (True, False):
+        ctrl = _controller(compare_mode=True, gpu_enabled=True, gpu_viewport_failed="")
+        ctrl.state.last_metrics.update(base_positive=np.zeros((4, 4, 3), np.float32), flat_intent=flat)
+        with patch("negpy.desktop.controller.GPUTexture", _FakeGPUTex):
+            AppController._capture_compare_before(ctrl, {"base_positive": _FakeGPUTex()})
+        assert isinstance(ctrl.state.compare_before, _FakeGPUTex) == flat

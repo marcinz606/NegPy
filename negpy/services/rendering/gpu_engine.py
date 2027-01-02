@@ -3466,6 +3466,8 @@ class GPUEngine:
         # This render meters the whole frame for the tiles; the CLAHE CDF it leaves behind
         # is the one they share. Taken from here rather than from the last preview, which
         # may belong to another image or to settings the export has since moved past.
+        # Without an analysis_key, those of another photo fit too.
+        self._mask_plane = self._diffusion_grid = self._diffusion_plane = None
         with timing.step("reference pass"):
             _, metrics_ref = self.process_to_texture(
                 img_small,

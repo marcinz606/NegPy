@@ -1158,6 +1158,7 @@ class AppController(QObject):
         self._preview_load_t0 = 0.0
         self._requested_file_path: str = ""
         self._foreground_preview_generation: Optional[int] = None
+        self._whole_pair_load: Optional[tuple] = None  # (task, source token) of load_whole_pair
         self._neighbor_prefetch_generation: Optional[int] = None
         self._neighbor_prefetch_queue: list[PreviewLoadTask] = []
         self._prefetch_wave_tasks: list[tuple[PreviewLoadTask, bool]] = []
@@ -3565,19 +3566,45 @@ class AppController(QObject):
         if self._foreground_preview_generation == generation:
             self.loading_started.emit()
 
-    def load_file(self, file_path: str, preserve_zoom: bool = False, whole_pair: bool = False) -> None:
-        """
-        Dispatches RAW decode to a background worker to keep the UI thread free. ``whole_pair``: a half-frame pair with
-        every pixel of its scan.
-        """
+    def _begin_preview_load(self, file_path: str) -> None:
         self._prefetch_gen += 1
-        self.sharp_viewer.leave()
-        self._geometry_turn_gen += 1  # the cleanup below frees the texture of a render from before it
         self.preview_load_state.expect_generation(self._prefetch_gen, file_path)
         self._cancel_neighbor_prefetch()
         self._foreground_preview_generation = self._prefetch_gen
+        self._whole_pair_load = None
         self._pause_background_thumbnails()
         self._preview_load_t0 = time.perf_counter()
+
+    def _drop_displayed_frame(self) -> None:
+        """Free what the last render left behind, except the texture on the canvas."""
+        self._geometry_turn_gen += 1  # the cleanup frees the texture of a render from before it
+        self._thumb_config = None
+        retained = self._retain_displayed_texture()
+        # A retained texture outlives the pool, so the canvas keeps sampling it. Without
+        # one it must let go before the engine frees what it is showing.
+        if retained is None:
+            self.gpu_textures_released.emit(False)
+        self._render_cleanup_requested.emit(retained)
+        # The cleanup destroys the GPU textures last_metrics still points at, so drop the
+        # densitometer's probe sources. Hover readouts go quiet until the next render.
+        self.state.last_metrics.pop("normalized_log", None)
+        self.state.last_metrics.pop("base_positive", None)
+        self.state.last_metrics.pop("thumbnail_source", None)
+        self.state.last_metrics.pop("render_identity", None)
+        self.state.last_metrics.pop("override_identity", None)
+        # The left frame's geometry: a click before the new render maps nowhere, not into it.
+        self.state.last_metrics.pop("uv_grid", None)
+        self.state.last_metrics.pop("active_roi", None)
+        # Which scopes the left frame's last drag skipped says nothing about the next frame.
+        self.state.last_metrics.pop("scope_subset", None)
+        self.state.last_metrics.pop("display_orient", None)
+
+    def load_file(self, file_path: str, preserve_zoom: bool = False) -> None:
+        """
+        Dispatches RAW decode to a background worker to keep the UI thread free.
+        """
+        self._begin_preview_load(file_path)
+        self.sharp_viewer.leave()
         keep_preview = preserve_zoom and self._requested_file_path == file_path
         self._requested_file_path = file_path
         self._sync_launch_recipe(file_path)
@@ -3601,7 +3628,7 @@ class AppController(QObject):
         # An uncropped-preview tool, the average peek and Flat Scan skip the memo: it holds the frame's own cropped print.
         plain = self.state.active_tool not in UNCROPPED_PREVIEW_TOOLS and not self.state.average_peek and not self.state.flat_peek
         dip = self.active_diptych() if self._active_half() is None else None
-        stays_whole = dip is not None and (whole_pair or (keep_preview and self.state.preview_full))
+        stays_whole = dip is not None and keep_preview and self.state.preview_full
         memo = None
         # A pair opens with the small preview, unless its large print is kept.
         for full in (True,) if stays_whole else (False,) if dip is None else (True, False):
@@ -3616,29 +3643,9 @@ class AppController(QObject):
         if memo is None:
             if not keep_preview:
                 self.loading_started.emit()
-            elif not whole_pair:  # nobody waits for that one
+            else:
                 self._arm_delayed_spinner(self._prefetch_gen)
-        self._thumb_config = None
-
-        retained = self._retain_displayed_texture()
-        # A retained texture outlives the pool, so the canvas keeps sampling it. Without
-        # one it must let go before the engine frees what it is showing.
-        if retained is None:
-            self.gpu_textures_released.emit(False)
-        self._render_cleanup_requested.emit(retained)
-        # The cleanup destroys the GPU textures last_metrics still points at, so drop the
-        # densitometer's probe sources. Hover readouts go quiet until the next render.
-        self.state.last_metrics.pop("normalized_log", None)
-        self.state.last_metrics.pop("base_positive", None)
-        self.state.last_metrics.pop("thumbnail_source", None)
-        self.state.last_metrics.pop("render_identity", None)
-        self.state.last_metrics.pop("override_identity", None)
-        # The left frame's geometry: a click before the new render maps nowhere, not into it.
-        self.state.last_metrics.pop("uv_grid", None)
-        self.state.last_metrics.pop("active_roi", None)
-        # Which scopes the left frame's last drag skipped says nothing about the next frame.
-        self.state.last_metrics.pop("scope_subset", None)
-        self.state.last_metrics.pop("display_orient", None)
+        self._drop_displayed_frame()
 
         if memo is not None:
             with self.state.metrics_lock:
@@ -3665,13 +3672,11 @@ class AppController(QObject):
         self.state.ice_scan, self.state.ice_status = None, ""
         self.state.preview_detect = None
         self.state.preview_embedded = None
-        keeps_negative = whole_pair and self.state.negative_peek  # the same film with more pixels, painted anew by its render
-        if not keeps_negative:
-            self.state.peek_frame = None
+        self.state.peek_frame = None
         self.state.export_view = None
         self.state.has_ir = False
         self.state.original_res = (0, 0)
-        if self.state.negative_peek and not keeps_negative:
+        if self.state.negative_peek:
             self.state.negative_peek = False
             self.negative_peek_changed.emit(False)
         if self.state.embedded_peek:
@@ -3723,6 +3728,21 @@ class AppController(QObject):
             )
             self.state.is_dirty = True
 
+        # A reload or memo hit keeps the rendered frame until its replacement is ready.
+        fg_task = self._foreground_task(
+            file_path,
+            dip,
+            self.state.preview_full,
+            splash=memo is None and not keep_preview,
+            detect_mode=pending_import is not None and pending_import.detect_mode,
+        )
+        self.sharp_viewer.load_task = fg_task
+        self.preview_load_state.set_foreground_sig(self._prefetch_gen, _task_decode_sig(fg_task))
+        self.preview_load_requested.emit(fg_task)
+
+    def _foreground_task(
+        self, file_path: str, dip: Optional[tuple], full_resolution: bool, splash: bool, detect_mode: bool = False
+    ) -> PreviewLoadTask:
         rgbscan = self.state.config.rgbscan
         stitch = self.state.config.stitch
         hdr = self.state.config.hdr
@@ -3732,7 +3752,7 @@ class AppController(QObject):
             # half 0: cropped to the rect, still whole. The render worker splits it, so
             # both halves come off one decode.
             half_info = self._half_slice_for_diptych(dip[0])
-        fg_task = PreviewLoadTask(
+        return PreviewLoadTask(
             file_path=file_path,
             workspace_color_space=self.state.workspace_color_space,
             use_camera_wb=not effective_linear_raw(self.state.config.process),
@@ -3740,13 +3760,12 @@ class AppController(QObject):
             positive_decode=positive_decode(self.state.config.process),
             highlight_mode=effective_highlight_reconstruction(self.state.config.process),
             bake_camera_wb=highlight_reconstruction_bakes_wb(self.state.config.process),
-            full_resolution=self.state.preview_full,
+            full_resolution=full_resolution,
             # The half suffix distinguishes the two halves' preview caches now
             # that the slice happens pre-downsample (each half is its own buffer).
             file_hash=self._file_hash_for_path(file_path),
-            # A reload or memo hit keeps the rendered frame until its replacement is ready.
-            use_splash=memo is None and not keep_preview,
-            detect_mode=pending_import is not None and pending_import.detect_mode,
+            use_splash=splash,
+            detect_mode=detect_mode,
             detect_source=self.state.config.process.source_color is None,
             detect_film=self._film_unread(),
             # Whole, not flattened: the worker gates on the same predicates the decode
@@ -3762,9 +3781,35 @@ class AppController(QObject):
             ice=ice_settings(self.state.config),
             orient=self._first_look_input(),
         )
-        self.sharp_viewer.load_task = fg_task
-        self.preview_load_state.set_foreground_sig(self._prefetch_gen, _task_decode_sig(fg_task))
-        self.preview_load_requested.emit(fg_task)
+
+    def load_whole_pair(self) -> None:
+        """Load the open half-frame pair again with every pixel of its scan. Nobody asked for it, so the small print and
+        all that belongs to it stay until that lands."""
+        file_path, dip = self.state.current_file_path, self.active_diptych()
+        if not file_path or dip is None:
+            return
+        self._begin_preview_load(file_path)
+        task = self._foreground_task(file_path, dip, full_resolution=True, splash=False)
+        self._whole_pair_load = task, source_token(self.state.config)
+        self.preview_load_state.set_foreground_sig(self._prefetch_gen, _task_decode_sig(task))
+        self.preview_load_requested.emit(task)
+
+    def _loads_whole_pair(self) -> bool:
+        return self._whole_pair_load is not None and self._whole_pair_load[0].generation == self._prefetch_gen
+
+    def _take_whole_pair(self) -> bool:
+        """Make room for the pair's whole scan. False where a render or a view that its render would end has started over
+        the small print meanwhile: the viewer asks again after that."""
+        assert self._whole_pair_load is not None
+        (task, token), self._whole_pair_load = self._whole_pair_load, None
+        if token != source_token(self.state.config) or not self.sharp_viewer.pair_is_soft():
+            return False
+        self._update_thumbnail_from_state()
+        self.sharp_viewer.load_task = task
+        self.state.preview_full = self._render_memo.large_entries = True
+        self._expected_render_key = self._render_memo_key()
+        self._drop_displayed_frame()
+        return True
 
     def _is_stale_preview(self, generation: Optional[int]) -> bool:
         """A decode requested before the latest load_file. Both halves of a scan share a
@@ -3808,6 +3853,8 @@ class AppController(QObject):
         self.image_updated.emit()
 
     def _on_preview_load_failed(self, file_path: str, message: str) -> None:
+        if self._loads_whole_pair():
+            return  # the small print of it is fine
         for f in self.state.uploaded_files:
             if f["path"] == file_path:
                 f["decode_failed"] = message
@@ -3835,6 +3882,10 @@ class AppController(QObject):
         self._foreground_preview_generation = None
         decoded_lens_token = cam_matrix[3] if cam_matrix and len(cam_matrix) > 3 else ""
         if decoded_lens_token != lens_decode_token(metadata_lens_corrections(self.state.config), self.state.config.flatfield):
+            return
+        if self._loads_whole_pair() and not self._take_whole_pair():
+            AppController._continue_background_work(self)
+            self.sharp_viewer.refresh()
             return
         logger.info(
             "load-timing preview_e2e %.0fms (load request -> decoded buffer) %s",
@@ -4326,8 +4377,8 @@ class AppController(QObject):
             return
         self.printing_notes_requested.emit()
 
-    def printing_notes_target_path(self) -> Optional[str]:
-        """Next free `<stem>_notes.jpg` in the export folder."""
+    def printing_notes_target_path(self, taken: Optional[str] = None) -> Optional[str]:
+        """Next free `<stem>_notes.jpg` in the export folder. `taken`: a sheet that is not written yet."""
         export_path = self._ensure_valid_export_path()
         if export_path is None or not self.state.current_file_path:
             return None
@@ -4340,7 +4391,7 @@ class AppController(QObject):
         os.makedirs(export_path, exist_ok=True)
         path = os.path.join(export_path, f"{stem}_notes.jpg")
         counter = 2
-        while os.path.exists(path):
+        while os.path.exists(path) or path == taken:
             path = os.path.join(export_path, f"{stem}_notes_{counter}.jpg")
             counter += 1
         return path
@@ -10155,7 +10206,8 @@ class AppController(QObject):
         if was_gpu_pool:
             assert isinstance(buffer, GPUTexture)
             on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
-            if on_gpu and not isinstance(self.state.last_metrics.get("base_positive"), np.ndarray):
+            last = self.state.last_metrics  # a print from the CPU gets its baseline from there too, but Flat Scan is no print
+            if on_gpu and (last.get("flat_intent") or not isinstance(last.get("base_positive"), np.ndarray)):
                 try:
                     cloned = buffer.clone_gpu() if buffer.pooled else buffer
                     prev = self.state.compare_before
@@ -12513,6 +12565,11 @@ class AppController(QObject):
         self._neighbor_prefetch_generation = None
         self._neighbor_prefetch_queue.clear()
         self._prefetch_wave_tasks.clear()
+        if self._loads_whole_pair():
+            logger.warning(f"The pair keeps its small print: {message}")
+            self.sharp_viewer.pair_failed = True
+            AppController._continue_background_work(self)
+            return
         logger.error(f"Preview load failure: {message}")
         self.set_status(tr("Failed to load file: {message}", message=message), 5000, kind="error")
         self.load_failed.emit()

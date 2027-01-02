@@ -1287,12 +1287,65 @@ class TestAppController(unittest.TestCase):
             return full
 
         self.assertFalse(loaded())
-        self.assertTrue(loaded(preserve_zoom=True, whole_pair=True))
-        self.controller._arm_delayed_spinner.assert_not_called()  # it comes by itself, and nobody waits for it
+        self._land_whole_pair(tasks)
         self.assertTrue(loaded(preserve_zoom=True), "decoded another way, it stays whole")
         self.controller._arm_delayed_spinner.assert_called_once()
         self.assertFalse(loaded("next.dng"))
-        self.assertFalse(loaded("single.dng", pair=None, preserve_zoom=True, whole_pair=True))
+        self.assertFalse(loaded("single.dng", pair=None, preserve_zoom=True))
+
+    def _open_pair(self) -> list:
+        from negpy.domain.models import WorkspaceConfig
+
+        cfg, tasks = WorkspaceConfig(), []
+        self.controller.preview_load_requested.connect(tasks.append)
+        self.controller._half_slice_for_diptych = MagicMock(return_value=(0, 0.5, None, 0.0, "x"))
+        self.controller._arm_delayed_spinner = MagicMock()
+        self.controller.active_diptych = MagicMock(return_value=({"hash": "dip"}, (cfg, cfg)))
+        self.controller.load_file("pair.dng")
+        self.controller._foreground_preview_generation = None
+        return tasks
+
+    def _land_whole_pair(self, tasks) -> None:
+        """The whole scan of the open pair is read, and takes the place of the small one."""
+        c = self.controller
+        c.state.current_file_path = "pair.dng"
+        c._foreground_preview_generation = None
+        c._arm_delayed_spinner.reset_mock()
+        c.load_whole_pair()
+        self.assertTrue(tasks[-1].full_resolution and not tasks[-1].use_splash)
+        self.assertFalse(c.state.preview_full, "the small one stays until then")
+        c._arm_delayed_spinner.assert_not_called()  # it comes by itself, and nobody waits for it
+        c._foreground_preview_generation = None
+        with patch.object(c.sharp_viewer, "pair_is_soft", return_value=True):
+            self.assertTrue(c._take_whole_pair())
+        self.assertTrue(c.state.preview_full and c._render_memo.large_entries)
+        self.assertIs(c.sharp_viewer.load_task, tasks[-1])
+
+    def test_the_small_print_of_a_pair_stays_while_its_whole_scan_loads(self):
+        c, state = self.controller, self.controller.state
+        tasks, failed = self._open_pair(), []
+        c.load_failed.connect(lambda: failed.append(True))
+        state.current_file_path, state.original_res = "pair.dng", (4000, 6000)
+        state.preview_raw = raw = np.zeros((4, 6, 3), dtype=np.float32)
+        shown = {"base_positive": raw, "render_identity": ("dip", state.config)}
+        state.last_metrics.update(shown)
+
+        def kept() -> bool:
+            return state.preview_raw is raw and state.original_res == (4000, 6000) and shown.items() <= state.last_metrics.items()
+
+        c.load_whole_pair()
+        self.assertTrue(kept() and not state.preview_full)
+        c._on_preview_load_failed("pair.dng", "no memory")
+        c._on_preview_load_error("no memory")
+        self.assertTrue(kept() and c.sharp_viewer.pair_failed and not failed)
+        self.assertFalse(c.is_rendering_or_loading())
+
+        c.load_whole_pair()
+        with patch.object(c.sharp_viewer, "pair_is_soft", return_value=False):  # a print or a peek began meanwhile
+            large = np.zeros((8, 12, 3), dtype=np.float32)
+            with patch("negpy.desktop.controller.lens_decode_token", return_value=""):
+                c._on_preview_loaded("pair.dng", large, (4000, 6000), "", None, "", generation=tasks[-1].generation)
+        self.assertTrue(kept() and not state.preview_full)
 
     def test_a_pair_that_loads_larger_stays_in_the_negative_view(self):
         from negpy.domain.models import WorkspaceConfig
@@ -1302,9 +1355,11 @@ class TestAppController(unittest.TestCase):
         self.controller._arm_delayed_spinner = MagicMock()
         self.controller.active_diptych = MagicMock(return_value=({"hash": "dip"}, (cfg, cfg)))
         self.controller.load_file("pair.dng")
+        tasks = []
+        self.controller.preview_load_requested.connect(tasks.append)
         for whole in (True, False):
             state.negative_peek, state.peek_frame = True, {"base_positive": np.zeros((2, 2, 3), dtype=np.float32)}
-            self.controller.load_file("pair.dng", preserve_zoom=True, whole_pair=whole)
+            self._land_whole_pair(tasks) if whole else self.controller.load_file("pair.dng", preserve_zoom=True)
             self.assertEqual((state.negative_peek, state.peek_frame is not None), (whole, whole))
 
     def test_changed_print_targets_outdate_a_kept_print(self):

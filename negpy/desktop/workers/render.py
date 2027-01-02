@@ -1677,6 +1677,10 @@ class PreviewLoadWorker(QObject):
         if not self._is_current(task):
             return
         self._state.set_foreground_sig(task.generation, _task_decode_sig(task))
+        composite = stitch_active(task.stitch) or hdr_active(task.hdr)
+        if not composite and peek_preview_task(self._preview_service, task) is not None:
+            self._process_locked(task)  # nothing to decode, so it waits for no other decode
+            return
         with _DECODE_MEMORY_GATE.hold("foreground", _task_decode_paths(task), abandoned=lambda: not self._is_current(task)) as entered:
             if entered and self._is_current(task):
                 self._process_locked(task)

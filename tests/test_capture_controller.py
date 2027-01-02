@@ -50,6 +50,7 @@ def _hydrate_and_load(controller, path, process_mode):
     controller._prefetch_gen = 0
     controller._file_hash_for_path.return_value = None
 
+    controller._foreground_task = lambda *args, **how: AppController._foreground_task(controller, *args, **how)
     AppController.load_file(controller, path)
     return controller.preview_load_requested.emit.call_args.args[0]
 

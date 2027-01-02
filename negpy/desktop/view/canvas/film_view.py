@@ -108,6 +108,10 @@ class FilmView:
         ((u, v),) = _map(self.to_film, np.array([(x, y)], dtype=float))
         return float(u), float(v)
 
+    def scaled(self, k: float) -> "FilmView":
+        """The same view in pixels `k` times as many."""
+        return self if k == 1.0 else replace(self, placement=tuple(v * k for v in self.placement))
+
     def crop_size(self) -> Tuple[float, float]:
         """Of the crop, in pixels of the frame."""
         (x1, y1, x2, y2), (w, h) = self.crop, self.placement[4:]

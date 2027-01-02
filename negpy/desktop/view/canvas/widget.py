@@ -449,9 +449,11 @@ class ImageCanvas(QWidget):
     def _navigator_image(self) -> Optional[QImage]:
         """The displayed frame on the CPU path; else the frame's film-strip thumbnail, cut out of
         any padding by the frame's shape. A GPU frame has no host copy, and an HQ readback costs far
-        more than the map is worth."""
+        more than the map is worth. The thumbnail is the print, so Flat Scan and the Negative view show themselves."""
         if self.overlay._qimage is not None:
             return self.overlay._qimage
+        if isinstance(self._last_buffer, UploadedPicture):
+            return self.overlay._host_qimage()
         st = self.state
         if not 0 <= st.selected_file_idx < len(st.uploaded_files):
             return None

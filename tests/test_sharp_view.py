@@ -53,6 +53,7 @@ from negpy.features.retouch.logic import refine_scratch, repairs_between, trace_
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.stitch.models import StitchConfig
 from negpy.infrastructure.gpu.device import GPUDevice
+from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.infrastructure.gpu.resources import GPUTexture, UploadedPicture
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.services.rendering import sharp_view as sharp_view_module
@@ -569,7 +570,8 @@ def viewer(qapp):
         film_base=lambda: None,
         _preview_gain_slices=lambda _dip: (),
         shown_baseline=lambda: BASELINE,
-        load_file=lambda path, **how: controller.loads.append((path, how)),
+        load_whole_pair=lambda: controller.loads.append("pair"),
+        _zone_preview_shown=False,
         loads=[],
     )
     viewer = SharpViewer(controller)
@@ -1012,6 +1014,17 @@ def test_a_drag_back_to_where_it_began_is_printed(viewer, held) -> None:
     assert renders == [] and not viewer._drag_over.isActive(), "the print of the release has landed"
 
 
+@pytest.mark.parametrize("view", ("average peek", "zone preview"))
+def test_a_view_that_prints_like_a_drag_stays(viewer, view) -> None:
+    c = viewer._controller
+    c.state.last_metrics["interactive"] = True
+    c.state.average_peek, c._zone_preview_shown = view == "average peek", view == "zone preview"
+    c.request_render = lambda: pytest.fail("a plain print ends it")
+    viewer.refresh()
+    assert not viewer._drag_over.isActive()
+    viewer._settle()
+
+
 def _printed(viewer) -> tuple:
     request = viewer._request()
     return None if request is None else tuple(photo and photo.config for photo in (request.shown, request.before))
@@ -1027,7 +1040,7 @@ def test_saved_notes_wait_for_one_larger_print(viewer) -> None:
     controller = SimpleNamespace(
         sharp_viewer=SimpleNamespace(print_whole=lambda edge, done: answers.append((edge, done)) or True),
         is_rendering_or_loading=lambda: False,
-        printing_notes_target_path=lambda: "/a/notes.jpg",
+        printing_notes_target_path=lambda taken=None: "/a/notes.jpg",
         set_status=lambda text, _ms, kind="info": status.append((text, kind)),
     )
     window = _notes_window(controller, viewer._controller.state, compose)
@@ -1035,21 +1048,63 @@ def test_saved_notes_wait_for_one_larger_print(viewer) -> None:
     MainWindow._save_printing_notes(window)
     assert [edge for edge, _done in answers] == [_NOTES_LONG_EDGE] and sheets == [], "a second click waits for the first"
     answers[0][1]("pixels")
-    assert sheets == ["pixels"] and "notes.jpg" in status[-1][0] and not window._notes_on_the_way
+    assert sheets == ["pixels"] and "notes.jpg" in status[-1][0] and window._notes_on_the_way is None
 
     controller.sharp_viewer.print_whole = lambda _edge, _done: False  # the canvas has every pixel already
     MainWindow._save_printing_notes(window)
     assert sheets == ["pixels", None]
-    controller.printing_notes_target_path = lambda: "/full"
+    controller.printing_notes_target_path = lambda taken=None: "/full"
     MainWindow._save_printing_notes(window)
     assert status[-1] == ("Could not write /full", "error")
+
+
+def test_notes_of_another_edit_are_written_beside_those_on_their_way(viewer) -> None:
+    state, saved, answers, taken = viewer._controller.state, [], [], []
+
+    def target(taken_path=None, taken=taken):
+        taken.append(taken_path)
+        return "/a/notes_2.jpg" if taken_path else "/a/notes.jpg"
+
+    controller = SimpleNamespace(
+        sharp_viewer=SimpleNamespace(print_whole=lambda _edge, done: not answers and (answers.append(done) or True)),
+        is_rendering_or_loading=lambda: False,
+        printing_notes_target_path=lambda taken=None: target(taken),
+        set_status=lambda *_a, **_k: None,
+    )
+    compose = lambda larger: SimpleNamespace(save=lambda path, *_how: saved.append((path, larger)) or True)  # noqa: E731
+    window = _notes_window(controller, state, compose)
+    window._save_printing_notes()
+    state.config = _config(exposure=dict(density=1.4))
+    window._save_printing_notes()
+    assert saved == [("/a/notes_2.jpg", None)] and taken == [None, "/a/notes.jpg"]
+    answers[0]("larger")
+    assert saved[1:] == [("/a/notes.jpg", "larger")] and window._notes_on_the_way is None
+
+
+def test_notes_that_wait_are_written_before_another_photo_opens(viewer) -> None:
+    state, saved, waits = viewer._controller.state, [], []
+    controller = SimpleNamespace(
+        is_rendering_or_loading=lambda: True,
+        sharp_viewer=SimpleNamespace(print_whole=lambda *_: pytest.fail("its photo is gone by then")),
+        printing_notes_target_path=lambda taken=None: "/a/notes.jpg",
+        set_status=lambda *_a, **_k: None,
+    )
+    window = _notes_window(controller, state, lambda _larger: SimpleNamespace(save=lambda path, *_how: saved.append(path) or True))
+    with patch("negpy.desktop.view.main_window.QTimer.singleShot", lambda _ms, again: waits.append(again)):
+        window._save_printing_notes()
+        window._save_printing_notes()
+        assert len(waits) == 1, "a second click waits with the first"
+        MainWindow._write_waiting_notes(window)
+        state.current_file_hash = "another photo"
+        waits[0]()
+    assert saved == ["/a/notes.jpg"]
 
 
 def _notes_window(controller, state, compose) -> SimpleNamespace:
     overlay = SimpleNamespace(printing_notes=lambda: compose)
     controller.state = state
     window = SimpleNamespace(controller=controller, state=state, canvas=SimpleNamespace(overlay=overlay))
-    window._notes_on_the_way, window._notes_photo = False, None
+    window._notes_on_the_way, window._notes_photo = None, None
     window._save_printing_notes = lambda photo=None, now=False: MainWindow._save_printing_notes(window, photo, now)
     return window
 
@@ -1059,7 +1114,7 @@ def test_notes_that_wait_for_a_print_are_saved_from_the_canvas_when_the_app_quit
     controller = SimpleNamespace(
         is_rendering_or_loading=lambda: True,
         sharp_viewer=SimpleNamespace(print_whole=lambda _edge, _done: pytest.fail("the app does not wait for it")),
-        printing_notes_target_path=lambda: "/a/notes.jpg",
+        printing_notes_target_path=lambda taken=None: "/a/notes.jpg",
         set_status=lambda *_a, **_k: None,
     )
     sheet = SimpleNamespace(save=lambda path, *_how: saved.append(path) or True)
@@ -1077,7 +1132,7 @@ def test_saved_notes_wait_for_the_last_edit(viewer, moved_on) -> None:
     controller = SimpleNamespace(
         is_rendering_or_loading=lambda: len(waits) < 2,
         sharp_viewer=SimpleNamespace(print_whole=lambda edge, done: asked.append(edge) or True),
-        printing_notes_target_path=lambda: "/a/notes.jpg",
+        printing_notes_target_path=lambda taken=None: "/a/notes.jpg",
         set_status=lambda text, _ms, kind="info": status.append(text),
     )
     state = viewer._controller.state
@@ -1201,11 +1256,49 @@ def test_a_cpu_view_that_does_not_fit_the_photo_gets_no_parts(viewer, show) -> N
 def test_a_pair_loads_larger_only_where_that_ends_no_view(viewer, view) -> None:
     c, state = viewer._controller, viewer._controller.state
     c.active_diptych = lambda: ({}, (state.config, state.config))
-    assert viewer._pair_is_soft()
+    assert viewer.pair_is_soft()
     setattr(state, view, True)
     if view.endswith("d_peek") or view == "negative_peek":
         state.peek_frame = {"base_positive": np.zeros((2, 2, 3), dtype=np.float32)}
-    assert viewer._pair_is_soft() == (view in ("negative_peek", "flat_peek"))
+    assert viewer.pair_is_soft() == (view in ("negative_peek", "flat_peek"))
+
+
+def test_a_pair_stays_small_under_a_view_that_its_print_ends_and_after_a_failure(viewer) -> None:
+    c, state = viewer._controller, viewer._controller.state
+    c.active_diptych = lambda: ({}, (state.config, state.config))
+    for owner, name in ((state, "average_peek"), (state, "export_size_view"), (c, "_zone_preview_shown"), (viewer, "pair_failed")):
+        setattr(owner, name, True)
+        assert not viewer.pair_is_soft(), name
+        setattr(owner, name, False)
+        assert viewer.pair_is_soft()
+    viewer.pair_failed = True
+    viewer.leave()
+    assert not viewer.pair_failed, "the next photo"
+
+
+def test_the_parts_around_the_view_follow_a_pan(viewer, clock) -> None:
+    viewer._canvas.part_in_view = lambda _frame: ((0.4, 0.4, 0.5, 0.5), 1.0)
+    viewer._ask()
+    _finish(viewer, 40)
+    for step in range(1, 4):
+        clock.now += 0.02
+        _move(viewer, (0.4 - 0.001 * step, 0.4, 0.5 - 0.001 * step, 0.5))
+        _finish(viewer, 40)
+    viewer._rest.stop()
+    viewer.refresh()
+    assert viewer._running is not None or viewer._rest.isActive()
+    clock.now += 1.0
+    viewer._ask()
+    _finish(viewer, 40)
+    assert viewer._request() is None and not any(viewer._pan_speed())
+
+
+@pytest.mark.parametrize("end", ("leave", "release"))
+def test_nothing_of_a_print_on_its_way_is_kept(viewer, end) -> None:
+    viewer._ask()
+    assert viewer._into is not None and viewer._planned is not None
+    getattr(viewer, end)()
+    assert viewer._into is None and viewer._planned is None
 
 
 @pytest.mark.parametrize("name", ("embedded_peek", "flatfield_peek"))
@@ -1317,7 +1410,7 @@ def test_a_pair_gets_its_whole_scan_once_its_view_rests(viewer) -> None:
     c, state = viewer._controller, viewer._controller.state
     state.current_file_path = "pair.arw"
     c.active_diptych = lambda: ({}, (state.config, state.config))
-    asked = [("pair.arw", dict(preserve_zoom=True, whole_pair=True))]
+    asked = ["pair"]
 
     def loads(**changes) -> list:
         c.loads.clear()
@@ -1873,6 +1966,48 @@ def test_another_scan_under_the_same_name_is_read_only_once(photo) -> None:
         worker.forget()
         other = photo
         assert worker._source(request) is not None and len(read) == 2, "once the photo is opened again"
+
+
+def test_a_scan_that_fills_the_memory_is_not_read_for_every_edit(tmp_path) -> None:
+    stitch = StitchConfig(stitch_enabled=True, stitch_paths=("b.tif", "c.tif"), stitch_canvas=(20000, 10000))
+    load = PreviewLoadTask(str(tmp_path / "a.tif"), "Adobe RGB", False, stitch=stitch)
+    loads: list = []
+    worker = _loading_worker(loads)
+    worker.wanted = _request_for(load)
+    for gigabytes, read in ((16, 0), (64, 1)):
+        worker.forget()
+        with worker._load, patch.object(worker_module, "total_system_memory_bytes", lambda: gigabytes * 2**30):
+            if read:
+                assert worker._source(worker.wanted) is not None
+            else:
+                with pytest.raises(ValueError, match="memory"):
+                    worker._source(worker.wanted)
+        assert len(loads) == read
+
+    worker.wanted = _request_for(PreviewLoadTask(str(tmp_path / "d.tif"), "Adobe RGB", False))
+    tries = []
+
+    def decode(*_):
+        tries.append(True)
+        raise MemoryError
+
+    with patch.object(worker_module, "load_preview_task", decode):
+        for error in (MemoryError, ValueError, ValueError):
+            with pytest.raises(error):
+                worker._source(worker.wanted)
+    assert len(tries) == 1
+
+
+@pytest.mark.parametrize("rotation", range(4))
+@pytest.mark.parametrize("flips", ((False, False), (True, False), (False, True), (True, True)))
+def test_a_window_is_cut_from_the_photo_before_it_is_turned(rotation, flips) -> None:
+    photo = np.random.default_rng(3).random((30, 50, 3), dtype=np.float32)
+    g = _config(geometry=dict(rotation=rotation, flip_horizontal=flips[0], flip_vertical=flips[1])).geometry
+    turned = apply_geometry_orientation(photo, g.rotation, *flips)
+    x, y, w, h = 4, 7, 11, 9
+    px, py, pw, ph = sharp_view_module._unturned((x, y, w, h), g, photo.shape[:2])
+    part = apply_geometry_orientation(np.ascontiguousarray(photo[py : py + ph, px : px + pw]), g.rotation, *flips)
+    assert np.array_equal(part, turned[y : y + h, x : x + w])
 
 
 @needs_gpu

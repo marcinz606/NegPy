@@ -115,6 +115,7 @@ class SharpViewer(QObject):
         self._path: Deque[Tuple[float, float, float]] = deque()  # when the view moved, and its center
         self._holds_scan = False
         self.failed = False  # a part in view could not be printed
+        self.pair_failed = False  # the whole scan of the open pair could not be loaded
         self._loaded: Optional[PreviewLoadTask] = None  # the photo of the last request
         self._whole_done: Optional[Callable[[Optional[np.ndarray]], None]] = None
         self._rest = QTimer(self)
@@ -146,13 +147,20 @@ class SharpViewer(QObject):
             return False
         return self._canvas.enlargement() > _ENLARGED and not self.failed
 
-    def _pair_is_soft(self) -> bool:
+    def pair_is_soft(self) -> bool:
         """The canvas shows the small preview of a half-frame pair, which has no sharp parts: two photos make one print."""
         c, st = self._controller, self._controller.state
-        if st.preview_full or st.preview_raw is None or not st.gpu_enabled or st.gpu_viewport_failed or self._canvas is None:
+        if (
+            self.pair_failed
+            or st.preview_full
+            or st.preview_raw is None
+            or not st.gpu_enabled
+            or st.gpu_viewport_failed
+            or self._canvas is None
+        ):
             return False
-        # The load that sharpens it would end these.
-        other_peek = st.peek_frame is not None and not st.negative_peek
+        # The render that sharpens it would end these.
+        other_peek = st.average_peek or st.export_size_view or c._zone_preview_shown or (st.peek_frame is not None and not st.negative_peek)
         if not self._canvas.isVisible() or st.compare_mode or st.compare_hold or st.proof is not None or other_peek:
             return False
         if c.is_rendering_or_loading() or c.active_diptych() is None:
@@ -385,6 +393,9 @@ class SharpViewer(QObject):
         """The canvas shows a frame of a drag, and no print is on its way."""
         shown = self._controller.state.last_metrics
         plain = bool(shown.get("interactive")) and not shown.get("crop_preview_full")
+        # These two print like a drag, and a plain render would end them.
+        if self._controller.state.average_peek or self._controller._zone_preview_shown:
+            return False
         return plain and self.whole_shape() is not None and not self._controller.is_rendering_or_loading()
 
     def _settle(self) -> None:
@@ -405,8 +416,10 @@ class SharpViewer(QObject):
             self._rest.stop()
             if self._holds_scan and (self.whole_shape() is None and self._controller.state.preview_raw is not None):
                 self.release()
-            if self._pair_is_soft():
+            if self.pair_is_soft():
                 self._rest.start(_PAIR_REST_MS)
+            elif any(self._pan_speed()):
+                self._rest.start(round(1000 * _PAN_S))  # the parts around the view are due once the pan has ended
             elif self._holds_scan and self._running is None:
                 self._quiet.start(_TEXTURE_REST_MS)
             return
@@ -430,8 +443,10 @@ class SharpViewer(QObject):
     def _ask(self) -> None:
         request = self._request()
         if request is None:
-            if self._pair_is_soft():
-                self._controller.load_file(self._controller.state.current_file_path, preserve_zoom=True, whole_pair=True)
+            if self.pair_is_soft():
+                self._controller.load_whole_pair()
+            else:
+                self.refresh()
             return
         self._quiet.stop()
         self._started().wanted = request
@@ -541,7 +556,8 @@ class SharpViewer(QObject):
         """Another photo opens."""
         self._rest.stop()
         self._set_failed(False)
-        self._last = self.load_task = self._tiles = self._below = None
+        self._last = self.load_task = self._tiles = self._below = self._planned = self._into = None
+        self.pair_failed = False
         self._waiting = False
         self._path.clear()
         self.drop_versions()
@@ -552,7 +568,7 @@ class SharpViewer(QObject):
         """Let go of the scan."""
         self._rest.stop()
         self._holds_scan, self._last = False, None
-        self._tiles = self._below = None
+        self._tiles = self._below = self._planned = self._into = None
         self.drop_versions()
         if self._worker is not None:
             self._worker.wanted = None

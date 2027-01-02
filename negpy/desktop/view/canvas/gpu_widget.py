@@ -721,6 +721,12 @@ class GPUCanvasWidget(QWidget):
             return exp2(-params.vignette.x * 0.5 * (1.0 - cos(t * 3.14159265)));
         }
 
+        // The point of a soft picture, whose photo lies at own, to show at the point at of the photo's place.
+        fn on_photo(before: bool, own: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
+            let half_texel = 0.5 / (own.zw * vec2<f32>(image_dims(before)));
+            return own.xy + clamp(params.place.xy + at * params.place.zw, half_texel, 1.0 - half_texel) * own.zw;
+        }
+
         // The point of tex to show at uv. The border stays a border, whichever of the two photo rects is the larger.
         fn placed(uv: vec2<f32>) -> vec2<f32> {
             if (params.place.z == 0.0) {
@@ -729,9 +735,7 @@ class GPUCanvasWidget(QWidget):
             let start = params.after_content.xy;
             let end = start + params.after_content.zw;
             let own = params.own_content;
-            let half_texel = 0.5 / (own.zw * vec2<f32>(image_dims(false)));
-            let at = params.place.xy + (uv - start) / params.after_content.zw * params.place.zw;
-            let photo = own.xy + clamp(at, half_texel, 1.0 - half_texel) * own.zw;
+            let photo = on_photo(false, own, (uv - start) / params.after_content.zw);
             let before = uv * own.xy / max(start, vec2<f32>(1e-6));
             let past = 1.0 - (1.0 - uv) * (1.0 - own.xy - own.zw) / max(1.0 - end, vec2<f32>(1e-6));
             return select(select(photo, before, uv < start), past, uv > end);
@@ -766,6 +770,9 @@ class GPUCanvasWidget(QWidget):
                 if (in_content && (mode > 1.5 || split_u < params.filt.z)) {
                     use_before = true;
                     b_uv = params.before_content.xy + c_uv * params.before_content.zw;
+                    if (params.place.z != 0.0) {
+                        b_uv = on_photo(true, params.before_content, c_uv);
+                    }
                 }
             }
 

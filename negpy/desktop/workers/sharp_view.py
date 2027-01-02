@@ -11,6 +11,7 @@ from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.workers.render import _DECODE_MEMORY_GATE, PreviewLoadTask, _task_decode_paths, _task_decode_sig, load_preview_task
 from negpy.features.retouch.logic import downsample_ir
+from negpy.features.stitch.models import stitch_active
 from negpy.infrastructure.display.color_mgmt import get_display_lut
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import total_system_memory_bytes
@@ -21,6 +22,8 @@ from negpy.services.rendering.sharp_view import MEMORY_SHARE, PhotoPrint, SharpV
 logger = get_logger(__name__)
 
 _REPLACED = "another scan has taken the place of the one shown"
+_TOO_LARGE = "the whole scan takes too much memory"
+_STITCH_SHARE = 1 / 2  # of the computer's memory that putting a stitch together may take
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,17 @@ def _fitting(scan: Source) -> Source:
     return replace(scan, pixels=negpy_core.resize_area(np.ascontiguousarray(pixels), size), ir=ir, shrunk=size[0] / w)
 
 
-_ALIKE = 0.05  # A preview is 0.001 off its own scan, and 0.3 or more off that of another frame.
+def _too_large(load: PreviewLoadTask) -> bool:
+    """Whether the whole stitch, which is put together from its parts at full size, would fill the memory."""
+    memory, stitch = total_system_memory_bytes(), load.stitch
+    if memory is None or not stitch_active(stitch):
+        return False
+    w, h = stitch.stitch_canvas
+    planes = len(stitch.stitch_paths) + 5  # each part on the canvas, and the steps of the blend
+    return planes * w * h * 12 > memory * _STITCH_SHARE
+
+
+_ALIKE = 0.05  # of the mean light, between a preview and its own scan
 _UNLIT = 0.002  # A scan darker than this is mostly noise, which differs more.
 
 
@@ -87,7 +100,7 @@ class SharpViewWorker(QObject):
         self._view: Optional[SharpView] = None
         self._scan: Optional[tuple[tuple, Source]] = None
         self._scan_of: Optional[PreviewLoadTask] = None  # the load that asked for it last
-        self._refused: Optional[tuple] = None  # what `_scan` would have been, but it is not of the photo shown
+        self._refused: Optional[tuple[tuple, str]] = None  # what `_scan` would have been, and why it is not
         # Written by the UI thread. Work for anything else stops at its next step.
         self.wanted: Optional[SharpRequest] = None
         self.versions: Optional[VersionsRequest] = None
@@ -95,7 +108,7 @@ class SharpViewWorker(QObject):
 
     @pyqtSlot()
     def begin(self) -> None:
-        """On its own thread, before anything else: a repair of the whole scan can take a second."""
+        """On its own thread, before anything else: a repair of the whole scan must not hold up the app."""
         negpy_core.set_beside_thread(True)
 
     def _loads_another(self, request: SharpRequest) -> bool:
@@ -201,9 +214,12 @@ class SharpViewWorker(QObject):
         if self._scan is not None and self._scan[0] == sig:
             self._scan_of = request.load
             return self._scan[1]
-        if sig == self._refused:
-            raise ValueError(_REPLACED)
+        if self._refused is not None and sig == self._refused[0]:
+            raise ValueError(self._refused[1])
         self.forget()
+        if _too_large(load):
+            self._refused = sig, _TOO_LARGE
+            raise ValueError(_TOO_LARGE)
 
         def stale() -> bool:
             return self._loads_another(request)
@@ -215,11 +231,14 @@ class SharpViewWorker(QObject):
             _in_background(True)
             try:
                 pixels, _dims, metadata = load_preview_task(self._previews, load, stale)
+            except MemoryError:
+                self._refused = sig, _TOO_LARGE  # or every edit would decode it again
+                raise
             finally:
                 _in_background(False)
         shown = request.shown or request.before
         if shown is not None and not _alike(shown.preview.pixels, pixels):
-            self._refused = sig  # or every edit would decode it again
+            self._refused = sig, _REPLACED
             raise ValueError(_REPLACED)
         # No other render uses it with ICE.
         ir = None if metadata.get("ice_status") else metadata.get("ir_preview")

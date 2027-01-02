@@ -153,6 +153,7 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
         foreground_service = MagicMock()
         buf = np.ones((4, 4, 3), dtype=np.float32)
         foreground_service.load_linear_preview.return_value = (buf, (4, 4), {})
+        foreground_service.peek_linear_preview.return_value = None
         foreground_worker = PreviewLoadWorker(foreground_service, state=state)
 
         state.expect_generation(1)
@@ -283,6 +284,7 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
         seen_bg: list[tuple[bool, int]] = []
         svc_pf, svc_fg = MagicMock(), MagicMock()
         svc_fg.load_linear_preview.return_value = (np.ones((4, 4, 3), np.float32), (4, 4), {})
+        svc_fg.peek_linear_preview.return_value = None
 
         def hold_rgb(*_a, **_kw):
             seen_bg.append((bool(getattr(threading.current_thread(), "_negpy_background", False)), negpy_core.pool_threads()))
@@ -317,6 +319,14 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
         finally:
             release.set()
             w_pf.shutdown()
+
+        # A photo in the cache needs no decode, so it waits for none.
+        for cached in (True, False):
+            svc_fg.peek_linear_preview.return_value = (np.ones((4, 4, 3), np.float32), (4, 4), {}) if cached else None
+            st.expect_generation(3, "/c.arw")
+            with patch.object(render_mod._DECODE_MEMORY_GATE, "hold") as hold, patch.object(w_fg, "_process_locked") as read:
+                w_fg.process(_foreground_task("/c.arw", 3))
+            self.assertEqual((hold.called, read.called), (not cached, True))
 
         # Composite decode paths + Roll/diptych neighbor task hydration.
         comp = PreviewLoadTask(
