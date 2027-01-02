@@ -1468,6 +1468,21 @@ def test_context_menu_auto_orient_turns_what_rotate_would(browser, session):
     browser.controller.request_batch_auto_orient.assert_not_called()
 
 
+def test_context_menu_auto_white_balance_switches_the_selection(browser, session):
+    session.state.selected_indices = [0, 2]
+    session.state.selected_file_idx = 0
+    for on in (False, True):
+        browser.controller.selection_auto_wb.return_value = on
+        menu = browser.build_frame_menu()
+        action = next(a for a in menu.actions() if a.text() == "ML AWB 2 Frames")
+        assert action.isChecked() is on
+        action.trigger()
+        browser.controller.set_selection_auto_wb.assert_called_with(not on)
+
+    browser.controller.selection_has_color_negative.return_value = False
+    assert not [label for label in _action_labels(browser.build_frame_menu()) if "White Balance" in label]
+
+
 def test_context_menu_reanalyze_follows_the_selection(browser, session):
     session.state.selected_indices = [0]
     session.state.selected_file_idx = 0

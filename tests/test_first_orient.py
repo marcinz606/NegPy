@@ -534,7 +534,13 @@ def test_the_buttons_ask_for_a_missing_model_and_run_after_it(app, model) -> Non
 def _window(tour: bool) -> SimpleNamespace:
     """What MainWindow._offer_orient_model reads, with or without the first-run tour on screen."""
     overlay = SimpleNamespace(isVisible=lambda: tour)
-    return SimpleNamespace(controller=MagicMock(), _offering_orient_model=False, _orient_offer_waits=False, tutorial_overlay=overlay)
+    return SimpleNamespace(
+        controller=MagicMock(),
+        _offering_orient_model=False,
+        _orient_offer_waits=False,
+        _resume_white_offer=lambda: None,
+        tutorial_overlay=overlay,
+    )
 
 
 @pytest.mark.parametrize("accepted", [True, False])

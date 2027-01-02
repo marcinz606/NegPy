@@ -34,6 +34,7 @@ SLIDER_ATTRS: dict[str, str] = {
     "analysis_buffer": "process_sidebar.analysis_buffer_slider",
     "luma_range_clip": "process_sidebar.luma_range_clip_slider",
     "color_range_clip": "process_sidebar.color_range_clip_slider",
+    "auto_wb_strength": "color_sidebar.auto_wb_strength_slider",
     "white_point": "tone_sidebar.white_point_slider",
     "black_point": "tone_sidebar.black_point_slider",
     "render_ev": "process_sidebar.render_ev_slider",

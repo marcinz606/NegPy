@@ -269,6 +269,7 @@ def _session(files, marks=None):
     repo.load_file_settings_many.return_value = {}
     repo.get_global_setting.side_effect = lambda key, default=None: default
     repo.load_file_marks.return_value = marks or {}
+    repo.load_auto_wb_marks.return_value = {}
     repo.get_max_history_index.return_value = 0
     session = DesktopSessionManager(repo)
     session.state.uploaded_files = files

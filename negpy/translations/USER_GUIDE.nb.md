@@ -167,11 +167,12 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
     *   **Kontrastmaske**: åpner store mørke områder og holder tilbake store lyse, og beholder fine detaljer. I mørkerommet får en kopist dette med en myk, uskarp maske lagt på negativet. I digital kopiering får Fujifilm Frontier-skannere en lignende virkning med HyperTone. Områder langt fra mellomgrå endres mest, så et bilde med lav kontrast endres lite.
 *   **Global / R / G / B**: R, G eller B bruker graderingene og punktene på bare én farge, for et fargestikk som er ulikt i skygger og høylys.
 
-<!-- panel:color src:cab0204d -->
+<!-- panel:color src:f8b78bcc -->
 ### 5.2 Filtrering: fargebalanse
 
 Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mørkerommet gjør. **Global / Skygger / Høylys** bruker fargekontrollene på hele bildet, eller mest på de mørke eller lyse delene.
 
+*   **ML-AWB** (fargenegativ): automatisk hvitbalanse. En nedlastet modell leser fargen på lyset og korrigerer den, for eksempel under en disig himmel. **Styrke** bestemmer hvor mye. De andre kontrollene virker i tillegg. Høyreklikk flere bilder i filmstripen for å slå den av eller på for alle. Når du slår den på, settes **Temperatur** og de andre fargene til nøytral, som med kommandoene **ML-AWB for bildet** og **ML-AWB for rullen**. De kjører den på nytt hver gang.
 *   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen slik at det blir grått.
 *   **Temperatur**: gjør bildet varmere eller kaldere.
 *   **Cyan / Magenta / Gul**: forskyver fargen mellom cyan og rødt, magenta og grønt, eller gult og blått.
@@ -334,7 +335,7 @@ En **arbeidskopi** er en versjon av dette bildet som du beholder under et navn, 
 
 Hver endring du har gjort, den nyeste øverst (de siste 100). **Nå** markerer den gjeldende tilstanden; etter en angring vises senere trinn som **Angret** til neste redigering. Klikk et trinn for å gå tilbake til det. **⋮** eller høyreklikk → **Eksporter denne versjonen…** eksporterer en tidligere tilstand. **Sammenlign med dette trinnet** åpner **Før / etter** med det trinnet til venstre, på den gjeldende beskjæringen din. Trykk `\` for å lukke den.
 
-<!-- panel:film src:5697c73c -->
+<!-- panel:film src:a811de4d -->
 ### 10.1 Oppsett
 
 Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og kontroller som vises.
@@ -342,13 +343,14 @@ Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og
 *   **Farge / S/H / Dias**: fargenegativ (C-41), en svart-hvitt-kopi, eller dias (E-6 og lignende). S/H kopierer ethvert negativ i svart-hvitt. For et fargenegativ gir kortet Filtrering da et kontrastfilter.
 *   **Positiv** (bare Dias): for en fil som allerede er et positiv, for eksempel en skannet kopi eller en eksport fra en annen app. NegPy hopper da over invertering og lysmåling. Et dias som ikke er en kamera-RAW, for eksempel en TIFF, JPEG, JXL, en skanner-DNG eller en skanning fra Pakon, Noritsu, Coolscan eller Flextight, starter som Positiv. En HDR-sammenslåing eller sammensying av slike filer starter også som Positiv. For en falmet skanning bruker du kortet Fargegjenoppretting.
 *   **S/H-dias** (bare Dias): viser diaset i svart-hvitt, for svart-hvitt reversalfilm som Scala. Et fargedias får da filteret.
-*   **Koding** (positiv TIFF): hvordan verdiene koder lys. **Auto** leser filens ICC-profil, og ellers lineær over 8 bit og sRGB ved 8 bit. **Lineær** er lineære utdata fra en skanner, for eksempel Nikon Scan med fargestyring av. **2.2** er gamma 2,2 i Adobe RGB-primærfarger. Velg Lineær eller 2.2 for å passe skannerprogramvaren.
+*   **Koding** (positiv TIFF): hvordan verdiene koder lys. **Auto** leser filens ICC-profil, og ellers lineær over 8 bit og sRGB ved 8 bit. **Lineær** er lineære utdata fra en skanner, for eksempel Nikon Scan med fargestyring av. **2.2** er gamma 2,2 i Adobe RGB-primærfarger.
 *   **Skannet med** (fold): hvordan du skannet dette bildet.
 *   **Kamera / Filmskanner**: hva dette bildet ble skannet med, lest fra filen til du velger noe. Et valg angir også skanneren i fanen Skann. Uten et åpent bilde setter det opp neste skanning.
 *   **Hvitt lys / Smalbåndslys** (ikke for et S/H-negativ): lyset bak negativet, for eksempel en lysboks (hvitt) eller en Scanlight (smalbånd). Et valg er også lyset for nye filer.
 *   **Hvitbalanse** (kamera): **Kamera-WB** bruker kameraets hvitbalanse. **Lineær RAW** dekoder nøytralt, for smalbåndslys. Kamera og Lys stiller den inn.
 *   **Bruk på hele rullen**: gir hvert bilde på rullen valgene til dette bildet.
 *   **Autoroter rullen**: snur alle bildene rett vei (§4.2).
+*   **ML-AWB for rullen** (fargenegativ): slår på ML-AWB for hvert fargenegativ (§5.2).
 
 Hvert bilde beholder sine egne valg, så en rull kan blande bilder fra kamera og filmskanner. Et valg endrer de valgte bildene og beholder et kopipapir du har valgt selv.
 

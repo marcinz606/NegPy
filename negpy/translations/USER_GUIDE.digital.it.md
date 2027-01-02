@@ -81,11 +81,12 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
     *   **Mappatura tonale locale** (Camera oscura: Maschera di contrasto): apre le grandi zone scure e trattiene quelle grandi e chiare, conservando il dettaglio fine. Gli scanner Fujifilm Frontier ottengono un effetto simile con HyperTone. Le zone lontane dal grigio medio cambiano di più, quindi un fotogramma a basso contrasto cambia poco.
 *   **Globale / R / G / B**: R, G o B applica i contrasti e i punti a un solo colore, per una dominante diversa tra ombre e alte luci.
 
-<!-- panel:color src:8364fa31 -->
+<!-- panel:color src:b7ce8418 -->
 ## 5.2 Colore: bilanciamento del bianco e dominanti
 
 Questo riquadro (Camera oscura: Filtratura) corregge il colore della stampa, come fanno i filtri colorati di un ingranditore da camera oscura. **Globale / Ombre / Alte luci** applica i controlli del colore all'intera immagine, oppure soprattutto alle sue parti scure o chiare.
 
+*   **AWB ML** (negativo a colori): bilanciamento del bianco automatico. Un modello scaricato legge il colore della luce e lo corregge, per esempio sotto un cielo velato. **Intensità** stabilisce quanto. Gli altri controlli si aggiungono a questo. Per attivarlo o disattivarlo su più foto, fai clic destro su di esse nella striscia della pellicola. Quando lo attivi, **Temperatura** e gli altri colori tornano a neutro, come con i comandi **AWB ML del fotogramma** e **AWB ML del rullino**. Questi lo eseguono di nuovo ogni volta.
 *   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore per renderlo grigio.
 *   **Temperatura**: rende l'immagine più calda o più fredda.
 *   **Rosso/Ciano**, **Verde/Magenta**, **Blu/Giallo** (Camera oscura: Ciano, Magenta, Giallo): spostano il colore verso l'uno o verso l'altro.
@@ -151,7 +152,7 @@ Come viene presentata la stampa. Gli altri cursori di ogni effetto compaiono qua
 *   **Portanegativi limato**: **Larghezza** disegna una cornice nera irregolare attorno all'immagine, come fa un portanegativi da camera oscura limato per allargarlo. **Ruvidità**, **Riflesso** (un alone grigio fuori dalla cornice) e **Angoli** la modellano.
 *   **Bordo**: **Larghezza** mette un passe-partout attorno alla stampa. **Peso inferiore** rende più largo il lato inferiore, come in un passe-partout da cornice. **Colore**: **Bianco carta** si adegua alla carta, **Personalizzato** usa un colore che scegli.
 
-<!-- panel:film src:53780f88 -->
+<!-- panel:film src:9c1cc508 -->
 ## 10.1 Configurazione
 
 Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
@@ -159,13 +160,14 @@ Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri
 *   **Colore / B/N / Diapositiva**: negativo a colori (C-41), una stampa in bianco e nero, oppure diapositiva (E-6 e simili). B/N stampa qualsiasi negativo in bianco e nero. Su un negativo a colori, il riquadro Colore offre allora un Filtro di contrasto.
 *   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Anche una fusione HDR o un'unione di questi file parte come Positivo. Per una scansione sbiadita, usa il riquadro Ripristino dello sbiadimento.
 *   **Diapositiva B/N** (solo Diapositiva): rende la diapositiva in bianco e nero, per pellicole invertibili B/N come la Scala. Una diapositiva a colori riceve allora il Filtro.
-*   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al software dello scanner.
+*   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB.
 *   **Scansionato con** (sezione ripiegabile): come hai scansionato questo fotogramma.
 *   **Fotocamera / Scanner per pellicola**: con cosa è stato scansionato questo fotogramma, letto dal file finché non ne scegli uno. La scelta imposta anche lo scanner della scheda Scansione. Senza fotogrammi aperti, imposta la prossima scansione.
 *   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo, come un visore luminoso (bianca) o uno Scanlight (banda stretta). La scelta vale anche come luce per i nuovi file.
 *   **Bilanciamento del bianco** (fotocamera): **Bil. bianco fotocamera** usa il bilanciamento del bianco della fotocamera. **RAW lineare** decodifica in modo neutro, per la luce a banda stretta. Fotocamera e Luce lo impostano.
 *   **Usa su tutto il rullino**: dà a ogni fotogramma del rullino le scelte di questo fotogramma.
 *   **Orienta il rullino**: ruota ogni fotogramma nel verso giusto (§4.2).
+*   **AWB ML del rullino** (negativo a colori): attiva AWB ML per ogni negativo a colori (§5.2).
 
 Ogni fotogramma conserva le proprie scelte, quindi un rullino può mescolare fotogrammi da fotocamera e da scanner per pellicola. Una scelta cambia i fotogrammi selezionati e mantiene un supporto di stampa che hai scelto tu.
 

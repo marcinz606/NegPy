@@ -183,6 +183,7 @@ from negpy.services.export.frame_merge import (
     needs_camera_matrix,
     part_files,
 )
+from negpy.features.exposure.auto_wb import auto_wb_sets_white, film_contrast, takes_auto_wb, with_auto_wb
 from negpy.features.exposure.papers import MEDIUM_NAMES, profiles_for_mode
 from negpy.features.exposure import models as exposure_models
 from negpy.features.exposure.models import ExposureConfig, RenderIntent
@@ -249,6 +250,7 @@ from negpy.features.process.models import (
 )
 from negpy.infrastructure.loaders.source_kind import with_scanner_positive_default
 from negpy.desktop.settings_catalog import (
+    AUTO_WB_FIELDS,
     ROLL_CARD_LABELS,
     BOUNDS_INPUT_FIELDS,
     changed_settings,
@@ -269,6 +271,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
     thumbnail_fingerprint,
 )
 from negpy.services.assets import semantic_model
+from negpy.services.assets.white_model import run_white_model_again, warm_white_model, white_model_ready, white_model_runs
 from negpy.features.retouch.logic import ScratchLine, downsample_ir, refine_scratch, trace_scratch
 from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
@@ -605,6 +608,12 @@ SCENES_NEED_A_ROLL = tr("Open or save a roll to use scenes.")
 _AVERAGE_FIELDS = ("use_luma_average", "use_color_average", "use_cast_average")
 
 
+def _with_fresh_auto_wb(config: WorkspaceConfig, contrast: Optional[tuple]) -> WorkspaceConfig:
+    """*config* as an ML AWB command leaves it: the model's white, with no color set by hand on top."""
+    neutral = replace(config.exposure, wb_cyan=0.0, wb_magenta=0.0, wb_yellow=0.0)
+    return replace(config, process=with_auto_wb(config.process, True, contrast), exposure=neutral)
+
+
 def _kept_own_exposure(count: int) -> str:
     locked = count_of(count, "locked frame")
     return tr("{value} kept its own exposure", value=locked) if count == 1 else tr("{value} kept their own exposure", value=locked)
@@ -702,6 +711,7 @@ class AppController(QObject):
     first_orient_requested = pyqtSignal(BatchOrientTask)
     # Auto Orient has no model yet. Carries what to run after the download, or None when new photos wait for it.
     orient_model_needed = pyqtSignal(object)
+    white_model_needed = pyqtSignal(object)  # the same for ML AWB
     thumbnail_render_requested = pyqtSignal(ThumbnailRenderTask)
     thumbnail_refresh_state_changed = pyqtSignal(bool)  # a background refresh started/stopped running
     analysis_buffer_preview_requested = pyqtSignal(float)
@@ -1417,6 +1427,7 @@ class AppController(QObject):
         self.session.auto_thumbnail_refresh_changed.connect(self._on_auto_thumbnail_refresh_changed)
         self.session.auto_roll_average_changed.connect(self._on_auto_roll_average_changed)
         self.session.auto_orient_new_changed.connect(self._on_auto_orient_new_changed)
+        self.session.auto_wb_new_changed.connect(lambda on: self.white_balance_new_frames())
 
         self.asset_discovery_requested.connect(self.discovery_worker.process)
         self.discovery_worker.progress.connect(self._on_discovery_progress)
@@ -3311,6 +3322,7 @@ class AppController(QObject):
             self.session.state.rendered_thumbnails.clear()
             self.session.add_files([], validated_info=valid_assets)
             self._note_unseen_frames()
+            self.white_balance_new_frames()
             self._forget_unloaded_frames()
             self.generate_missing_thumbnails()
             self._seed_stale_thumbnails(list(self.session.state.uploaded_files), restart=True)
@@ -3346,6 +3358,7 @@ class AppController(QObject):
             first_new_idx = len(self.session.state.uploaded_files)
             self.session.add_files([], validated_info=valid_assets)
             self._note_unseen_frames()
+            self.white_balance_new_frames()
             if roll_note:
                 self.set_status(roll_note, 6000)
             self.generate_missing_thumbnails()
@@ -3504,6 +3517,9 @@ class AppController(QObject):
             self.state.proof_scopes,
             exposure_models.TARGETS_REVISION,
             hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
+            (white_model_runs(), white_model_ready())
+            if auto_wb_sets_white(config.process) and not config.process.is_local_initialized
+            else None,
         )
         return hashlib.md5(repr(parts).encode()).hexdigest()
 
@@ -3739,6 +3755,9 @@ class AppController(QObject):
         self.sharp_viewer.load_task = fg_task
         self.preview_load_state.set_foreground_sig(self._prefetch_gen, _task_decode_sig(fg_task))
         self.preview_load_requested.emit(fg_task)
+        process = self.state.config.process
+        if auto_wb_sets_white(process) and not process.is_local_initialized:
+            warm_white_model()
 
     def _foreground_task(
         self, file_path: str, dip: Optional[tuple], full_resolution: bool, splash: bool, detect_mode: bool = False
@@ -5803,6 +5822,10 @@ class AppController(QObject):
         if geometry.autocrop_orient and not (geometry.crop_from_auto and orients_on_arm(geometry) and orient_model_available()):
             # It turns nothing as it draws.
             config = replace(config, geometry=replace(geometry, autocrop_orient=False))
+        process = config.process
+        if process.auto_wb and not (process.is_local_initialized or (auto_wb_sets_white(process) and white_model_ready())):
+            default = DEFAULT_WORKSPACE_CONFIG.process
+            config = replace(config, process=replace(process, **{f: getattr(default, f) for f in AUTO_WB_FIELDS}))
         return thumbnail_fingerprint(
             config,
             workspace_color_space=self.state.workspace_color_space,
@@ -5954,6 +5977,8 @@ class AppController(QObject):
 
         if not frames:
             return
+        if any(auto_wb_sets_white(f.config.process) for f in frames):
+            warm_white_model()
 
         self._thumbnail_render_generation += 1
         self._thumbnail_render_running = True
@@ -7228,9 +7253,14 @@ class AppController(QObject):
         )
         self.config_updated.emit()
 
+    def _effective_meter_inputs_key(self, config: WorkspaceConfig) -> str:
+        if config.process.auto_wb and not white_model_ready():
+            config = replace(config, process=with_auto_wb(config.process, False))
+        return meter_inputs_key(config)
+
     def _baseline_inputs(self, asset: dict, config: WorkspaceConfig) -> tuple:
         """What the background check reads from a frame: render path, whether it waits for Auto Crop, meter inputs."""
-        return render_path(config.process), self._waits_for_auto_crop(asset, config=config), meter_inputs_key(config)
+        return render_path(config.process), self._waits_for_auto_crop(asset, config=config), self._effective_meter_inputs_key(config)
 
     def _schedule_baseline_after_edit(self) -> None:
         """Schedules the background check when an edit can have moved a frame it reads: the open or
@@ -7254,7 +7284,7 @@ class AppController(QObject):
             self._background_baseline_timer.start()
 
     def _meter_inputs(self, frames: List[dict]) -> Dict[str, str]:
-        return {f["hash"]: meter_inputs_key(self._config_for_batch_asset(f)) for f in frames}
+        return {f["hash"]: self._effective_meter_inputs_key(self._config_for_batch_asset(f)) for f in frames}
 
     @staticmethod
     def _inputs_changed(saved: dict, inputs: Dict[str, str]) -> bool:
@@ -7875,6 +7905,177 @@ class AppController(QObject):
         """Store a camera RAW's fade white on the active frame. It is a reading of this frame's
         decode, which no roll holds, so it locks no card."""
         self._edit_card("fade", "process", True, True, white)
+
+    def set_auto_wb(self, on: bool) -> None:
+        """The ML AWB switch on the open frame. On is the ML AWB Frame command, off keeps the color sliders."""
+        if not on:
+            self._edit_card("auto_wb", "process", True, True, {"auto_wb": False})
+            return
+        if self._auto_wb_can_run([self.state.config], lambda: self.set_auto_wb(True)):
+            self.run_auto_wb()
+        if not self.state.config.process.auto_wb:
+            self.config_updated.emit()  # the switch shows off again, for example until the model is here
+
+    def run_auto_wb(self) -> None:
+        """The ML AWB Frame command: the model reads the open frame now, also when ML AWB is on already."""
+        config = self.state.config
+        if not self.state.current_file_hash or config.process.process_mode != ProcessMode.C41:
+            return
+        if not self._auto_wb_can_run([config], self.run_auto_wb):
+            return
+        run_white_model_again()
+        self.apply_config(_with_fresh_auto_wb(config, self._film_contrast()), persist=True)
+        self.set_status(tr("ML AWB is on for {value}", value=count_of(1, "frame")), 4000)
+
+    def set_auto_wb_strength(self, strength: float, persist: bool = True) -> None:
+        unmeasured = invalidate_local_bounds(self.state.config.process)
+        self._edit_card("auto_wb", "process", persist, persist, {"auto_wb_strength": strength, **unmeasured})
+
+    def _film_contrast(self) -> Optional[tuple]:
+        return film_contrast(self.session.repo.measured_color_bounds())
+
+    def _auto_wb_can_run(self, configs: Iterable[WorkspaceConfig], then: Callable[[], Any]) -> bool:
+        """Whether ML AWB can turn on for any of *configs* now. Without the model it offers the download, then runs *then*."""
+        if not any(takes_auto_wb(config.process) for config in configs):
+            self.set_status(tr("ML AWB can't change this: Lock, a picked Dmax or the roll's average color is on"), 5000)
+            return False
+        if not white_model_ready():
+            self.white_model_needed.emit(then)
+            return False
+        return True
+
+    def selection_has_color_negative(self) -> bool:
+        """Whether ML AWB belongs in a menu for the selected frames, else the open one."""
+        current, open_mode = self.state.current_file_hash, self.state.config.process.process_mode
+        return any(
+            (open_mode if f["hash"] == current else self.session.opening_process_mode(f)) == ProcessMode.C41
+            for f in self._reanalyze_targets()
+        )
+
+    def selection_auto_wb(self) -> bool:
+        """Whether every frame that set_selection_auto_wb acts on has ML AWB on."""
+        targets = self._reanalyze_targets()
+        edits = self.session.repo.load_file_settings_many([f["hash"] for f in targets])
+        edits[self.state.current_file_hash or ""] = self.state.config
+        marks = ((edits.get(f["hash"]), f.get("auto_wb")) for f in targets)
+        return bool(targets) and all(edit.process.auto_wb if edit is not None else bool(mark and mark[0]) for edit, mark in marks)
+
+    def set_selection_auto_wb(self, on: bool) -> None:
+        """ML AWB on the selected frames, else the open one."""
+        if not self.session.selection_is_open_frame():
+            self.request_batch_auto_wb(on=on, assets=self._reanalyze_targets())
+        elif on:
+            self.run_auto_wb()
+        else:
+            self.set_auto_wb(False)
+
+    def request_batch_auto_wb(self, *, on: bool = True, assets: Optional[List[dict]] = None) -> bool:
+        """ML AWB off for *assets*, by default every loaded frame, or on: then the model reads every one of them
+        again when it next renders, also those that have it on already. True when it did something."""
+        frames = {f["hash"]: f for f in (self.state.uploaded_files if assets is None else assets) if f.get("hash")}
+        # A split scan's own edit prints nothing; its halves are balanced in Half Frame Mode.
+        configs = {h: self._config_for_batch_asset(f) for h, f in frames.items() if self.diptych_pair(f) is None}
+        if on and not self._auto_wb_can_run(configs.values(), lambda: self.request_batch_auto_wb(assets=assets)):
+            return False
+        usable = {h: config for h, config in configs.items() if takes_auto_wb(config.process)}
+        changes = [h for h, config in usable.items() if on or config.process.auto_wb]
+        if not changes:
+            self.set_status(tr("ML AWB is already off"), 3000)
+            return False
+        mark = (on, self._film_contrast() if on else None)
+        if on:
+            run_white_model_again()
+        with self.session.recording_batch(tr("ML AWB")) as batch:
+            before = self._write_auto_wb(dict.fromkeys(changes, mark), fresh=on)
+            if before:
+                batch.roll_undo = lambda: self._undo_auto_wb_marks(before)
+        value, kept = count_of(len(usable), "frame"), len(configs) - len(usable)
+        if not on:
+            text = tr("ML AWB is off for {value}", value=value)
+        elif kept:
+            text = tr("ML AWB is on for {value}; {kept} stay as they are", value=value, kept=kept)
+        else:
+            text = tr("ML AWB is on for {value}", value=value)
+        self.set_status(text, 4000)
+        return True
+
+    def _write_auto_wb(self, wanted: Dict[str, tuple], fresh: bool = False) -> Dict[str, Optional[tuple]]:
+        """Write {hash of a loaded frame: (on, film contrast)}, *fresh* with the color sliders at neutral. A frame with
+        no saved edit gets a mark, not an edit, so it still follows the defaults and its first load still checks its
+        film. Returns the marks those had before."""
+        repo, current = self.session.repo, self.state.current_file_hash
+        frames = {f["hash"]: f for f in self.state.uploaded_files if f.get("hash") in wanted}
+        configs = {h: self._config_for_batch_asset(f) for h, f in frames.items()}  # first: this can bring in a sidecar's edit
+        saved = repo.saved_hashes(list(frames))
+        if fresh:  # a color carried over from another photo is no edit yet, and only an edit takes it off
+            saved |= {h for h, c in configs.items() if any((c.exposure.wb_cyan, c.exposure.wb_magenta, c.exposure.wb_yellow))}
+        before = {h: f.get("auto_wb") for h, f in frames.items() if h != current and h not in saved}
+        self.session.store_auto_wb({h: wanted[h] for h in before})
+        for h, config in configs.items():
+            if h in before:
+                continue
+            updated = (
+                _with_fresh_auto_wb(config, wanted[h][1]) if fresh else replace(config, process=with_auto_wb(config.process, *wanted[h]))
+            )
+            if h == current:
+                self.session.update_config(updated, persist=True)
+                self.request_render()
+                continue
+            if updated == config:
+                continue
+            self.session.push_external_history(h, config, updated)
+            repo.save_file_settings(h, updated, file_path=frames[h]["path"])
+        offscreen = [h for h in frames if h != current]
+        if offscreen:
+            self.session.frames_edited_offscreen.emit(offscreen)
+        return before
+
+    def _undo_auto_wb_marks(self, before: Dict[str, Optional[tuple]]) -> int:
+        """Undo on the frames that had no saved edit. One opened since has an edit now, so that goes back too."""
+        self._write_auto_wb({h: mark or (False, None) for h, mark in before.items()})
+        self.session.store_auto_wb(before)
+        return len(before)
+
+    def white_model_arrived(self) -> None:
+        """The ML AWB model is now on disk: flag metered fallback thumbnails stale and refresh the open frame."""
+        if files := list(self.state.uploaded_files):
+            self._seed_stale_thumbnails(files, restart=True)
+        if self.state.active_roll_id and self.state.auto_roll_average:
+            self._background_baseline_timer.start()
+        process = self.state.config.process
+        if self.state.current_file_hash and process.auto_wb:
+            self.config_updated.emit()
+            if auto_wb_sets_white(process) and not process.is_local_initialized and self._expected_render_key != self._render_memo_key():
+                self.request_render()
+
+    def white_balance_new_frames(self) -> None:
+        """With ML AWB New Photos on, turn it on for each loaded frame with no saved edit that has never
+        had this done. That is no edit, so the frame still follows the defaults. Without the model the frames wait."""
+        if not self.state.auto_wb_new:
+            return
+        repo = self.session.repo
+        loaded = [f["hash"] for f in self.state.uploaded_files if f.get("hash")]
+        known = repo.saved_hashes(loaded) | ({self.state.current_file_hash} if self.state.is_dirty else set())
+        marked = repo.load_auto_wb_marks([rolls.unforked_hash(h) for h in loaded])
+        new = [h for h in loaded if h not in known and rolls.unforked_hash(h) not in marked]
+        if not new:
+            return
+        if not white_model_ready():
+            self.white_model_needed.emit(None)
+            return
+        mark = (True, self._film_contrast())
+        self.session.store_auto_wb(dict.fromkeys(new, mark))
+        current, new_set = self.state.current_file_hash, set(new)
+        self.session.refresh_average_marks(new_set)
+        if offscreen := [f for f in self.state.uploaded_files if f.get("hash") in new_set and f.get("hash") != current]:
+            self._seed_stale_thumbnails(offscreen)
+        if self.state.active_roll_id and self.state.auto_roll_average:
+            self._background_baseline_timer.start()
+        if current in new_set:  # still loading: its first render would save it without
+            config = self.state.config
+            self.state.config = replace(config, process=with_auto_wb(config.process, *mark))
+            self.config_updated.emit()
+            self.request_render()
 
     def set_orient_after_crop(self, on: bool) -> None:
         if on and not orient_model_available():
@@ -8601,6 +8802,7 @@ class AppController(QObject):
     def _queue_first_look(self) -> None:
         """A new composite or an unsplit scan bypasses asset discovery, which would queue its first look."""
         self._note_unseen_frames()
+        self.white_balance_new_frames()
         self._background_baseline_timer.start()
 
     def _on_stitch_cancelled(self) -> None:
@@ -11051,6 +11253,9 @@ class AppController(QObject):
                 geometry, rect = match_orientation(params.geometry, params.process.analysis_rect, stands)
                 params = replace(params, geometry=geometry, process=replace(params.process, analysis_rect=rect))
             params = replace(params, geometry=replace(params.geometry, rotated_by_hand=False))
+            if fresh.process.auto_wb or params.process.auto_wb:  # its own light, not the open one's
+                process = with_auto_wb(params.process, fresh.process.auto_wb, fresh.process.auto_wb_contrast)
+                params = replace(params, process=process)
         params = self._with_sibling_crosstalk(params, f)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(params, f), f), f)
 
@@ -12497,7 +12702,8 @@ class AppController(QObject):
         bounds = metrics.get("log_bounds_base") or metrics.get("log_bounds")
         changes = self._measured_fade_white(metrics)
         changes.update(self._measured_fade_crossover(metrics, replace(proc, **changes)))
-        if bounds and not (proc.use_luma_average and proc.use_color_average):
+        waiting_for_white_model = auto_wb_sets_white(proc) and not proc.is_local_initialized and not white_model_ready()
+        if bounds and not (proc.use_luma_average and proc.use_color_average) and not waiting_for_white_model:
             if not proc.lock_bounds and (bounds.floors != proc.local_floors or bounds.ceils != proc.local_ceils):
                 changes["local_floors"] = bounds.floors
                 changes["local_ceils"] = bounds.ceils

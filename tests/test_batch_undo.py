@@ -420,3 +420,56 @@ def test_reset_roll_drops_the_rolls_values_and_frame_edits_and_undo_puts_them_ba
         assert session.config_for_asset(session.state.uploaded_files[2]).process.fade_ratio_g == 0.9
     finally:
         _stop(controller)
+
+
+_OLD = {"local_floors": (0.1, 0.1, 0.1), "local_ceils": (0.8, 0.8, 0.8)}
+_NEW = {"local_floors": (0.2, 0.2, 0.2), "local_ceils": (0.9, 0.9, 0.9)}
+
+
+def _batch_that_measures_again(session, repo, later=lambda c: c):
+    """A batch turns ML AWB on for h2, which clears its measured points; then h2 is opened and measured."""
+    before = repo.load_file_settings("h2")
+    before = replace(before, process=replace(before.process, **_OLD))
+    repo.save_file_settings("h2", before, file_path="/r/h2.tif")
+    cleared = {"local_floors": (0.0, 0.0, 0.0), "local_ceils": (0.0, 0.0, 0.0)}
+    with session.recording_batch("Batch"):
+        after = replace(before, process=replace(before.process, auto_wb=True, **cleared))
+        session.push_external_history("h2", before, after)
+        repo.save_file_settings("h2", after, file_path="/r/h2.tif")
+    changed = later(after)
+    repo.save_file_settings("h2", replace(changed, process=replace(changed.process, **_NEW)), file_path="/r/h2.tif")
+
+
+def test_points_measured_after_the_batch_are_no_later_change(tmp_path):
+    session, repo = _session(tmp_path)
+    _batch_that_measures_again(session, repo)
+
+    assert session.undo_last_batch() == (1, 0)
+
+    process = repo.load_file_settings("h2").process
+    assert not process.auto_wb and process.local_floors == _OLD["local_floors"] and process.local_ceils == _OLD["local_ceils"]
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        lambda c: replace(c, process=replace(c.process, analysis_buffer=0.2)),
+        lambda c: replace(c, geometry=replace(c.geometry, crop_rect=(0.1, 0.1, 0.9, 0.9))),
+    ],
+)
+def test_undo_measures_again_when_the_old_points_no_longer_fit(tmp_path, later):
+    session, repo = _session(tmp_path)
+    _batch_that_measures_again(session, repo, later)
+
+    assert session.undo_last_batch() == (1, 0)
+
+    process = repo.load_file_settings("h2").process
+    assert not process.auto_wb and not process.is_local_initialized
+
+
+def test_undo_keeps_points_locked_after_the_batch(tmp_path):
+    session, repo = _session(tmp_path)
+    _batch_that_measures_again(session, repo, lambda c: replace(c, process=replace(c.process, lock_bounds=True)))
+
+    assert session.undo_last_batch() == (1, 1)
+    assert repo.load_file_settings("h2").process.local_floors == _NEW["local_floors"]

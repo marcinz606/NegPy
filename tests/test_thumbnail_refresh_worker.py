@@ -14,8 +14,10 @@ from negpy.desktop.workers.render import (
 )
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.lens.models import LensCorrections
+from negpy.features.process.models import DemosaicMode
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.stitch.models import StitchConfig
+from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 
 
 @pytest.fixture(autouse=True)
@@ -528,6 +530,24 @@ def test_room_for_another_frame_needs_known_ram_above_the_reserve(monkeypatch) -
     assert render_workers._room_for_another_frame(frame)
     stitch = replace(WorkspaceConfig(), stitch=StitchConfig(stitch_enabled=True, stitch_paths=("/a.dng", "/b.dng")))
     assert not render_workers._room_for_another_frame(_input("pano", stitch))
+
+
+def test_an_auto_decode_of_a_camera_raw_counts_the_half_size_it_bins_to(monkeypatch) -> None:
+    """A 61 MP raw counted as 3.9 GB, so a roll's strip pictures were drawn one or two together."""
+    big = PreviewMemoryEstimate(cached_bytes=100, temporary_bytes=4 * 1024**3, source_dimensions=(9568, 6376))
+    monkeypatch.setattr(render_workers.loader_factory, "estimate_linear_preview_prefetch_memory", lambda *_args: big)
+    config = WorkspaceConfig()
+    slow = replace(config, process=replace(config.process, demosaic_preview=DemosaicMode.AHD))
+
+    def counted(name: str, conf: WorkspaceConfig) -> int:
+        frame = _input("a", conf)
+        frame.file_info["path"] = name
+        return render_workers._frame_working_bytes(frame)
+
+    assert counted("/r/a.arw", config) == 9568 * 6376 * 7 + 100
+    full = big.temporary_bytes + 100
+    assert counted("/r/a.arw", slow) == full, "a chosen demosaic decodes every pixel"
+    assert counted("/r/a.dng", config) == counted("/r/a.tif", config) == full
 
 
 def test_thumbnail_render_accounts_for_in_flight_bytes_and_composites(qapp, monkeypatch) -> None:

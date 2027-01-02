@@ -1,3 +1,4 @@
+import itertools
 import unittest
 from unittest.mock import MagicMock, call, patch
 
@@ -31,7 +32,7 @@ class TestPreferencesDialog(unittest.TestCase):
             "Canvas & Film Strip": (dlg.canvas_combo, dlg.strip_scrollbar_box, dlg.sticky_zoom_box),
             "Frames & Edits": (dlg.sticky_settings_box, dlg.auto_thumbnails_box),
             "Performance": (dlg.gpu_box, dlg.low_vram_tiling_box, *dlg._spins.values()),
-            "ML Models": (dlg.semantic_box, dlg.auto_orient_box, dlg.orient_model_combo),
+            "ML Models": (dlg.semantic_box, dlg.auto_orient_box, dlg.auto_wb_box, dlg.orient_model_combo),
         }.items():
             for control in controls:
                 self.assertTrue(cards[title].isAncestorOf(control), title)
@@ -188,16 +189,21 @@ class TestPreferencesDialog(unittest.TestCase):
         dlg.session.set_semantic_search_enabled.assert_not_called()
 
     def test_each_model_feature_has_its_download_note_right_below_until_the_model_is_here(self):
-        for clip_ready, orient_ready in ((False, False), (True, False), (False, True), (True, True)):
+        for clip_ready, orient_ready, white_ready in itertools.product((False, True), repeat=3):
             with (
-                self.subTest(clip=clip_ready, orient=orient_ready),
+                self.subTest(clip=clip_ready, orient=orient_ready, white=white_ready),
                 patch(f"{_MODULE}.semantic_model.clip_model_ready", return_value=clip_ready),
                 patch(f"{_MODULE}.orient_model_available", return_value=orient_ready),
+                patch(f"{_MODULE}.white_model.white_model_ready", return_value=white_ready),
             ):
                 dlg = _dlg()
                 grid = dlg.semantic_box.parentWidget().layout()
                 self.assertIs(dlg.auto_orient_box.parentWidget().layout(), grid)
-                for box, ready, size in ((dlg.semantic_box, clip_ready, "150 MB"), (dlg.auto_orient_box, orient_ready, "43 MB")):
+                for box, ready, size in (
+                    (dlg.semantic_box, clip_ready, "150 MB"),
+                    (dlg.auto_orient_box, orient_ready, "43 MB"),
+                    (dlg.auto_wb_box, white_ready, "579 MB"),
+                ):
                     row, column, _, _ = grid.getItemPosition(grid.indexOf(box))
                     below = grid.itemAtPosition(row + 1, column).widget()
                     self.assertEqual(below.isHidden(), ready)
@@ -222,6 +228,27 @@ class TestPreferencesDialog(unittest.TestCase):
                 self.assertEqual(dialog_cls.called, not ready)
                 self.assertEqual(dlg.auto_orient_box.isChecked(), on)
                 self.assertEqual(controller.session.set_auto_orient_new.call_args_list[-1:], [call(True)] if on else [call(False)])
+
+    def test_auto_white_balance_asks_for_its_model_and_stays_off_without_it(self):
+        for ready, answer, on in (
+            (True, None, True),
+            (False, QDialog.DialogCode.Accepted, True),
+            (False, QDialog.DialogCode.Rejected, False),
+        ):
+            controller = FakeController(FakeRepo())
+            controller.session.state.auto_wb_new = False
+            with (
+                self.subTest(ready=ready, answer=answer),
+                patch(f"{_MODULE}.white_model.white_model_ready", return_value=ready),
+                patch(f"{_MODULE}.WhiteDownloadDialog") as dialog_cls,
+            ):
+                dialog_cls.return_value.exec.return_value = answer
+                dlg = PreferencesDialog(controller, None)
+                dlg.auto_wb_box.setChecked(True)
+                self.assertEqual(dialog_cls.called, not ready)
+                self.assertEqual(dlg.auto_wb_box.isChecked(), on)
+                self.assertEqual(controller.session.set_auto_wb_new.call_args_list[-1:], [call(True)] if on else [call(False)])
+                self.assertEqual(dlg._white_hint.isHidden(), on)
 
     def test_the_auto_orient_model_combo_opens_on_the_model_in_use(self):
         for name in ("full", "lite"):

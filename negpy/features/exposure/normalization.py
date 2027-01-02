@@ -11,6 +11,7 @@ from negpy.kernel.image.logic import apply_geometry_orientation, percentile_from
 from negpy.kernel.image.validation import ensure_image
 
 if TYPE_CHECKING:
+    from negpy.features.exposure.auto_wb import AutoWb
     from negpy.features.geometry.models import GeometryConfig
     from negpy.features.process.models import ProcessConfig
 
@@ -763,6 +764,26 @@ def _same_pixel_color_floor_refs(
     return None if refs is None else (refs[0], refs[1], refs[2])
 
 
+def _widen_to_luma(floors: list, ceils: list, c_floors: list, c_ceils: list) -> tuple[list, list]:
+    """The color refs widened to the luma window, as (floors, ceils)."""
+    spans = [c_floors[ch] - c_ceils[ch] for ch in range(3)]
+    total = sum(spans)
+    if all(s * total > 0 for s in spans):
+        # The luma window reaches past the color refs by one shared fraction of each channel's own
+        # span: a reach in log units tints a film whose channels differ in density range. A ratio
+        # of sums, not a mean of per-channel ratios, so a near-flat channel cannot inflate it.
+        reach_f = sum(floors[ch] - c_floors[ch] for ch in range(3)) / total
+        reach_c = sum(ceils[ch] - c_ceils[ch] for ch in range(3)) / total
+        floors = [c_floors[ch] + reach_f * spans[ch] for ch in range(3)]
+        ceils = [c_ceils[ch] + reach_c * spans[ch] for ch in range(3)]
+    else:
+        mean_lf, mean_lc = sum(floors) / 3.0, sum(ceils) / 3.0
+        mean_cf, mean_cc = sum(c_floors) / 3.0, sum(c_ceils) / 3.0
+        floors = [mean_lf + (c_floors[ch] - mean_cf) for ch in range(3)]
+        ceils = [mean_lc + (c_ceils[ch] - mean_cc) for ch in range(3)]
+    return floors, ceils
+
+
 def analyze_log_exposure_bounds(
     image: ImageBuffer,
     roi: Optional[tuple[int, int, int, int]] = None,
@@ -770,6 +791,7 @@ def analyze_log_exposure_bounds(
     percentile_clip: float = 0.0,
     color_clip: float = 0.0,
     unmix: Optional[np.ndarray] = None,
+    auto_wb: Optional["AutoWb"] = None,
 ) -> LogNegativeBounds:
     """
     Performs full analysis pass on a linear image to find density floors/ceils.
@@ -791,7 +813,7 @@ def analyze_log_exposure_bounds(
     """
     img_log = to_log_density(image)
     img_log = unmix_log_image(img_log, unmix)
-    return analyze_log_exposure_bounds_from_log(img_log, roi, analysis_buffer, percentile_clip, color_clip)
+    return analyze_log_exposure_bounds_from_log(img_log, roi, analysis_buffer, percentile_clip, color_clip, auto_wb=auto_wb)
 
 
 def analyze_log_exposure_bounds_from_log(
@@ -801,12 +823,13 @@ def analyze_log_exposure_bounds_from_log(
     percentile_clip: float = 0.0,
     color_clip: float = 0.0,
     sorted_grid: Optional[np.ndarray] = None,
+    auto_wb: Optional["AutoWb"] = None,
 ) -> LogNegativeBounds:
     """Log-image core of analyze_log_exposure_bounds (skips the log10).
 
     ``sorted_grid`` is `sorted_channel_grid(img_log)` from a caller that already holds it;
     it stands in for both percentile passes, so it is only valid when no ROI or analysis
-    buffer is left to apply here.
+    buffer is left to apply here. ``auto_wb`` moves the dense end's color to the scene's light.
     """
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
@@ -835,22 +858,20 @@ def analyze_log_exposure_bounds_from_log(
         sp = _same_pixel_color_floor_refs(img_log, floors, ceils, (c_ceils[0], c_ceils[1], c_ceils[2]), color_clip)
         if sp is not None:
             c_floors = [sp[0], sp[1], sp[2]]
-    spans = [c_floors[ch] - c_ceils[ch] for ch in range(3)]
-    total = sum(spans)
-    if all(s * total > 0 for s in spans):
-        # The luma window reaches past the color refs by one shared fraction of each channel's own
-        # span: a reach in log units tints a film whose channels differ in density range. A ratio
-        # of sums, not a mean of per-channel ratios, so a near-flat channel cannot inflate it.
-        reach_f = sum(floors[ch] - c_floors[ch] for ch in range(3)) / total
-        reach_c = sum(ceils[ch] - c_ceils[ch] for ch in range(3)) / total
-        floors = [c_floors[ch] + reach_f * spans[ch] for ch in range(3)]
-        ceils = [c_ceils[ch] + reach_c * spans[ch] for ch in range(3)]
-    else:
-        mean_lf, mean_lc = sum(floors) / 3.0, sum(ceils) / 3.0
-        mean_cf, mean_cc = sum(c_floors) / 3.0, sum(c_ceils) / 3.0
-        floors = [mean_lf + (c_floors[ch] - mean_cf) for ch in range(3)]
-        ceils = [mean_lc + (c_ceils[ch] - mean_cc) for ch in range(3)]
+    window = _widen_to_luma(floors, ceils, c_floors, c_ceils)
+    if auto_wb is not None:
+        from negpy.features.exposure.auto_wb import auto_wb_color_floors
 
+        neutral_color = float(EXPOSURE_CONSTANTS["base_color_clip"])
+        if percentile_clip == 0.0 and color_clip == neutral_color:
+            neutral = window
+        else:
+            plain = analyze_log_exposure_bounds_from_log(img_log, None, 0.0, 0.0, neutral_color, sorted_grid)
+            neutral = (plain.floors, plain.ceils)
+        refs = auto_wb_color_floors(auto_wb, img_log, neutral, *window, c_floors, c_ceils)
+        if refs is not None:
+            window = _widen_to_luma(floors, ceils, refs, c_ceils)
+    floors, ceils = window
     return LogNegativeBounds(
         (floors[0], floors[1], floors[2]),
         (ceils[0], ceils[1], ceils[2]),

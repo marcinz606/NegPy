@@ -16,6 +16,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 from negpy.desktop.converters import ImageConverter
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure.auto_wb import auto_wb_for
 from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.analysis import (
     color_histogram,
@@ -70,7 +71,8 @@ from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
 from negpy.kernel.system import timing
 from negpy.services.rendering.display_reader import DisplayReader
-from negpy.services.rendering.preview_manager import estimate_rgb_triplet_preview_memory
+from negpy.services.rendering.preview_manager import auto_decode_temporary_bytes, estimate_rgb_triplet_preview_memory
+from negpy.services.assets.white_model import light_reader
 from negpy.services.rendering.image_processor import ImageProcessor, preview_takes_unmix, read_source_base
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 from negpy.services.view.coordinate_mapping import CoordinateMapping
@@ -2548,7 +2550,11 @@ def _frame_working_bytes(frame: ThumbnailRenderInput) -> Optional[int]:
             demosaic=config.process.demosaic_preview,
         )
         return est.cached_bytes + est.temporary_bytes
-    estimate = loader_factory.estimate_linear_preview_prefetch_memory(frame.file_info["path"], APP_CONFIG.preview_render_size)
+    path = frame.file_info["path"]
+    estimate = loader_factory.estimate_linear_preview_prefetch_memory(path, APP_CONFIG.preview_render_size)
+    # A DNG may hold demosaiced pixels, which a raw decode cannot bin.
+    if config.process.demosaic_preview == DemosaicMode.AUTO and not path.lower().endswith(".dng"):
+        return auto_decode_temporary_bytes(path, estimate) + estimate.cached_bytes
     return estimate.temporary_bytes + estimate.cached_bytes
 
 
@@ -2901,6 +2907,7 @@ class NormalizationWorker(QObject):
                         percentile_clip=luma_range_clip,
                         color_clip=color_range_clip,
                         unmix=unmix,
+                        auto_wb=auto_wb_for(params.process, unmix, light_reader()),
                     )
                     axis = None
                     if process_mode == ProcessMode.C41:

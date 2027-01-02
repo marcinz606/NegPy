@@ -2673,6 +2673,14 @@ class FileBrowser(QWidget):
             else label_with_shortcut(tr("Auto Orient"), "auto_orient")
         )
         menu.addAction(orient_label).triggered.connect(self.controller.auto_orient_selection)
+        white_label = (
+            tr("ML AWB {value}", value=count_of(n, "frame").title()) if on_selection else label_with_shortcut(tr("ML AWB"), "auto_wb_frame")
+        )
+        if self.controller.selection_has_color_negative():
+            act_white = menu.addAction(white_label)
+            act_white.setCheckable(True)
+            act_white.setChecked(self.controller.selection_auto_wb())
+            act_white.triggered.connect(self.controller.set_selection_auto_wb)
         if state.active_roll_id:
             menu.addAction(tr("Use Average")).triggered.connect(lambda: self.controller.set_selection_average(True))
             menu.addAction(tr("Use Own Measurement")).triggered.connect(lambda: self.controller.set_selection_average(False))

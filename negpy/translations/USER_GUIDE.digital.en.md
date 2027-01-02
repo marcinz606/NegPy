@@ -98,11 +98,12 @@ How light or dark the print is, and how much contrast it has.
     *   **Local Tone Mapping** (Darkroom: Contrast Mask): opens up large dark areas and holds back large bright ones, and keeps fine detail. Fujifilm Frontier scanners get a similar effect with HyperTone. Areas far from mid-gray change most, so a low-contrast frame changes little.
 *   **Global / R / G / B**: R, G or B applies the contrasts and the points to one color only, for a cast that differs between shadows and highlights.
 
-<!-- panel:color src:cab0204d -->
+<!-- panel:color src:f8b78bcc -->
 ## 5.2 Color: white balance and color casts
 
 This card (Darkroom: Filtration) corrects the color of the print, as the color filters of a darkroom enlarger do. **Global / Shadows / Highlights** applies the color controls to the whole picture, or mostly to its dark or bright parts.
 
+*   **ML AWB** (color negative): auto white balance. A downloaded model reads the color of the light and corrects it, for example under a hazy sky. **Strength** sets how far. The other controls work on top of it. To switch it on several photos, right-click them in the Film Strip. Turning it on sets **Temperature** and the other colors to neutral, as the **ML AWB Frame** and **ML AWB Roll** commands do. Those run it again each time.
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
 *   **Temperature**: makes the picture warmer or cooler.
 *   **Red/Cyan**, **Green/Magenta**, **Blue/Yellow** (Darkroom: Cyan, Magenta, Yellow): shift the color toward the one or the other.
@@ -168,7 +169,7 @@ How the print is presented. The other sliders of each effect show once its first
 *   **Filed Carrier**: **Width** draws a rough black frame around the picture, as a darkroom negative carrier that was filed wider does. **Roughness**, **Flare** (a gray glow outside the frame) and **Corners** shape it.
 *   **Border**: **Width** puts a mat around the print. **Bottom Weight** makes the bottom wider, as on a framing mat. **Color**: **Paper White** matches the paper, **Custom** uses a color you pick.
 
-<!-- panel:film src:5697c73c -->
+<!-- panel:film src:a811de4d -->
 ## 10.1 Setup
 
 What the film is and how you scanned it. These choices decide which cards and controls show.
@@ -176,13 +177,14 @@ What the film is and how you scanned it. These choices decide which cards and co
 *   **Color / B&W / Slide**: color negative (C-41), a black-and-white print, or slide (E-6 and similar). B&W prints any negative in black and white. On a color negative, the Color card then gives a contrast Filter.
 *   **Positive** (Slide only): for a file that is already a positive, such as a scanned print or another app's export. NegPy then skips inversion and metering. A Slide of a scanned or finished file (TIFF, JPEG, JXL, scanner DNG, Pakon, Noritsu, Coolscan, Flextight), or an HDR merge or stitch of them, starts Positive. For a faded scan, use the Fade Restoration card.
 *   **B&W Slide** (Slide only): renders the slide in black and white, for B&W reversal film such as Scala. A color slide then gets the Filter.
-*   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries. Pick Linear or 2.2 to match the scanner software.
+*   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries.
 *   **Scanned With** (fold): how you scanned this frame.
 *   **Camera / Film Scanner**: what you scanned this frame with, read from the file until you pick one. A pick also sets the Scan tab's scanner. With no frame open, it sets the next scan.
 *   **White Light / Narrowband Light** (not for a B&W negative): the light behind the negative, such as a lightbox (white) or a Scanlight (narrowband). A pick also applies to new files.
 *   **White Balance** (camera): **Camera WB** uses the camera's white balance. **Linear RAW** decodes neutral, for narrowband light. Camera and Light set it.
 *   **Use on Whole Roll**: gives the whole roll this frame's choices.
 *   **Auto Orient Roll**: turns every frame upright (§4.2).
+*   **ML AWB Roll**: balances every color negative (§5.2).
 
 Each frame keeps its own choices, so a roll can mix camera and film scanner frames. A pick changes the selected frames and keeps a print stock you picked.
 

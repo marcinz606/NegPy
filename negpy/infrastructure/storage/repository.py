@@ -8,12 +8,15 @@ from typing import Any, Callable, List, Optional
 import numpy as np
 from negpy.domain.models import ExportPreset, WorkspaceConfig
 from negpy.domain.interfaces import IRepository
+from negpy.features.process.models import ProcessMode
 from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
 
 # Parsed edits kept in memory. One with thousands of retouch points takes over a megabyte, so it is read again instead.
 _KEPT_EDITS, _KEPT_EDIT_CHARS = 512, 32_768
+# What Clear Saved Edits empties.
+_EDIT_TABLES = ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups", "upright_turns", "auto_wb_marks"]
 
 
 class StorageRepository(IRepository):
@@ -157,6 +160,16 @@ class StorageRepository(IRepository):
                 )
             """)
 
+            # ML AWB on a photo with no saved edit: on or off, and the film contrast it goes by
+            # (JSON, NULL for the default one). A row also says the photo was looked at.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS auto_wb_marks (
+                    file_hash TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL,
+                    contrast TEXT
+                )
+            """)
+
             # One CLIP vector per frame, for "search by meaning" (semantic_model.py).
             # model_version keys it to the model it was computed with, so swapping
             # models leaves old vectors unread instead of scored against a new one.
@@ -274,6 +287,28 @@ class StorageRepository(IRepository):
                 )
                 out.update((str(h), None if r is None else int(r)) for h, r in cursor.fetchall())
         return out
+
+    def save_auto_wb_marks(self, marks: dict[str, tuple[bool, Optional[tuple]]]) -> None:
+        """Store {file_hash: (ML AWB on, film contrast)}."""
+        rows = [(h, int(on), None if contrast is None else json.dumps(contrast)) for h, (on, contrast) in marks.items()]
+        with self._connect(self.edits_db_path) as conn:
+            conn.executemany("INSERT OR REPLACE INTO auto_wb_marks (file_hash, enabled, contrast) VALUES (?, ?, ?)", rows)
+
+    def load_auto_wb_marks(self, file_hashes: list[str]) -> dict[str, tuple[bool, Optional[tuple]]]:
+        """{file_hash: (ML AWB on, film contrast)} for those of *file_hashes* that have a mark."""
+        out: dict[str, tuple[bool, Optional[tuple]]] = {}
+        keys = list(dict.fromkeys(file_hashes))
+        with self._connect(self.edits_db_path) as conn:
+            for i in range(0, len(keys), 500):
+                chunk = keys[i : i + 500]
+                query = f"SELECT file_hash, enabled, contrast FROM auto_wb_marks WHERE file_hash IN ({','.join('?' * len(chunk))})"
+                for file_hash, on, contrast in conn.execute(query, chunk):
+                    out[str(file_hash)] = bool(on), None if contrast is None else tuple(json.loads(contrast))
+        return out
+
+    def delete_auto_wb_marks(self, file_hashes: list[str]) -> None:
+        with self._connect(self.edits_db_path) as conn:
+            conn.executemany("DELETE FROM auto_wb_marks WHERE file_hash = ?", [(h,) for h in file_hashes])
 
     def take_edit_writes(self) -> set[str]:
         """Hashes whose edit was written since the last call, "*" when every edit may have changed."""
@@ -419,6 +454,25 @@ class StorageRepository(IRepository):
                 out[str(file_path)] = WorkspaceConfig.from_flat_dict(json.loads(settings_json))
         return out
 
+    def measured_color_bounds(self) -> list[tuple[tuple, tuple]]:
+        """(floors, ceils) each saved color negative measured on its own with the film's own dyes and the
+        meter's own white, so neither Crosstalk nor ML AWB is read back as film contrast."""
+        query = """
+            SELECT json_extract(settings_json, '$.local_floors'), json_extract(settings_json, '$.local_ceils')
+            FROM file_settings
+            WHERE json_extract(settings_json, '$.process_mode') = ?
+              AND COALESCE(json_extract(settings_json, '$.crosstalk_strength'), 0) = 0
+              AND COALESCE(json_extract(settings_json, '$.auto_wb'), 0) = 0
+              AND json_extract(settings_json, '$.local_floors') IS NOT NULL
+        """
+        out = []
+        with self._connect(self.edits_db_path) as conn:
+            for floors, ceils in conn.execute(query, (ProcessMode.C41.value,)):
+                pair = tuple(json.loads(floors)), tuple(json.loads(ceils or "[]"))
+                if len(pair[0]) == len(pair[1]) == 3 and any(pair[0]):
+                    out.append(pair)
+        return out
+
     def file_hashes_for_path(self, file_path: str) -> list[str]:
         """Every hash an edit or a mark is saved under for *file_path*, suffixed ones included."""
         with self._connect(self.edits_db_path) as conn:
@@ -471,6 +525,7 @@ class StorageRepository(IRepository):
             conn.execute("UPDATE OR REPLACE file_marks SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE scan_setups SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE upright_turns SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
+            conn.execute("UPDATE OR REPLACE auto_wb_marks SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
 
     def copy_file_edits(
         self,
@@ -527,6 +582,11 @@ class StorageRepository(IRepository):
             )
             conn.execute(
                 "INSERT OR IGNORE INTO upright_turns (file_hash, rotation) SELECT ?, rotation FROM upright_turns WHERE file_hash = ?",
+                (new_hash, old_hash),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO auto_wb_marks (file_hash, enabled, contrast) "
+                "SELECT ?, enabled, contrast FROM auto_wb_marks WHERE file_hash = ?",
                 (new_hash, old_hash),
             )
         return True
@@ -815,11 +875,11 @@ class StorageRepository(IRepository):
 
     def clear_saved_edits(self) -> None:
         """Drop per-image looks: saved edits, their undo history, work prints, keep/reject
-        marks, scan setups and found rotations. Rig calibration, export presets, and app preferences are
-        left intact — so a reloaded image starts from defaults without losing the
-        user's tooling. Flat-field profiles live in the file store
+        marks, scan setups, found rotations and ML AWB marks. Rig calibration, export
+        presets, and app preferences are left intact — so a reloaded image starts from defaults without
+        losing the user's tooling. Flat-field profiles live in the file store
         (APP_CONFIG.flatfield_dir), not here, so they are untouched too."""
-        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups", "upright_turns"])
+        self._wipe(self.edits_db_path, _EDIT_TABLES)
 
     def reset_everything(self) -> None:
         """Full clean slate: every table in both databases. Export presets, rig
@@ -828,6 +888,6 @@ class StorageRepository(IRepository):
         working against the emptied databases without re-init. File-store assets
         (flat-field profiles, sensor/crosstalk matrices) are on disk, not in these
         databases, so they survive — as with a fresh install."""
-        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups", "upright_turns"])
+        self._wipe(self.edits_db_path, _EDIT_TABLES)
         self._wipe(self.settings_db_path, ["global_settings"])
         self._global_json = None

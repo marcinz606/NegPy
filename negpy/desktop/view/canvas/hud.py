@@ -77,11 +77,16 @@ def frame_position(model, actual_idx: int) -> str:
     return f"{row + 1} / {total}" if total > 1 and row >= 0 else ""
 
 
-def frame_info(level: int, config: Any, filename: str, res: str, recipe: List[str], position: str = "", proof: str = "") -> Tuple[str, str]:
+def frame_info(
+    level: int, config: Any, filename: str, res: str, recipe: List[str], position: str = "", proof: str = "", auto_wb: bool = False
+) -> Tuple[str, str]:
     """Left and right strip text for an info level: the frame on the left, its print recipe on the right.
     The caller passes the brief recipe at Basic and the whole one at Full."""
     if level == INFO_OFF or not filename:
         return "", ""
+    if auto_wb:
+        # First, so a narrow strip cuts the recipe and not this.
+        recipe = [tr("ML AWB"), *recipe]
     if level == INFO_BASIC:
         return " · ".join(s for s in (position, filename, res) if s), " · ".join(recipe)
     meta = config.metadata

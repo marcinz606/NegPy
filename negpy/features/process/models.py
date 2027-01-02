@@ -213,6 +213,12 @@ class ProcessConfig:
     # the per-channel balance clip (orange-mask cast removal).
     luma_range_clip: float = 0.0
     color_range_clip: float = float(EXPOSURE_CONSTANTS["base_color_clip"])
+    # ML AWB (`exposure.auto_wb`), Color Negative only: the dense end's color follows the
+    # light a downloaded model reads from the picture. The contrast is red and blue density range against
+    # green, from the library's own negatives when the toggle turns on; None is DEFAULT_CONTRAST.
+    auto_wb: bool = False
+    auto_wb_strength: float = 1.0
+    auto_wb_contrast: Optional[tuple] = None
     # Roll-wide baseline applied independently per axis: luma (span) and color (cast).
     use_luma_average: bool = False
     use_color_average: bool = False
@@ -326,6 +332,8 @@ class ProcessConfig:
             object.__setattr__(self, "analysis_rect", tuple(self.analysis_rect))
         if self.meter_rect is not None:
             object.__setattr__(self, "meter_rect", tuple(self.meter_rect))
+        if self.auto_wb_contrast is not None:
+            object.__setattr__(self, "auto_wb_contrast", tuple(float(v) for v in self.auto_wb_contrast))
         if self.film_base is not None:
             object.__setattr__(self, "film_base", tuple(float(v) for v in self.film_base))
         for name in ("manual_dmin", "manual_dmax", "manual_dmin_at", "manual_dmax_at"):

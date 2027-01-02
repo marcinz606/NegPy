@@ -474,3 +474,11 @@ def test_an_error_of_several_lines_shows_on_one_line(qapp):
     hud.layout().activate()
     assert hud.message.text() == "Failed to load file: bad header at offset 12"
     assert not hud.message.is_elided()
+
+
+def test_auto_white_balance_leads_the_recipe():
+    from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
+
+    for level in (INFO_BASIC, INFO_FULL):
+        _, right = frame_info(level, _config(), "roll.nef", "", ["Grade ISO-R 2"], auto_wb=True)
+        assert right.startswith("ML AWB · Grade ISO-R 2")

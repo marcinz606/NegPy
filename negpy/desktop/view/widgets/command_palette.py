@@ -32,53 +32,63 @@ from negpy.desktop.view.widgets.floating import SHADOW, KeyCap, cut_to_box, pain
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, align_slider_columns, clone_slider
 from negpy.desktop.view.widgets.tab_header import TabHeader
+from negpy.features.process.models import ProcessMode
 
 # Another editor's word for a job, and the NegPy names that do it, closest first.
 SYNONYMS: dict[str, tuple[str, ...]] = {
     "对比度": ("ISO-R Grade", "Contrast Mask"),
     "亮度": ("Print Density",),
     "饱和度": ("Chroma", "Dye Separation"),
-    "白平衡": ("Filtration", "Temperature"),
+    "白平衡": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "自动白平衡": ("ML AWB Frame", "ML AWB Roll"),
     "透视": ("Tilt", "Swing"),
     "除尘": ("Retouch",),
     "コントラスト": ("ISO-R Grade", "Contrast Mask"),
     "明るさ": ("Print Density",),
     "彩度": ("Chroma", "Dye Separation"),
-    "ホワイトバランス": ("Filtration", "Temperature"),
+    "ホワイトバランス": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "自動ホワイトバランス": ("ML AWB Frame", "ML AWB Roll"),
     "パース": ("Tilt", "Swing"),
     "ほこり除去": ("Retouch",),
     "대비": ("ISO-R Grade", "Contrast Mask"),
     "밝기": ("Print Density",),
     "채도": ("Chroma", "Dye Separation"),
-    "화이트 밸런스": ("Filtration", "Temperature"),
+    "화이트 밸런스": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "자동 화이트 밸런스": ("ML AWB Frame", "ML AWB Roll"),
     "원근": ("Tilt", "Swing"),
     "먼지 제거": ("Retouch",),
     "kontrast": ("ISO-R Grade", "Contrast Mask"),
     "helligkeit": ("Print Density",),
     "sättigung": ("Chroma", "Dye Separation"),
-    "weißabgleich": ("Filtration", "Temperature"),
+    "weißabgleich": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "automatischer weißabgleich": ("ML AWB Frame", "ML AWB Roll"),
     "perspektive": ("Tilt", "Swing"),
     "staubentfernung": ("Retouch",),
     "độ tương phản": ("ISO-R Grade", "Contrast Mask"),
     "độ sáng": ("Print Density",),
     "độ bão hòa": ("Chroma", "Dye Separation"),
-    "cân bằng trắng": ("Filtration", "Temperature"),
+    "cân bằng trắng": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "cân bằng trắng tự động": ("ML AWB Frame", "ML AWB Roll"),
     "phối cảnh": ("Tilt", "Swing"),
     "xóa bụi": ("Retouch",),
     "lysstyrke": ("Print Density",),
     "metning": ("Chroma", "Dye Separation"),
-    "hvitbalanse": ("Filtration", "Temperature"),
+    "hvitbalanse": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "automatisk hvitbalanse": ("ML AWB Frame", "ML AWB Roll"),
     "perspektiv": ("Tilt", "Swing"),
     "støvfjerning": ("Retouch",),
     "luminosità": ("Print Density",),
     "saturazione": ("Chroma", "Dye Separation"),
-    "bilanciamento del bianco": ("Filtration", "Temperature"),
+    "bilanciamento del bianco": ("Filtration", "Temperature", "ML AWB Frame", "ML AWB Roll"),
+    "bilanciamento del bianco automatico": ("ML AWB Frame", "ML AWB Roll"),
     "prospettiva": ("Tilt", "Swing"),
     "polvere": ("Retouch",),
     "exposure": ("Print Density",),
     "brightness": ("Print Density",),
     "contrast": ("ISO-R Grade", "Contrast Mask"),
-    "white balance": ("Filtration", tr("Temperature")),
+    "white balance": ("Filtration", tr("Temperature"), "ML AWB Frame", "ML AWB Roll"),
+    "whitebalance": ("Filtration", tr("Temperature"), "ML AWB Frame", "ML AWB Roll"),
+    "auto white balance": ("ML AWB Frame", "ML AWB Roll"),
     "wb": ("Filtration", tr("Temperature")),
     "tint": ("Magenta",),
     "kelvin": (tr("Temperature"),),
@@ -109,6 +119,9 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "demosaic": ("Raw Decode",),
     "bloom": ("Glow",),
 }
+
+# Listed only while a color negative is open, as their buttons are.
+_COLOR_NEGATIVE_ACTIONS = {"auto_wb_frame", "batch_auto_wb"}
 
 _KIND_ORDER = {"slider": 0, "card": 1, "action": 2, "preset": 3}
 _MAX_ROWS = 30
@@ -233,6 +246,8 @@ def build_index(window) -> list[Entry]:
     nudges = {group.inc_action for group in SLIDER_GROUPS} | {group.dec_action for group in SLIDER_GROUPS}
     for action_id, spec in REGISTRY.items():
         if action_id in nudges or action_id == "command_palette" or window.shortcut_manager.action_for(action_id) is None:
+            continue
+        if action_id in _COLOR_NEGATIVE_ACTIONS and window.controller.state.config.process.process_mode != ProcessMode.C41:
             continue
         entries.append(make_entry("action", spec.description, display_key(key_for(action_id)), action_id))
     presets = window.controls_panel.presets_sidebar.preset_list

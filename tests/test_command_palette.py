@@ -8,6 +8,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QVBoxLayout, QWidget
 
 from conftest import FakeController, FakeRepo
+from negpy.desktop.view.shortcut_registry import REGISTRY
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.styles.templates import HEADER_BUTTON_SIZE, load_stylesheet
 from negpy.desktop.view.styles.theme import THEME
@@ -51,11 +52,24 @@ def test_a_partial_synonym_already_matches():
     assert _names(rank(entries, "white bal")) == ["Filtration"]
 
 
+@pytest.mark.parametrize("query", ["awb", "ml awb", "auto white balance", "auto white bal", "auto whitebalance", "auto wb"])
+def test_the_white_balance_model_is_found_by_its_usual_names(query):
+    entries = [make_entry("action", n, "", None) for n in ("Export Roll", "ML AWB Roll", "ML AWB Frame", "Toggle WB picker")]
+    assert _names(rank([*entries, make_entry("card", "Filtration", "Exposure", None)], query)) == ["ML AWB Frame", "ML AWB Roll"]
+
+
+def test_white_balance_finds_the_card_before_the_model():
+    entries = [make_entry("action", "ML AWB Frame", "", None), make_entry("card", "Filtration", "Exposure", None)]
+    for query in ("white balance", "whitebalance"):
+        assert _names(rank(entries, query)) == ["Filtration", "ML AWB Frame"]
+
+
 def test_every_synonym_names_a_real_control_or_card(qapp):
     panel = ControlsPanel(FakeController(FakeRepo()))
     sections = [v for v in vars(panel).values() if isinstance(v, CollapsibleSection)]
     names = {s.title_label.text() for s in sections}
     names |= {slider.label.text() for s in sections for slider in s.findChildren(CompactSlider)}
+    names |= {entry.description for entry in REGISTRY.values()}
     missing = sorted({n for targets in SYNONYMS.values() for n in targets} - names)
     assert missing == []
 
@@ -276,6 +290,24 @@ def test_alt_process_sliders_are_found_on_bw_and_pick_their_process(qapp):
     snatch = next(e for e in hits if e.name == "Snatch Point (Lith)")
     command_palette.show_page(snatch)
     assert written[-1]["alt_process"] == AltProcess.LITH
+
+
+def test_auto_white_balance_is_found_for_the_roll_and_the_frame_of_a_color_negative(qapp):
+    from dataclasses import replace
+
+    from negpy.features.process.models import ProcessMode
+
+    window, panel = _real_window()
+    window.controller = panel.controller
+    window.shortcut_manager = SimpleNamespace(action_for=lambda _id: lambda: None)
+    state = panel.controller.state
+    for mode, names in (
+        (ProcessMode.C41, ["ML AWB Frame", "ML AWB Roll"]),
+        (ProcessMode.BW, []),
+        (ProcessMode.E6, []),
+    ):
+        state.config = replace(state.config, process=replace(state.config.process, process_mode=mode))
+        assert sorted(e.name for e in build_index(window) if e.kind == "action" and e.name.startswith("ML AWB")) == names
 
 
 def test_color_sliders_are_found_in_every_region(qapp):

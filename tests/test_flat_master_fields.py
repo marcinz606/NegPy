@@ -14,6 +14,7 @@ from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import _FLAT_FIELDS, _FLAT_SECTIONS, WorkspaceConfig, flat_master_config, reaches_flat_master
 from negpy.features.exposure.models import BwFilter
 from negpy.features.process.models import ProcessMode
+from negpy.services.rendering import engine as engine_module
 from negpy.services.rendering.engine import DarkroomEngine
 
 
@@ -101,6 +102,8 @@ def _parents(name: str) -> Dict[str, Any]:
         return {"locked_floors": floors, "locked_ceils": ceils}
     if name == "crosstalk_process":
         return {"crosstalk_strength": 1.0}
+    if name == "auto_wb_strength":
+        return {"auto_wb": True}
     if name == "fade_crossover":
         return {"fade_ratio_r": 0.8}
     if name in ("fade_white_r", "fade_white_g", "fade_white_b"):
@@ -108,6 +111,12 @@ def _parents(name: str) -> Dict[str, Any]:
     if name == "fade_white_anchor":
         return {"fade_white_r": 0.3, "fade_white_g": 0.2, "fade_white_b": 0.1}
     return {}
+
+
+@pytest.fixture(autouse=True)
+def _light(monkeypatch):
+    """ML AWB without its model file."""
+    monkeypatch.setattr(engine_module, "light_reader", lambda: lambda picture: np.array([0.2, 0.3, 0.5]))
 
 
 def _card_process_fields() -> tuple[str, ...]:

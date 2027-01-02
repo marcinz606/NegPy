@@ -46,14 +46,16 @@ from negpy.desktop.view.widgets.collapsible import fit_pane
 from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH, EdgeArrow
 from negpy.desktop.view.widgets.command_palette import CommandPalette
 from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
-from negpy.desktop.view.widgets.model_download_dialog import OrientDownloadDialog
+from negpy.desktop.view.widgets.model_download_dialog import OrientDownloadDialog, WhiteDownloadDialog
 from negpy.desktop.view.widgets.pinnable_dock import PinnableDockWidget
 from negpy.domain.models import AspectRatio
+from negpy.features.exposure.auto_wb import auto_wb_sets_white
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUTexture, UploadedPicture
 from negpy.kernel.image.logic import float_to_uint8
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
+from negpy.services.assets.white_model import white_model_ready
 from negpy.services.export.print import PrintService
 from negpy.services.rendering.gpu_engine import DIRECT_MAX_EDGE
 
@@ -561,6 +563,7 @@ class MainWindow(QMainWindow):
         if self._orient_offer_waits:
             self._orient_offer_waits = False
             QTimer.singleShot(0, lambda: self._offer_orient_model(None))
+        self._resume_white_offer()
 
     def show_about(self) -> None:
         from negpy.kernel.system.version import GITHUB_REPO, get_app_version
@@ -975,6 +978,9 @@ class MainWindow(QMainWindow):
         self._orient_offer_waits = False
         # Later, so a roll that is still opening finishes first.
         self.controller.orient_model_needed.connect(lambda then: QTimer.singleShot(0, lambda: self._offer_orient_model(then)))
+        self._offering_white_model = False
+        self._white_offer_waits = False
+        self.controller.white_model_needed.connect(lambda then: QTimer.singleShot(0, lambda: self._offer_white_model(then)))
 
     def _offer_orient_model(self, then: Optional[Callable[[], Any]]) -> None:
         """Offer Auto Orient's download, then run *then*, or turn the new photos that wait when it is
@@ -997,6 +1003,35 @@ class MainWindow(QMainWindow):
         elif then is None:
             session.set_auto_orient_new(False)
             self.controller.set_status(tr("Auto Orient New Photos is off. Turn it on in Preferences › ML Models."), 6000)
+        self._resume_white_offer()
+
+    def _resume_white_offer(self) -> None:
+        if self._white_offer_waits:
+            self._white_offer_waits = False
+            QTimer.singleShot(0, lambda: self._offer_white_model(None))
+
+    def _offer_white_model(self, then: Optional[Callable[[], Any]]) -> None:
+        """_offer_orient_model for ML AWB. New photos can wait for both models, so this offer comes second."""
+        if self._offering_white_model:
+            return
+        if then is None and (self._offering_orient_model or self.tutorial_overlay.isVisible()):
+            self._white_offer_waits = True
+            return
+        session = self.controller.session
+        self._offering_white_model = True
+        try:
+            accepted = WhiteDownloadDialog(self, repo=session.repo).exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._offering_white_model = False
+        if accepted:
+            if then is not None:
+                then()
+            self.controller.white_balance_new_frames()
+        if accepted or white_model_ready():
+            self.controller.white_model_arrived()
+        if not accepted and then is None:
+            session.set_auto_wb_new(False)
+            self.controller.set_status(tr("ML AWB New Photos is off. Turn it on in Preferences › ML Models."), 6000)
 
     def _on_custom_routing_clicked(self) -> None:
         """Open the Custom Routing window seeded with the current route; on Apply, commit it."""
@@ -1377,6 +1412,7 @@ class MainWindow(QMainWindow):
             self.canvas.overlay.recipe(brief=st.canvas_info_level == INFO_BASIC, with_frame=False),
             frame_position(self.controller.session.asset_model, st.selected_file_idx),
             proof,
+            auto_wb=auto_wb_sets_white(st.config.process) and white_model_ready(),
         )
         moves = self.canvas.overlay.proof_moves()
         if moves and right:

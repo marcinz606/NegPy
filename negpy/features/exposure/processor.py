@@ -29,6 +29,7 @@ from negpy.features.exposure.bw_filter import BW_FILTER_WEIGHTS, collapse_matrix
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, BwFilter, ExposureConfig, RenderIntent, print_constants
 from negpy.features.exposure.papers import effective_paper_profile, resolve_flat_matrix
 from negpy.features.exposure.placement import limited_mask_params
+from negpy.features.exposure.auto_wb import auto_wb_for
 from negpy.features.exposure.normalization import (
     LogNegativeBounds,
     analyze_log_exposure_bounds_from_log,
@@ -112,6 +113,8 @@ class NormalizationProcessor:
             cached_clip = context.metrics.get("log_bounds_clip_val")
             cached_color_clip = context.metrics.get("log_bounds_color_clip_val")
             cached_unmix = context.metrics.get("log_bounds_crosstalk_val")
+            auto_wb = auto_wb_for(self.config, unmix, context.read_light)
+            auto_wb_key = (auto_wb.strength, auto_wb.gammas) if auto_wb is not None else None
             needs_reanalysis = (
                 "log_bounds" not in context.metrics
                 or cached_buffer is None
@@ -123,6 +126,7 @@ class NormalizationProcessor:
                 or abs(cached_color_clip - self.config.color_range_clip) > 1e-6
                 or cached_mode != context.process_mode
                 or cached_unmix != self._unmix_key()
+                or context.metrics.get("log_bounds_auto_wb_val") != auto_wb_key
             )
 
             if not needs_reanalysis:
@@ -134,6 +138,7 @@ class NormalizationProcessor:
                 0.0,
                 percentile_clip=self.config.luma_range_clip,
                 color_clip=self.config.color_range_clip,
+                auto_wb=auto_wb,
             )
             context.metrics["log_bounds"] = analyzed
             context.metrics["log_bounds_buffer_val"] = self.config.analysis_buffer
@@ -142,6 +147,7 @@ class NormalizationProcessor:
             context.metrics["log_bounds_color_clip_val"] = self.config.color_range_clip
             context.metrics["log_bounds_mode_val"] = context.process_mode
             context.metrics["log_bounds_crosstalk_val"] = self._unmix_key()
+            context.metrics["log_bounds_auto_wb_val"] = auto_wb_key
             return analyzed
 
         bounds, base_bounds = resolve_bounds_detailed(self.config, analyze_base)
