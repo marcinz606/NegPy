@@ -779,11 +779,17 @@ def test_a_texture_from_before_a_turn_or_flip_is_read_as_it_stands():
 def _window(cfg: WorkspaceConfig, **metrics) -> SimpleNamespace:
     state = AppState(config=cfg, preview_raw=np.zeros((400, 600, 3), dtype=np.float32), last_metrics=metrics)
     controller = SimpleNamespace(
-        print_awaited=False, hand_geometry=None, preview_long_edge=lambda _raw: 600.0, film_geometry=lambda: cfg.geometry
+        print_awaited=False,
+        hand_geometry=None,
+        preview_long_edge=lambda _raw: 600.0,
+        film_geometry=lambda: cfg.geometry,
+        sharp_viewer=SimpleNamespace(whole_shape=lambda: None),
     )
     canvas = MagicMock(zoom_level=1.0, film=None)
     win = SimpleNamespace(state=state, controller=controller, _print_layout=None, _film_layout=None, canvas=canvas)
     win._zoomed_in = lambda: MainWindow._zoomed_in(win)
+    win._print_source = lambda: MainWindow._print_source(win)
+    win._coming_print = lambda geometry: MainWindow._coming_print(win, geometry)
     return win
 
 

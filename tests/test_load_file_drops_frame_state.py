@@ -53,6 +53,7 @@ def test_load_file_drops_the_left_frames_geometry_grid():
     ctrl.state.last_metrics["active_roi"] = (0, 2, 0, 2)
     ctrl._render_memo.get.return_value = None
     ctrl._retain_displayed_texture.return_value = None
+    ctrl._drop_displayed_frame = lambda: AppController._drop_displayed_frame(ctrl)
 
     AppController.load_file(ctrl, "/p/b.tif")
 
