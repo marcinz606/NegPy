@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from negpy.desktop.view.sidebar.flatfield import FlatFieldSidebar
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.rgbscan.models import RgbScanConfig
 
 
 def _sidebar(profile_id: str, apply: bool) -> FlatFieldSidebar:
@@ -28,3 +29,16 @@ def test_a_deleted_profile_reads_as_none(qapp):
     assert sb.profile_combo.currentData() == ""
     assert not sb.enable_btn.isEnabled()
     assert not sb.enable_btn.isChecked()
+
+
+def test_add_opens_on_the_way_the_frame_was_scanned(qapp, monkeypatch):
+    from negpy.desktop.view.sidebar import flatfield as module
+
+    sb = _sidebar("", False)
+    opened = []
+    monkeypatch.setattr(module, "last_open_folder", lambda _repo: "")
+    monkeypatch.setattr(module, "FlatFieldProfileDialog", lambda *a, **kw: opened.append(kw["trichrome"]) or MagicMock(exec=lambda: 0))
+    for enabled in (False, True):
+        sb.state.config = replace(sb.state.config, rgbscan=RgbScanConfig(enabled=enabled))
+        sb._on_add()
+    assert opened == [False, True]

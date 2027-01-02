@@ -5,7 +5,7 @@ import os
 import time
 from collections import Counter
 from dataclasses import dataclass, fields, replace
-from typing import Any, Callable, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Collection, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 import negpy_core
 import numpy as np
@@ -8274,18 +8274,29 @@ class AppController(QObject):
         pid = prof.id if prof else ""
         self.set_roll_default("flatfield", profile_id=pid, apply=bool(pid))
 
-    def save_flatfield_profile(self, name: str, path: str, remember: bool = False) -> None:
+    def save_flatfield_profile(self, name: str, path: str | Sequence[str], remember: bool = False) -> str:
         """
-        Bakes a reference image into a named flat-field profile and makes it active.
+        Bakes a reference image, or the red, green and blue shots of a Trichrome light, into a
+        named flat-field profile and makes it active. Returns why it saved nothing, "" when it did.
         """
-        from negpy.services.assets.flatfield import FlatFieldProfiles
+        from negpy.services.assets.flatfield import FlatFieldProfiles, MisplacedShots
 
         from negpy.features.flatfield.logic import UNEVEN_LIMIT
 
-        baked = FlatFieldProfiles.create_checked(name, path)
+        try:
+            baked = FlatFieldProfiles.create_checked(name, path)
+        except MisplacedShots as exc:
+            names = (tr("Red"), tr("Green"), tr("Blue"))
+            error = tr(
+                "Flat Field: wrong light in {bands}. Choose the exposure shot under that color alone.",
+                bands=", ".join(names[channel] for channel in exc.channels),
+            )
+            self.set_status(error, 8000, kind="error")
+            return error
         if baked is None:
-            self.set_status(tr("Flat Field: could not read that reference image"), 3000, kind="error")
-            return
+            error = tr("Flat Field: could not read that reference image")
+            self.set_status(error, 3000, kind="error")
+            return error
         profile_id, check = baked
         self.set_active_flatfield_profile(profile_id, remember=remember)
         if check.clipped:
@@ -8306,6 +8317,7 @@ class AppController(QObject):
             )
         else:
             self.set_status(tr("Flat Field profile '{name}' saved, even to ±{spread:.1%}", name=name, spread=check.spread), 3000)
+        return ""
 
     def delete_flatfield_profile(self, profile_id: str) -> None:
         """

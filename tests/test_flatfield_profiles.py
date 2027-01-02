@@ -184,3 +184,88 @@ def test_a_reference_is_baked_in_sensor_layout(tmp_path, monkeypatch):
     np.testing.assert_allclose(gain, ff.compute_gain(sensor), rtol=1e-5)
     assert FlatFieldProfiles.load_check(pid).reference.shape[:2] == ff.check_copy(sensor).shape[:2]
     assert str(FlatFieldProfiles._read(pid, ("layout",))["layout"]) == ffstore.SENSOR_LAYOUT
+
+
+def _falloff(h: int, w: int, cx: float, cy: float) -> np.ndarray:
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    return 1.0 - 0.25 * ((xx / w - cx) ** 2 + (yy / h - cy) ** 2)
+
+
+# Each LED sits in its own place, so each band falls off about its own center.
+_BANDS = {0: _falloff(96, 144, 0.1, 0.2), 1: _falloff(96, 144, 0.5, 0.5), 2: _falloff(96, 144, 0.9, 0.8)}
+
+
+def _unevenness(plane: np.ndarray) -> float:
+    """1st to 99th percentile over the mean, the range Check Flat Field reports."""
+    low, high = np.percentile(plane, (1, 99))
+    return float((high - low) / plane.mean())
+
+
+def _bare_shot(band: int, leak: float = 0.3) -> np.ndarray:
+    """One LED alone: its own channel reads it in full, the other two a share of it."""
+    response = np.full(3, leak, dtype=np.float32)
+    response[band] = 1.0
+    return (0.8 * _BANDS[band][:, :, None] * response).astype(np.float32)
+
+
+@pytest.fixture
+def bare_shots(tmp_path, monkeypatch):
+    """Reference files by name, decoded from memory; returns a function that adds one."""
+    from negpy.kernel.image.logic import apply_exif_orientation
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    monkeypatch.setattr(ffstore.APP_CONFIG, "flatfield_dir", str(tmp_path / "flatfield"), raising=False)
+    decoded = {}
+
+    def add(name: str, image: np.ndarray, orientation: int = 1) -> str:
+        path = str(tmp_path / name)
+        open(path, "wb").close()
+        decoded[path] = (apply_exif_orientation(image, orientation), image.shape[:2], {"orientation": orientation})
+        return path
+
+    monkeypatch.setattr(PreviewManager, "load_linear_preview", lambda self, path, **kw: decoded[path])
+    return add
+
+
+def test_a_trichrome_reference_evens_out_each_color(bare_shots):
+    paths = tuple(bare_shots(f"{band}.arw", _bare_shot(band)) for band in range(3))
+
+    pid, check = FlatFieldProfiles.create_checked("tri", paths)
+
+    frame = np.stack([_BANDS[0], _BANDS[1], _BANDS[2]], axis=-1) * 0.5  # a merged frame of clear film
+    corrected = ff.self_corrected(frame, FlatFieldProfiles.load_gain(pid).gain)
+    for channel in range(3):
+        assert _unevenness(corrected[..., channel]) < 0.02 < 0.1 < _unevenness(frame[..., channel])
+    assert check.spread < ff.UNEVEN_LIMIT
+    assert FlatFieldProfiles.get(pid).source == os.pathsep.join(paths)
+
+
+def test_one_shot_of_all_three_lights_leaves_a_trichrome_frame_uneven(bare_shots):
+    """The reason for three shots: the channels overlap, so one shot mixes the falloffs."""
+    single = bare_shots("white.arw", sum(_bare_shot(band) for band in range(3)) / 2)
+    pid, _ = FlatFieldProfiles.create_checked("single", single)
+
+    red = (np.stack([_BANDS[0]] * 3, axis=-1) * FlatFieldProfiles.load_gain(pid).gain)[..., 0]
+    assert _unevenness(red) > 0.05
+
+
+def test_trichrome_shots_take_their_own_orientation(bare_shots):
+    paths = tuple(bare_shots(f"{band}.arw", _bare_shot(band), orientation) for band, orientation in ((0, 1), (1, 6), (2, 3)))
+
+    pid, _ = FlatFieldProfiles.create_checked("tri", paths)
+
+    merged = np.stack([_bare_shot(band)[..., band] for band in range(3)], axis=-1)
+    np.testing.assert_allclose(FlatFieldProfiles.load_gain(pid).gain, ff.compute_gain(merged), rtol=1e-4)
+
+
+@pytest.mark.parametrize("bands, wrong", [((0, 1, 1), (2,)), ((0, 0, 0), (1, 2)), ((1, 0, 2), (0, 1))])
+def test_a_shot_of_another_color_is_named_and_saves_nothing(bare_shots, bands, wrong):
+    paths = tuple(bare_shots(f"{i}.arw", _bare_shot(band)) for i, band in enumerate(bands))
+    with pytest.raises(ffstore.MisplacedShots) as caught:
+        FlatFieldProfiles.create_checked("tri", paths)
+    assert caught.value.channels == wrong
+    assert FlatFieldProfiles.list_profiles() == []
+
+
+def test_a_missing_trichrome_shot_is_unreadable(bare_shots):
+    assert FlatFieldProfiles.create_checked("tri", (bare_shots("r.arw", _bare_shot(0)), "/gone_g.arw", "/gone_b.arw")) is None

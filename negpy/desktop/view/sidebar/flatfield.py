@@ -1,23 +1,15 @@
 from negpy.kernel.system.i18n import tr
-import os
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (
-    QApplication,
-    QFileDialog,
-    QHBoxLayout,
-    QInputDialog,
-)
+from PyQt6.QtWidgets import QHBoxLayout
 
 from negpy.desktop.view.confirm import confirm_delete_named
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_label, hint_label
-from negpy.desktop.view.widgets.file_dialogs import last_open_folder, pick_start_dir
+from negpy.desktop.view.widgets.file_dialogs import last_open_folder
+from negpy.desktop.view.widgets.flatfield_profile_dialog import FlatFieldProfileDialog
 from negpy.desktop.view.widgets.step_combo import StepCombo
-from negpy.infrastructure.loaders.helpers import get_supported_raw_wildcards
 
 _NONE_LABEL = tr("None")
-_FILE_FILTER = tr("Reference images ({wildcards});;All files (*)", wildcards=get_supported_raw_wildcards())
 
 
 class FlatFieldSidebar(BaseSidebar):
@@ -52,7 +44,9 @@ class FlatFieldSidebar(BaseSidebar):
         self.check_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         row.addWidget(self.check_btn)
 
-        self.add_btn = self._labeled_action("ph.plus", tr("Add"), tr("Pick a reference image and save it as a named profile"))
+        self.add_btn = self._labeled_action(
+            "ph.plus", tr("Add"), tr("Save the bare light as a profile, from one exposure or from one each of red, green and blue.")
+        )
         self.delete_btn = self._labeled_action("ph.trash", tr("Remove"), tr("Remove the selected profile"))
         # add_btn and delete_btn go on the card's FLAT FIELD CORRECTION header (ControlsPanel).
         self.layout.addLayout(row)
@@ -91,20 +85,11 @@ class FlatFieldSidebar(BaseSidebar):
         self.sync_ui()
 
     def _on_add(self) -> None:
-        start = pick_start_dir(last_open_folder(self.controller.session.repo))
-        path, _ = QFileDialog.getOpenFileName(self, tr("Select Flat Field Reference"), start, _FILE_FILTER)
-        if not path:
-            return
-        default_name = os.path.splitext(os.path.basename(path))[0]
-        name, ok = QInputDialog.getText(self, tr("Save Flat Field Profile"), tr("Profile name:"), text=default_name)
-        if ok and name:
-            # save_flatfield_profile decodes the reference RAW to bake the gain, a brief blocking beat
-            # on the GUI thread, so show a wait cursor.
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                self.controller.save_flatfield_profile(name, path)
-            finally:
-                QApplication.restoreOverrideCursor()
+        repo = self.controller.session.repo
+        dlg = FlatFieldProfileDialog(
+            self, self.controller, start_dir=last_open_folder(repo), trichrome=self.state.config.rgbscan.enabled, repo=repo
+        )
+        if dlg.exec():
             self._refresh_profiles()
             self.sync_ui()
 

@@ -1,4 +1,4 @@
-from negpy.desktop.view.sidebar.flatfield import _FILE_FILTER
+from negpy.desktop.view.widgets.flatfield_profile_dialog import _FILE_FILTER
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 
 
