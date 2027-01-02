@@ -68,6 +68,7 @@ def write_tiff_16bit(result: ScanResult, path: str, *, mono: bool = False) -> st
             predictor=True,
             iccprofile=None if mono else result.icc_profile,
             description=result.capture_info,
+            metadata=None,  # tifffile's own metadata is a second ImageDescription, and TIFF allows one
             **tags,
         )
         apply_umask_mode(tmp_path)
