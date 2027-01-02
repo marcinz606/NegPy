@@ -11685,6 +11685,8 @@ class AppController(QObject):
             numbers=dialog.numbers(),
             breaks=dialog.breaks(),
             aspects=dialog.aspects(),
+            annotations=dialog.annotations(),
+            paper_marks=dialog.paper_marks(),
         )
         self._export_start_time = time.time()
         self._export_errors = []
