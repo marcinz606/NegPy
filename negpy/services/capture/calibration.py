@@ -686,26 +686,36 @@ class CalibrationService:
 
     def _verify_single(self, levels, shutter, T, m, candidates, roi, scratch_path, check_cancel) -> dict[str, ChannelCalibration]:
         """Capture with all three LEDs at the solved levels, then alternate a clip guard (dims all three) and a trim through
-        the mixing matrix until the shot is in budget and on target. The trim holds a dimmed channel at its signal, so it
-        cannot raise it back into clipping."""
+        the mixing matrix until the shot is in budget and on target. The guard can dim a channel further than it needs while
+        another still clips, so the trim raises a channel that clipped to its brightest reading without clipping. A trim can
+        clip again, so the run keeps its best on-target shot, not its last."""
         levels = np.array(levels, dtype=float)
         secs = true_seconds(shutter, candidates)
         held = np.zeros(3, dtype=bool)
+        clean = np.zeros(3)  # the brightest in-budget reading of each channel
         trims = 0
 
         def _shoot():
             check_cancel()
             return self._meter_rgb(tuple(int(v) for v in levels), shutter, roi, scratch_path)[:3]
 
+        def _score(shot) -> float:
+            """The reading of the shot's dimmest channel up to the target, or -1 if a channel is off target."""
+            _, signals, *clips = shot
+            on_target = all(_channel_status(signals[c], clips[0][c], clips[1][c], T) == "target" for c in range(3))
+            return min(float(signals.min()), T) if on_target else -1.0
+
         measured, linearity, plateau = _shoot()
+        best = (levels, measured, linearity, plateau)
         for _ in range(_MAX_CLIP_GUARD_STEPS + _MAX_SINGLE_TRIMS):
             over = (linearity > MAX_LINEARITY_FRACTION) | (plateau > MAX_CLIP_FRACTION)
+            clean = np.where(over, np.minimum(clean, 0.95 * measured), np.maximum(clean, measured))
             if over.any():
                 held |= over
                 trimmed = np.maximum(PWM_MIN_SINGLE, np.round(levels * 0.85))
             elif trims < _MAX_SINGLE_TRIMS:
                 trims += 1
-                goal = np.where(held, np.minimum(measured, T), T)
+                goal = np.where(held, np.minimum(clean, T), T)
                 if not np.any(np.abs(measured - goal) > 0.05 * T):
                     break
                 trimmed = np.clip(np.round(levels + np.linalg.solve(m, goal - measured) / secs), PWM_MIN_SINGLE, PWM_MAX)
@@ -715,6 +725,10 @@ class CalibrationService:
                 break
             levels = trimmed
             measured, linearity, plateau = _shoot()
+            shot = (levels, measured, linearity, plateau)
+            if _score(shot) >= _score(best):
+                best = shot
+        levels, measured, linearity, plateau = best
 
         letters = [ch.letter for ch in CAPTURE_ORDER]
         statuses = [_channel_status(measured[c], linearity[c], plateau[c], T) for c in range(3)]

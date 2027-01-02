@@ -636,6 +636,48 @@ def test_single_capture_trim_recovers_the_channel_the_clip_guard_left_under():
         assert ch.linearity_fraction <= MAX_LINEARITY_FRACTION
 
 
+_LEAKY = np.array([[3478.27, 495.0, 215.79], [381.06, 4197.99, 1328.06], [95.32, 1008.46, 3999.8]])
+
+
+def _brighter_together(m, together, *, concave=1.0, ceiling=65535):
+    """A single-exposure run on mixing matrix `m` whose LEDs are `together` times brighter with all three lit than alone.
+    Raw sites clip above `ceiling`, which can be a little before their average does. Returns the service and its shots."""
+    light, cam, shots = FakeLight(), FakeCamera(), []
+
+    def signal():
+        lit = 255.0 * (np.array(light.last) / 255.0) ** concave * (together if all(light.last) else 1.0)
+        return m @ lit * true_seconds(cam.last_shutter, SHUTTER_CANDIDATES)
+
+    def demosaic(_path):
+        shots.append((light.last, signal()))
+        return np.broadcast_to(np.clip(signal(), 0, 65535), (16, 16, 3)).copy()
+
+    def clip(_path, channel, _roi):
+        return (1.0, 1.0) if signal()[channel] > ceiling else (0.0, 0.0)
+
+    return CalibrationService(light, cam, demosaic, source_clip=clip, sleep=lambda _s: None), shots
+
+
+def test_single_capture_trim_restores_a_channel_dimmed_while_another_still_clipped():
+    # Blue leaks into green, so both clip on the first shot. Green is clean after one guard step, blue after two.
+    service, shots = _brighter_together(_LEAKY, np.array([1.0, 1.0, 1.37]), ceiling=64000)
+    result = service.calibrate(Roi(0, 0, 1, 1), "/tmp/_negpy_cal.raw", single_capture=True)
+    assert np.all(np.array([s for rgb, s in shots if all(rgb)][0])[1:] > 64000)
+    for ch in result.channels.values():
+        assert ch.signal == pytest.approx(target_signal(), rel=0.08)
+        assert ch.clip_fraction == 0.0
+
+
+def test_single_capture_keeps_its_best_shot_when_a_trim_clips_again():
+    # Green solves to the LED floor, so the trim cannot lower it and it clips again.
+    m = _LEAKY * np.array([[1.0], [3.0], [2.0]])
+    service, shots = _brighter_together(m, np.array([1.0, 1.6, 1.3]), concave=0.85)
+    result = service.calibrate(Roi(0, 0, 1, 1), "/tmp/_negpy_cal.raw", single_capture=True)
+    T = target_signal()
+    assert all(0.8 * T <= ch.signal and ch.clip_fraction == 0.0 for ch in result.channels.values())
+    assert min(ch.signal for ch in result.channels.values()) > shots[-1][1].min()
+
+
 def test_single_capture_calibration_measures_the_sensor_unmix():
     light, cam = FakeLight(), FakeCamera()
     result = _service(light, cam, crosstalk=0.15).calibrate(Roi(0, 0, 1, 1), "/tmp/_negpy_cal.raw", single_capture=True)
