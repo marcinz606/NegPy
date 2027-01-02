@@ -1408,6 +1408,7 @@ class RightPanel(QWidget):
                 highlight_hold=highlight_hold,
                 shadow_density=shadow_density,
                 process_mode=process_mode,
+                thin_black=metrics.get("thin_black"),
                 mask=(
                     (
                         metrics["contrast_mask_centre"],
@@ -1495,7 +1496,8 @@ class RightPanel(QWidget):
         from negpy.services.rendering.engine import print_wedge
 
         hold = auto_highlight_from_metrics(config, process_mode, metrics)
-        curve = print_curve_output(print_curve(config, slope, pivot, process_mode, highlight_hold=hold), wedge_vals())
+        printed = print_curve(config, slope, pivot, process_mode, highlight_hold=hold, thin_black=metrics.get("thin_black"))
+        curve = print_curve_output(printed, wedge_vals())
         enc = print_wedge(self.controller.session.state.config, curve)
         display_cs, monitor_bytes, proof = self.controller.display_transform_params()
         # Under Proof Scopes the marks read the proofed patches, as the clipping does.

@@ -244,7 +244,10 @@ from negpy.features.process.models import (
     with_positive_source,
     with_slide_bw,
     with_process_mode,
+    with_thin_reference,
 )
+from negpy.features.process.thin import applies as thin_applies
+from negpy.features.process.thin import scan_logs
 from negpy.infrastructure.loaders.source_kind import with_scanner_positive_default
 from negpy.desktop.settings_catalog import (
     ROLL_CARD_LABELS,
@@ -4453,8 +4456,8 @@ class AppController(QObject):
 
     def _handle_film_base_pick(self, nx: float, ny: float) -> None:
         """Set the roll's clear film base from the patch under the click, as a densitometer is
-        zeroed on the rebate. The patch is read back through the frame's window and its crosstalk
-        unmix, so the roll keeps a raw base that every render unmixes like the rebate reader's.
+        zeroed on the rebate. The patch is read back through the frame's window, its Thin Negatives lift
+        and its crosstalk unmix, so the roll keeps a raw base that every render unmixes like the rebate reader's.
         One click: the tool disarms, and leaving it re-renders the roll's frame above the base."""
         from negpy.features.exposure.normalization import log_from_val
         from negpy.features.process.fade import render_white_space, fade_density
@@ -4464,7 +4467,8 @@ class AppController(QObject):
         if bounds is None or patch is None:
             self.set_status(tr("Film Base: click the clear rebate once the frame has rendered"), 3000, "warning")
             return
-        logs = np.asarray([log_from_val(tuple(px), bounds) for px in patch], dtype=np.float64)
+        rendered = replace(self.state.config.process, thin_lift=self.state.last_metrics.get("thin_lift"))
+        logs = np.asarray([scan_logs(rendered, log_from_val(tuple(px), bounds)) for px in patch], dtype=np.float64)
         if float(logs.mean(axis=1).std()) > _FILM_BASE_FLAT_DECADES:
             # Edge print, a perforation's edge or bare light inside the patch: not the base.
             self.set_status(tr("Film Base: that spot is not flat film; click the clear rebate"), 4000, "warning")
@@ -4490,6 +4494,7 @@ class AppController(QObject):
             self._set_frame_film_base(picked)
             self.set_status(tr("Film base set for this frame"), 3000)
         elif rolls.set_roll_film_base(self.session.repo, roll_id, picked):
+            self._take_thin_reference(picked=True)
             self.set_status(tr("Film base set for the roll"), 3000)
         else:
             self.set_status(tr("Film Base: this frame's roll is not in the library"), 4000, "warning")
@@ -4498,7 +4503,7 @@ class AppController(QObject):
     def _handle_bounds_pick(self, nx: float, ny: float, field: str) -> None:
         """Set one picked end (manual_dmin, the thin end, or manual_dmax, the dense end) from the
         patch median, read back through the window that rendered it, so it lands in the bounds'
-        own unmixed log space. One click: the tool disarms."""
+        own unmixed log space, before a Thin Negatives lift. One click: the tool disarms."""
         from negpy.features.exposure.normalization import log_from_val
 
         bounds = self.state.last_metrics.get("final_bounds")
@@ -4507,7 +4512,8 @@ class AppController(QObject):
             self.set_status(tr("Pick by Hand: click once the frame has rendered"), 3000, "warning")
             return
         logs = np.asarray([log_from_val(tuple(px), bounds) for px in patch], dtype=np.float64)
-        picked = tuple(float(v) for v in np.median(logs, axis=0))
+        rendered = replace(self.state.config.process, thin_lift=self.state.last_metrics.get("thin_lift"))
+        picked = tuple(float(v) for v in scan_logs(rendered, tuple(np.median(logs, axis=0))))
         self._set_bounds_picks(**{field: picked, f"{field}_at": (float(nx), float(ny))})
         self.set_status(tr("Dmin set for this frame") if field == "manual_dmin" else tr("Dmax set for this frame"), 3000)
         self.set_active_tool(ToolMode.NONE)
@@ -4515,7 +4521,7 @@ class AppController(QObject):
     def _set_bounds_picks(self, **picks: Optional[tuple]) -> None:
         # The persisted base holds the picks once rendered, so it is measured again even under Lock Bounds.
         conf = self.state.config
-        proc = replace(conf.process, **picks, local_floors=(0.0, 0.0, 0.0), local_ceils=(0.0, 0.0, 0.0))
+        proc = replace(conf.process, **picks, local_floors=(0.0, 0.0, 0.0), local_ceils=(0.0, 0.0, 0.0), thin_lift=None)
         self.apply_config(replace(conf, process=proc), persist=True)
 
     def has_bounds_picks(self) -> bool:
@@ -4546,7 +4552,11 @@ class AppController(QObject):
 
     def _set_frame_film_base(self, base: Optional[tuple]) -> None:
         conf = self.state.config
-        self.apply_config(replace(conf, process=replace(conf.process, film_base=base)), persist=True)
+        remeter = invalidate_local_bounds(conf.process) if conf.process.thin_correction > 0.0 else {}
+        idx, files, active = self.state.selected_file_idx, self.state.uploaded_files, self.state.active_roll_id
+        roll_id = rolls.frame_roll(self.session.repo, active, files[idx] if 0 <= idx < len(files) else {})
+        reference = rolls.thin_reference(self.session.repo, roll_id, base, own_first=not active)
+        self.apply_config(replace(conf, process=replace(conf.process, film_base=base, thin_reference=reference, **remeter)), persist=True)
 
     def clearable_film_base(self) -> bool:
         """Whether Clear has a base to forget: the open roll's or the frame's own. With no roll
@@ -4562,6 +4572,7 @@ class AppController(QObject):
         roll_id = self.state.active_roll_id
         if roll_id and rolls.roll_film_base(self.session.repo, roll_id) is not None:
             rolls.set_roll_film_base(self.session.repo, roll_id, None)
+            self._take_thin_reference(picked=True)
         elif self.state.config.process.film_base is not None:
             self._set_frame_film_base(None)
         else:
@@ -6935,7 +6946,12 @@ class AppController(QObject):
         self.config_updated.emit()
 
     def _on_normalization_finished(
-        self, locked_floors: tuple, locked_ceils: tuple, outlier_hashes: list, axis: Optional[tuple] = None
+        self,
+        locked_floors: tuple,
+        locked_ceils: tuple,
+        outlier_hashes: list,
+        axis: Optional[tuple] = None,
+        thin_reference: Optional[tuple] = None,
     ) -> None:
         """
         Applies the pooled baseline to the analyzed scope and records it on the roll
@@ -6956,8 +6972,17 @@ class AppController(QObject):
         if scene_id is None:
             if roll_id is not None:
                 rolls.set_roll_normalization(
-                    self.session.repo, roll_id, locked_floors, locked_ceils, outliers=outliers, axis=axis, frames=known, inputs=inputs
+                    self.session.repo,
+                    roll_id,
+                    locked_floors,
+                    locked_ceils,
+                    outliers=outliers,
+                    axis=axis,
+                    frames=known,
+                    inputs=inputs,
+                    thin=thin_reference,
                 )
+                self._take_thin_reference()
                 self._roll_rides_its_average(roll_id, targets, set(outliers), axis is not None)
             message = tr("Roll analysis complete")
         else:
@@ -7193,7 +7218,8 @@ class AppController(QObject):
             if len(frames) < 2 or (saved and saved["frames"] is None):
                 continue
             inputs = {h: seen[h][2] for h in hashes}
-            if not saved or not set(hashes) <= set(saved["frames"]) or self._inputs_changed(saved, inputs):
+            unread = scene_id is None and saved and not rolls.thin_base_measured(repo, roll_id)
+            if not saved or unread or not set(hashes) <= set(saved["frames"]) or self._inputs_changed(saved, inputs):
                 break
         else:
             return
@@ -7249,7 +7275,28 @@ class AppController(QObject):
     def measuring_baseline(self) -> bool:
         return self._background_baseline is not None
 
-    def _on_background_baseline(self, floors: tuple, ceils: tuple, outlier_hashes: list, axis: Optional[tuple] = None) -> None:
+    def _take_thin_reference(self, picked: bool = False) -> bool:
+        """Gives the open frame its roll's film base for Thin Negatives; every other frame takes it when
+        it loads. A base *picked* or cleared by hand measures the frame again. True when the frame must render again."""
+        reference = rolls.thin_reference(self.session.repo, self.state.active_roll_id, self.state.config.process.film_base)
+        process = with_thin_reference(self.state.config.process, reference)
+        if picked and process.thin_correction > 0.0:
+            process = replace(process, **invalidate_local_bounds(process))
+        if process == self.state.config.process or not self.state.current_file_hash:
+            return False
+        config = replace(self.state.config, process=process)
+        self.session.update_config(config, persist=self._may_persist_measured_bounds(), render=False, record_history=False)
+        # A frame on both roll averages never saves bounds, so its next render solves the lift again.
+        return thin_applies(process) and process.thin_correction > 0.0 and not process.lock_bounds and not process.is_local_initialized
+
+    def _on_background_baseline(
+        self,
+        floors: tuple,
+        ceils: tuple,
+        outlier_hashes: list,
+        axis: Optional[tuple] = None,
+        thin_reference: Optional[tuple] = None,
+    ) -> None:
         """Saves the measured baseline on the roll or scene and moves the frames that already ride it."""
         if self._background_baseline is None:
             return
@@ -7261,8 +7308,12 @@ class AppController(QObject):
                 repo, roll_id, scene_id, floors, ceils, outliers=outliers, axis=axis, frames=hashes, inputs=inputs
             )
         else:
-            rolls.set_roll_normalization(repo, roll_id, floors, ceils, outliers=outliers, axis=axis, frames=hashes, inputs=inputs)
+            rolls.set_roll_normalization(
+                repo, roll_id, floors, ceils, outliers=outliers, axis=axis, frames=hashes, inputs=inputs, thin=thin_reference
+            )
         if roll_id == self.state.active_roll_id:
+            if not scene_id and self._take_thin_reference():
+                self.request_render()
             moved = self._refresh_riding_frames(scene_id, floors, ceils, axis)
             if remeasured and moved:
                 message = (
@@ -7544,7 +7595,8 @@ class AppController(QObject):
         if not process.is_local_initialized:
             self.set_status(tr("Measure this frame on its own first: click Measure Alone."), 4000)
             return
-        floors, ceils = process.local_floors, process.local_ceils
+        # The roll's other frames do not hold this frame's Thin Negatives lift.
+        floors, ceils = scan_logs(process, process.local_floors), scan_logs(process, process.local_ceils)
         rolls.set_roll_normalization(self.session.repo, roll_id, floors, ceils)
         self.apply_normalization_roll(roll_id)
 
@@ -12457,6 +12509,9 @@ class AppController(QObject):
             if not proc.lock_bounds and (bounds.floors != proc.local_floors or bounds.ceils != proc.local_ceils):
                 changes["local_floors"] = bounds.floors
                 changes["local_ceils"] = bounds.ceils
+        # On both roll averages too: the panel reads whether the frame is corrected.
+        if bounds and not proc.lock_bounds and "thin_lift" in metrics and metrics["thin_lift"] != proc.thin_lift:
+            changes["thin_lift"] = metrics["thin_lift"]
 
         if changes:
             before = self.state.config
@@ -12496,6 +12551,9 @@ class AppController(QObject):
                     config=self._baseline_compare_config(),
                     compare_key=new_compare_key,
                 )
+            # The Metering card gates its Thin Negatives switches on the measured bounds and the saved lift.
+            if "thin_lift" in changes or ("local_floors" in changes and not proc.is_local_initialized):
+                self.config_updated.emit()
 
     def _may_persist_measured_bounds(self) -> bool:
         """Whether an auto-measured bounds write may reach the database.
@@ -12674,7 +12732,8 @@ class AppController(QObject):
         """When measured bounds may not persist, the stored ones stand in, or the frame reads stale on every visit."""
         if asset.get("hash") == self.state.current_file_hash and not self._may_persist_measured_bounds():
             stored = self.session.config_for_asset(asset).process
-            config = replace(config, process=replace(config.process, local_floors=stored.local_floors, local_ceils=stored.local_ceils))
+            measured = {name: getattr(stored, name) for name in ("local_floors", "local_ceils", "thin_lift")}
+            config = replace(config, process=replace(config.process, **measured))
         return self.thumbnail_fingerprint_for(config)
 
     def _flag_if_stale(self, asset: dict) -> None:

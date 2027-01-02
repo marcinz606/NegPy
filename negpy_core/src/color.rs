@@ -452,6 +452,71 @@ pub fn saturation(
         });
 }
 
+/// `apply_shadow_chroma` over N x 3 linear RGB: the Oklab chroma of a dark pixel scaled toward `keep`,
+/// with the pixel's own CIELAB L* put back.
+pub fn shadow_chroma(src: &[f32], dst: &mut [f32], keep: f64, to_lab: LabSpace, to_rgb: LabSpace) {
+    dst.par_chunks_mut(BLOCK * 3)
+        .zip(src.par_chunks(BLOCK * 3))
+        .for_each(move |(d, p)| {
+            let (mut lab, mut tmp) = (vec![0f32; p.len()], vec![0f32; p.len()]);
+            rgb_to_lab_block(p, &mut lab, to_lab);
+            shadow_chroma_block(p, d, keep);
+            rgb_to_lab_block(d, &mut tmp, to_lab);
+            for (l, t) in lab
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(tmp.as_chunks::<3>().0)
+            {
+                *l = [l[0], t[1], t[2]];
+            }
+            lab_to_rgb_block(&lab, d, to_rgb);
+        });
+}
+
+const SHADOW_CHROMA_LO: f64 = 0.06;
+const SHADOW_CHROMA_HI: f64 = 0.30;
+
+#[multiversion(targets(
+    "x86_64+avx512f+avx512bw+avx512vl+avx512dq",
+    "x86_64+avx2+fma",
+    "aarch64+neon"
+))]
+fn shadow_chroma_block(src: &[f32], dst: &mut [f32], keep: f64) {
+    const RUN: usize = 512;
+    let mut t = [0f64; 3 * RUN];
+    for (d, p) in dst.chunks_mut(3 * RUN).zip(src.chunks(3 * RUN)) {
+        let t = &mut t[..p.len()];
+        for (t, p) in t
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(p.as_chunks::<3>().0)
+        {
+            let [r, g, b] = p.map(|v| {
+                let v = v as f64;
+                if v < 0.0 { 0.0 } else { v }
+            });
+            *t = OK_LMS.map(|m| row(m, r, g, b));
+        }
+        for v in t.iter_mut() {
+            *v = pow_f64(*v, 1.0 / 3.0);
+        }
+        for (d, &[x, y, z]) in d
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(t.as_chunks::<3>().0)
+        {
+            let lab = OK_LAB.map(|m| row(m, x, y, z));
+            let s = (lab[0] - SHADOW_CHROMA_LO) / (SHADOW_CHROMA_HI - SHADOW_CHROMA_LO);
+            let s = s.clamp(0.0, 1.0);
+            let k = keep + (1.0 - keep) * (s * s * (3.0 - 2.0 * s));
+            *d = oklab_rgb(lab, k).map(|v| v as f32);
+        }
+    }
+}
+
 /// `_skin_weight`: 0 below a chroma of 2, where the hue angle is noise.
 pub fn skin_weight_of(l: f32, a: f32, b: f32) -> f64 {
     let chroma = b.mul_add(b, a * a).sqrt();

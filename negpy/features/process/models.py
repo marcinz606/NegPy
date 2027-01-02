@@ -226,6 +226,16 @@ class ProcessConfig:
     use_cast_average: bool = False
     locked_neutral_axis: Optional[tuple] = None
 
+    # Thin Negatives (features/process/thin.py): the strength, 0 is off.
+    thin_correction: float = 1.0
+    # How much color the lights of a corrected frame keep (thin.lift_source), 0 to 1.
+    thin_color: float = 1.0
+    # The roll's film base and channel range ratio (rolls.thin_reference): six numbers, and a seventh for a picked base.
+    thin_reference: Optional[tuple] = None
+    # This frame's solved lift (thin.solve_lift). local_floors and local_ceils are measured on the
+    # source it bakes, so the three are written and cleared together; None with measured bounds is no lift.
+    thin_lift: Optional[tuple] = None
+
     white_point_offset: float = 0.0
     black_point_offset: float = 0.0
     # Per-layer trims on the global white/black point: scanner-style per-channel levels.
@@ -328,7 +338,7 @@ class ProcessConfig:
             object.__setattr__(self, "meter_rect", tuple(self.meter_rect))
         if self.film_base is not None:
             object.__setattr__(self, "film_base", tuple(float(v) for v in self.film_base))
-        for name in ("manual_dmin", "manual_dmax", "manual_dmin_at", "manual_dmax_at"):
+        for name in ("manual_dmin", "manual_dmax", "manual_dmin_at", "manual_dmax_at", "thin_reference", "thin_lift"):
             if getattr(self, name) is not None:
                 object.__setattr__(self, name, tuple(float(v) for v in getattr(self, name)))
 
@@ -361,7 +371,28 @@ def invalidate_local_bounds(process: ProcessConfig) -> dict:
     """Returns kwargs for dataclasses.replace that clear local bounds; no-op when lock_bounds=True."""
     if process.lock_bounds:
         return {}
-    return {"local_floors": (0.0, 0.0, 0.0), "local_ceils": (0.0, 0.0, 0.0)}
+    return {"local_floors": (0.0, 0.0, 0.0), "local_ceils": (0.0, 0.0, 0.0), "thin_lift": None}
+
+
+# The Thin Negatives controls: each one changes the lift that the bounds are measured on.
+THIN_FIELDS = ("thin_correction", "thin_color")
+
+
+def with_thin_reference(process: ProcessConfig, reference: Optional[tuple]) -> ProcessConfig:
+    """*process* with rolls.thin_reference's film base, None for a roll without one. A frame measured before
+    the roll had one, whose roll lost it, or whose picked base is new, changed or cleared, is measured again.
+    One whose roll is only measured again, or under Lock Bounds, keeps its lift."""
+    if reference is None:
+        if process.thin_reference is None:
+            return process
+        remeter = invalidate_local_bounds(process) if process.thin_lift is not None else {}
+        return replace(process, thin_reference=None, **remeter)
+    held = process.thin_reference
+    if held == tuple(reference):
+        return process
+    moved = held is None or (max(len(held), len(reference)) > 6 and held[:3] != tuple(reference[:3]))
+    stale = invalidate_local_bounds(process) if moved and process.thin_correction > 0.0 else {}
+    return replace(process, thin_reference=tuple(reference), **stale)
 
 
 def with_process_mode(config: "WorkspaceConfig", mode: str) -> "WorkspaceConfig":

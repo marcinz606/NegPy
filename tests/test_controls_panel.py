@@ -5,9 +5,9 @@ sidebar in the app, so no test here constructs a real one.
 """
 
 from dataclasses import replace
+import pytest
 from unittest.mock import MagicMock
 
-import pytest
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.controls_panel import _DEMOSAIC_FIELDS, _FADE_FIELDS, _SENSOR_FIELDS, ControlsPanel
@@ -152,6 +152,30 @@ def test_reset_process_fields_only_touches_the_given_fields():
     assert new_cfg.process.analysis_buffer == ProcessConfig().analysis_buffer
     assert new_cfg.process.positive_source is True
     assert new_cfg.process.sensor_profile == "Custom"
+
+
+@pytest.mark.parametrize(
+    ("fields", "changed", "measures_again"),
+    [
+        (("thin_correction",), {"thin_correction": 0.0}, True),
+        (("thin_color",), {"thin_color": 0.0}, True),
+        (("manual_dmin",), {"manual_dmin": (-1.0,) * 3}, True),
+        (("thin_color",), {}, False),
+        (("thin_color",), {"thin_color": 0.0, "lock_bounds": True}, False),
+    ],
+)
+def test_a_reset_that_moves_the_meter_measures_the_frame_again(fields, changed, measures_again):
+    panel = MagicMock()
+    panel.controller.state = AppState()
+    cfg = panel.controller.state.config
+    measured = {"local_floors": (-2.0,) * 3, "local_ceils": (-1.0,) * 3, "thin_lift": (1.0, 1.0, -0.9, -1.0, -1.1, 1.0, 1.0, 1.0, 0.1, 1.0)}
+    panel.controller.state.config = replace(cfg, process=replace(cfg.process, **measured, **changed))
+
+    ControlsPanel._reset_process_fields(panel, fields)
+
+    process = panel.controller.apply_config.call_args[0][0].process
+    assert process.is_local_initialized is not measures_again
+    assert (process.thin_lift is None) is measures_again
 
 
 def test_reset_exposure_fields_turns_auto_off_for_a_slide():

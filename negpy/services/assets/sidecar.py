@@ -57,6 +57,7 @@ def read_sidecar(path: str) -> Optional[WorkspaceConfig]:
         if int(data.pop("bounds_version", 0) or 0) < BOUNDS_VERSION and not data.get("lock_bounds"):
             data.pop("local_floors", None)
             data.pop("local_ceils", None)
+            data.pop("thin_lift", None)
         return WorkspaceConfig.from_flat_dict(data)
     except Exception as exc:
         logger.warning("Failed to load sidecar %s: %s", path, exc)

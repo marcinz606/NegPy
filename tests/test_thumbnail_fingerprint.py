@@ -275,6 +275,17 @@ def test_a_changed_default_bumps_the_render_version() -> None:
             fh.write("\n")
 
 
+def test_a_new_film_base_ages_the_thumbnail_of_a_frame_on_both_averages() -> None:
+    def fingerprint(**process):
+        config = WorkspaceConfig()
+        config = replace(config, process=replace(config.process, **process))
+        return tf.thumbnail_fingerprint(config, workspace_color_space="Adobe RGB", input_icc_path=None)
+
+    averages, base = {"use_luma_average": True, "use_color_average": True}, {"thin_reference": (-0.9, -1.0, -1.1, 1.0, 1.0, 1.0)}
+    assert fingerprint(**averages) != fingerprint(**averages, **base)
+    assert fingerprint() == fingerprint(**base)
+
+
 def _other_value(value):
     if isinstance(value, bool):
         return not value

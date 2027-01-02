@@ -151,6 +151,17 @@ def apply_saturation(img: ImageBuffer, saturation: float, skin_protection: float
     )
 
 
+# The share of its color that an underexposed frame's black keeps at the whole correction. Mirrored in shaders/lab.wgsl.
+SHADOW_CHROMA_KEEP = 0.22
+
+
+def apply_shadow_chroma(img: ImageBuffer, weight: float) -> ImageBuffer:
+    """Takes the color out of a corrected underexposed frame's black by *weight*, in Oklab with the pixel's own L* put back.
+    A tone at Oklab 0.30 or lighter keeps its color."""
+    keep = 1.0 - (1.0 - SHADOW_CHROMA_KEEP) * weight
+    return negpy_core.shadow_chroma(np.ascontiguousarray(img, dtype=np.float32), keep, *WORKING_LAB)
+
+
 # Below this blur sigma (px) both engines skip the stage.
 CHROMA_DENOISE_MIN_SIGMA = 0.25
 
@@ -166,17 +177,23 @@ def chroma_denoise_sigma(radius: float, scale_factor: float) -> float:
     return sigma if sigma >= CHROMA_DENOISE_MIN_SIGMA else 0.0
 
 
-def apply_chroma_denoise(img: ImageBuffer, radius: float, scale_factor: float = 1.0) -> ImageBuffer:
+# The share of its color edges that Chroma Denoise lets go in an underexposed frame's black, at the whole
+# correction. Mirrored in shaders/lab.wgsl.
+SHADOW_BLUR = 0.75
+
+
+def apply_chroma_denoise(img: ImageBuffer, radius: float, scale_factor: float = 1.0, shadow: float = 0.0) -> ImageBuffer:
     """
     Band split of CIELAB a*/b* (Fuji, US 5,739,922): chroma above a Gaussian cutoff is noise or
     grain, except where it belongs to a color edge. L* is untouched, so grain stays as luminance.
+    *shadow* is a corrected underexposed frame's weight: its dark tones hold more color noise than color edges.
     """
     sigma = chroma_denoise_sigma(radius, scale_factor)
     if sigma == 0.0:
         return img
 
     k = gaussian_kernel_1d(sigma)
-    return negpy_core.chroma_denoise(np.ascontiguousarray(img, dtype=np.float32), sigma, k, *WORKING_LAB)
+    return negpy_core.chroma_denoise(np.ascontiguousarray(img, dtype=np.float32), sigma, k, SHADOW_BLUR * shadow, *WORKING_LAB)
 
 
 # Base-reflection bounces, (weight, sigma over HALATION_SIGMA). Mirrored in shaders/lab.wgsl.

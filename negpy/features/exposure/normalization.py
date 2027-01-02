@@ -1091,9 +1091,36 @@ def resolve_bounds_detailed(process, analyze_fn) -> tuple[LogNegativeBounds, Log
         return locked, locked
     base = LogNegativeBounds(process.local_floors, process.local_ceils) if process.is_local_initialized else analyze_fn()
     if process.manual_dmin is not None or process.manual_dmax is not None:
-        base = LogNegativeBounds(process.manual_dmax or base.floors, process.manual_dmin or base.ceils)
+        from negpy.features.process.thin import lifted_logs
+
+        # A pick is held in the scan's own densities, and the base is measured on the lifted source.
+        dmin, dmax = (v and lifted_logs(process, v) for v in (process.manual_dmin, process.manual_dmax))
+        base = LogNegativeBounds(dmax or base.floors, dmin or base.ceils)
     final = mix_luma_color_bounds(locked if roll_luma else base, locked if roll_color else base)
+    picked = process.manual_dmin is not None or process.manual_dmax is not None
+    if process.thin_lift is not None and not roll_color and not picked:
+        from negpy.features.process.thin import clamped_ratio, clamps_spans, roll_ratio
+
+        found = roll_ratio(process)
+        if found is not None:
+            final = thin_color_bounds(final, *found)
+        elif clamps_spans(process):
+            final = thin_color_bounds(final, process.thin_lift[0], clamped_ratio(final))
     return final, base
+
+
+def thin_color_bounds(bounds: LogNegativeBounds, weight: float, ratio: np.ndarray) -> LogNegativeBounds:
+    """An underexposed frame's *bounds* with its channel ranges moved by *weight* to the roll's *ratio*:
+    its dense end is a lamp, whose color is not the film's. The thin end and the luma range stay, and so does a
+    frame with no density range."""
+    w = np.array([LUMA_R, LUMA_G, LUMA_B])
+    ceils = np.asarray(bounds.ceils, dtype=np.float64)
+    own = ceils - np.asarray(bounds.floors, dtype=np.float64)
+    r = np.asarray(ratio, dtype=np.float64)
+    if float(own @ w) <= 1e-6 or float(r @ w) <= 1e-6:
+        return bounds
+    floors = ceils - ((1.0 - weight) * own + weight * r * float(own @ w) / float(r @ w))
+    return LogNegativeBounds((float(floors[0]), float(floors[1]), float(floors[2])), bounds.ceils)
 
 
 def luma_source_bounds(process, base: LogNegativeBounds) -> LogNegativeBounds:

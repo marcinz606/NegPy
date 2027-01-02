@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, print_constants
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, ThinPrint, print_constants
 from negpy.features.exposure.print_lut import DyeLut, DyeMatrix, DyeMatrixRows, PrintColor, PrintLut, flat_matrix, load_print_lut
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.system.i18n import mark
@@ -94,6 +94,8 @@ class PaperProfile:
     print_color: PrintColor = DyeMatrix(_IDENTITY_DYE)
     lith_path: LithPath = _DEFAULT_LITH_PATH
     tone_version: int = TONE_VERSION
+    # An underexposed frame's softer toe_sharpness_base, from effective_paper_profile.
+    thin_toe: float | None = None
 
 
 PAPER_PROFILES: Dict[str, PaperProfile] = {
@@ -461,7 +463,19 @@ def profiles_for_mode(process_mode: str) -> List[Tuple[str, PaperProfile]]:
     return out
 
 
-def effective_paper_profile(key: str, process_mode: str | None, tone_version: int = TONE_VERSION) -> PaperProfile:
+def effective_paper_profile(
+    key: str, process_mode: str | None, tone_version: int = TONE_VERSION, thin: ThinPrint | None = None
+) -> PaperProfile:
+    """_mode_paper, with the shadow toe softened by a *thin* frame's weight."""
+    paper = _mode_paper(key, process_mode, tone_version)
+    if thin is None:
+        return paper
+    base = float(effective_constants(paper)["toe_sharpness_base"])
+    soft = min(base, float(EXPOSURE_CONSTANTS["thin_toe_sharpness"]))
+    return replace(paper, thin_toe=base + thin.weight * (soft - base))
+
+
+def _mode_paper(key: str, process_mode: str | None, tone_version: int) -> PaperProfile:
     """Mode-aware resolve: the stored profile only when its kind matches the mode,
     otherwise the Digital default. E-6 and any cross-mode/stale value collapse to
     default, so an incompatible `paper_profile` can never leak into a render.
@@ -480,9 +494,12 @@ def effective_constants(paper: PaperProfile | None) -> Dict[str, Any]:
     """
     if paper is None:
         return EXPOSURE_CONSTANTS
-    if paper.kind == "default":
+    if paper.kind == "default" and paper.thin_toe is None:
         return print_constants(paper.tone_version)
     c = dict(print_constants(paper.tone_version))
-    for k in _TONAL_KEYS:
-        c[k] = getattr(paper, k)
+    if paper.kind != "default":
+        for k in _TONAL_KEYS:
+            c[k] = getattr(paper, k)
+    if paper.thin_toe is not None:
+        c["toe_sharpness_base"] = paper.thin_toe
     return c

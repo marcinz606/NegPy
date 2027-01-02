@@ -608,7 +608,7 @@ Misura l'intero rullino una volta e condivide il risultato, così i fotogrammi d
 *   **Scene**: gruppi di fotogrammi con un riferimento proprio ([Scene](#scene)). Fai clic su una scena per selezionarne i fotogrammi. Il suo menu **⋮** contiene **Analizza scena…**, **Rinomina scena…** e **Elimina scena…**.
 *   **Rileva**: trova i gruppi di fotogrammi sotto una luce diversa da quella del rullino e li mostra sul Tavolo luminoso. Ogni gruppo resta in attesa sotto le tue scene. Per cambiare un gruppo, trascina i fotogrammi su un altro gruppo, oppure su un fotogramma senza scena per escluderli; clic destro › **Scena** fa lo stesso. Dagli un nome, poi **Accettalo** come scena con un riferimento proprio, oppure **Scartalo**.
 
-<!-- panel:process src:dbdec75e -->
+<!-- panel:process src:6b191aca -->
 ### 10.4 Misurazione: negativo → positivo
 
 Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure e più chiare (i punti del nero e del bianco) e il colore della pellicola. Questi controlli stabiliscono cosa misura.
@@ -620,6 +620,8 @@ Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure 
 *   **Blocca limiti**: mantiene i punti del nero e del bianco di questo fotogramma, anche quando cambiano il ritaglio o l'Analisi del rullino.
 *   **Tosatura della gamma di luma** (sezione ripiegabile): quanto strettamente vengono impostati il nero e il bianco. Positivo dà più contrasto, per negativi densi o velati. Negativo conserva più dettaglio nelle ombre e nelle alte luci.
 *   **Tosatura colore** (sezione ripiegabile): quanto strettamente viene impostato il bilanciamento del colore.
+*   **Negativi sottili**: recupera i dettagli di un negativo a colori sottoesposto e ne mantiene il nero. I fotogrammi ben esposti non cambiano.
+*   **Luci calde**: quanto colore conservano lampade, luce del fuoco e pelle illuminata in un fotogramma corretto. Più basso è più pallido.
 *   **Dmin** / **Dmax** (sezione Scegli a mano): per un fotogramma che NegPy misura male. Fai clic su **Dmin**, poi sulla base della pellicola o sull'ombra più profonda, per impostare il punto del nero. Fai clic su **Dmax**, poi sull'alta luce più brillante, per impostare il punto del bianco. Ogni **×** cancella il proprio punto. Entrambi sono disattivati mentre il fotogramma stampa sulla media del rullino.
 
 Una **diapositiva** non richiede inversione: i controlli tonali modellano direttamente l'immagine. Densità automatica e Gradazione automatica partono disattivate; attivale per una diapositiva sbiadita. Su una diapositiva, Disegna regione stabilisce l'area misurata da Stima, Rimuovi macchia, Rimozione della dominante, Densità automatica e Gradazione automatica. Disegnala prima di fare clic su Stima. Nei termini di Lightroom, Esposizione è la Densità di stampa (più basso è più chiaro), Contrasto è la Gradazione ISO-R, e Ombre e Luci sono la Densità delle ombre e delle alte luci.

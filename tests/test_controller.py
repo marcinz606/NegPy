@@ -4609,6 +4609,7 @@ class TestPresetExportSelected(unittest.TestCase):
             axis=None,
             frames=("h1", "h2", "h3"),
             inputs=ANY,
+            thin=None,
         )
 
     def test_outlier_keeps_its_own_bounds(self):
@@ -4648,10 +4649,79 @@ class TestPresetExportSelected(unittest.TestCase):
         self.controller.background_normalization_requested.disconnect()
         tasks: list = []
         self.controller.background_normalization_requested.connect(tasks.append)
+        read = patch.object(rolls, "thin_base_measured", return_value=True)
+        read.start()
+        self.addCleanup(read.stop)
         self.controller._waits_for_auto_crop = MagicMock(return_value=False)
         self.mock_session_manager.state.active_roll_id = "roll-1"
         self.mock_session_manager.config_for_asset.return_value = WorkspaceConfig()
         return tasks
+
+    def test_background_run_reads_the_film_base_of_a_roll_measured_without_it(self):
+        tasks = self._capture_background_runs()
+        saved = {"frames": ("h1", "h2", "h3")}
+        with patch.object(rolls, "roll_normalization", return_value=saved), patch.object(rolls, "thin_base_measured", return_value=False):
+            self.controller._run_background_baseline()
+        self.assertEqual(len(tasks), 1)
+
+    def test_the_open_frame_takes_the_rolls_film_base_and_measures_again(self):
+        state = self.mock_session_manager.state
+        lift = (1.0, 1.0, -0.9, -1.0, -1.1, 1.0, 1.0, 1.0, 0.1, 0.0)
+        process = replace(WorkspaceConfig().process, local_floors=(-2.0,) * 3, local_ceils=(-1.0,) * 3, thin_lift=lift)
+        state.config, state.current_file_hash = replace(WorkspaceConfig(), process=process), "h1"
+        reference = (-0.9, -1.0, -1.1, 1.1, 1.0, 0.9)
+        self.mock_session_manager.update_config.reset_mock()
+        with patch.object(rolls, "thin_reference", return_value=reference):
+            self.assertTrue(self.controller._take_thin_reference())
+        taken = self.mock_session_manager.update_config.call_args.args[0].process
+        self.assertEqual(taken.thin_reference, reference)
+        self.assertIsNone(taken.thin_lift)
+        self.assertFalse(taken.is_local_initialized)
+
+    def test_a_frame_on_both_averages_renders_again_with_a_new_film_base(self):
+        state = self.mock_session_manager.state
+        reference = (-0.9, -1.0, -1.1, 1.1, 1.0, 0.9)
+        for lock in (False, True):
+            process = replace(WorkspaceConfig().process, use_luma_average=True, use_color_average=True, lock_bounds=lock)
+            state.config, state.current_file_hash = replace(WorkspaceConfig(), process=process), "h1"
+            with patch.object(rolls, "thin_reference", return_value=reference):
+                self.assertEqual(self.controller._take_thin_reference(), not lock)
+
+    def test_a_corrected_frame_on_both_averages_keeps_its_lift(self):
+        """The panel reads the lift to show that the frame is corrected; Lock Bounds holds the saved one."""
+        from negpy.features.exposure.normalization import LogNegativeBounds
+
+        lift = (1.0, 1.0, -0.9, -1.0, -1.1, 1.0, 1.0, 1.0, 0.1, 0.0)
+        bounds = LogNegativeBounds((-2.0,) * 3, (-1.0,) * 3)
+        metrics = {"log_bounds_base": bounds, "log_bounds": bounds, "thin_lift": lift, "source_hash": "h1"}
+        state = self.mock_session_manager.state
+        for lock in (False, True):
+            process = replace(WorkspaceConfig().process, use_luma_average=True, use_color_average=True, lock_bounds=lock)
+            state.config, state.current_file_hash = replace(WorkspaceConfig(), process=process), "h1"
+            self.mock_session_manager.update_config.reset_mock()
+            self.controller._on_metrics_updated(dict(metrics))
+            if lock:
+                self.mock_session_manager.update_config.assert_not_called()
+                continue
+            saved = self.mock_session_manager.update_config.call_args.args[0].process
+            self.assertEqual(saved.thin_lift, lift)
+            self.assertFalse(saved.is_local_initialized)
+
+    def test_a_measured_lift_refreshes_the_panel_once(self):
+        from negpy.features.exposure.normalization import LogNegativeBounds
+
+        lift = (1.0, 1.0, -0.9, -1.0, -1.1, 1.0, 1.0, 1.0, 0.1, 0.0)
+        bounds = LogNegativeBounds((-2.0,) * 3, (-1.0,) * 3)
+        metrics = {"log_bounds_base": bounds, "log_bounds": bounds, "thin_lift": lift, "source_hash": "h1"}
+        state = self.mock_session_manager.state
+        measured = replace(WorkspaceConfig().process, local_floors=bounds.floors, local_ceils=bounds.ceils, thin_lift=lift)
+        for process, refreshes in ((WorkspaceConfig().process, 1), (measured, 0)):
+            state.config, state.current_file_hash = replace(WorkspaceConfig(), process=process), "h1"
+            refreshed = MagicMock()
+            self.controller.config_updated.connect(refreshed)
+            self.controller._on_metrics_updated(dict(metrics))
+            self.controller.config_updated.disconnect(refreshed)
+            self.assertEqual(refreshed.call_count, refreshes)
 
     def test_background_run_measures_a_new_frame_quietly(self):
         tasks = self._capture_background_runs()
@@ -4870,6 +4940,7 @@ class TestPresetExportSelected(unittest.TestCase):
             axis=None,
             frames=("h1", "h2", "h3"),
             inputs=ANY,
+            thin=None,
         )
         self.mock_session_manager.repo.save_file_settings.assert_not_called()
         self.mock_session_manager.update_config.assert_not_called()
@@ -5461,6 +5532,22 @@ class TestPresetExportSelected(unittest.TestCase):
 
         mock_set.assert_called_once_with(self.mock_session_manager.repo, "roll-1", (0.1, 0.2, 0.3), (0.9, 0.8, 0.7))
         mock_apply.assert_called_once_with("roll-1")
+
+    def test_set_roll_baseline_from_a_corrected_frame_saves_the_scans_own_densities(self):
+        from negpy.features.process.thin import lifted_logs
+
+        lift = (1.0, 1.0, -0.9, -1.0, -1.1, 1.0, 1.0, 1.0, 0.1, 0.0)
+        process = replace(WorkspaceConfig().process, thin_lift=lift)
+        floors, ceils = (-1.9, -2.0, -2.1), (-0.95, -1.05, -1.15)
+        process = replace(process, local_floors=lifted_logs(process, floors), local_ceils=lifted_logs(process, ceils))
+        self.assertLess(process.local_floors[1], floors[1] - 0.3)
+        self.mock_session_manager.state.config = replace(WorkspaceConfig(), process=process)
+
+        with patch.object(rolls, "set_roll_normalization") as mock_set, patch.object(self.controller, "apply_normalization_roll"):
+            self.controller.set_roll_baseline_from_frame("roll-1")
+
+        for got, want in zip(mock_set.call_args.args[2] + mock_set.call_args.args[3], floors + ceils):
+            self.assertAlmostEqual(got, want, places=3)
 
     def test_set_roll_baseline_from_frame_takes_its_own_measurement_not_the_average(self):
         """A frame on the average renders the average; Use This Frame means the frame itself."""

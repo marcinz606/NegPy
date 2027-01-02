@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, NamedTuple, Tuple
 
 
 class RenderIntent(StrEnum):
@@ -139,6 +139,15 @@ class ExposureConfig:
         object.__setattr__(self, "tone_version", int(self.tone_version))
 
 
+class ThinPrint(NamedTuple):
+    """What an underexposed frame's lift tells the print (features/process/thin.py): its weight, its film
+    base and middle in normalized luma."""
+
+    weight: float
+    base: float
+    middle: float
+
+
 EXPOSURE_CONSTANTS: Dict[str, Any] = {
     # Max absolute density offset per CMY white-balance slider unit.
     "cmy_max_density": 0.2,
@@ -167,6 +176,16 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     # Bounds on the per-channel straight-line slope k.
     "slope_min": 2.0,
     "slope_max": 10.0,
+    # An underexposed negative (features/process/thin.py): the most print density Auto Grade gives per
+    # negative density, the gamma where it starts to ease toward that, and the lightest print density for
+    # the frame's middle.
+    "thin_max_gamma": 3.5,
+    "thin_gamma_knee": 2.2,
+    "thin_mid_density": 1.35,
+    # The paper toe it softens to, and the density its film base prints at with the least room under D_max.
+    "thin_toe_sharpness": 3.6,
+    "thin_black_density": 1.97,
+    "thin_black_room": 0.15,
     # Physical paper black (D_max) and paper white (D_min) densities.
     "d_max": 2.3,
     "d_min": 0.06,

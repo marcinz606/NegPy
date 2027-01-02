@@ -17,7 +17,7 @@ from negpy.features.geometry.models import orients_on_arm
 from negpy.features.geometry.orient import orientation_key
 
 # Bump in any change that alters rendered pixels for unchanged settings, a changed default included.
-THUMBNAIL_RENDER_VERSION = 52
+THUMBNAIL_RENDER_VERSION = 53
 
 # The mark of a thumbnail made from the source preview, which runs none of the frame's settings. See placed().
 QUICK = "quick-2"
@@ -55,6 +55,7 @@ _UNHASHED_FIELDS: dict[str, frozenset[str]] = {
             "meter_rect",
             "meter_key",
             "film_base",
+            "thin_reference",
             "manual_dmin_at",
             "manual_dmax_at",
             "fade_auto_red",
@@ -128,6 +129,11 @@ def thumbnail_fingerprint(
         if f.name in NON_PIXEL_SECTIONS or f.name in _BELOW_THUMBNAIL_SECTIONS:
             continue
         sections[f.name] = _changed_fields(getattr(config, f.name), _UNHASHED_FIELDS.get(f.name, frozenset()))
+    proc = config.process
+    if proc.use_luma_average and proc.use_color_average and proc.thin_correction > 0.0 and proc.thin_lift is None:
+        # With no saved bounds to go stale, the film base alone decides the lift of the next render.
+        if any(base := (proc.film_base, proc.thin_reference)):
+            sections["process"]["thin_base"] = base
     payload = {
         "v": THUMBNAIL_RENDER_VERSION,
         "config": sections,

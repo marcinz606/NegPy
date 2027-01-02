@@ -32,6 +32,7 @@ from negpy.features.exposure.normalization import (
 from negpy.features.process.fade import fade_white_target, render_white_space, with_fade_white
 from negpy.features.process.hue import apply_hue_trim
 from negpy.features.process.path import RenderPath, is_mono, render_path
+from negpy.features.process.thin import shadow_chroma
 from negpy.features.transparency.logic import slide_exposure, slide_mono_weights
 from negpy.features.transparency.processor import TransferProcessor, TransparencyBaseProcessor
 from negpy.features.exposure.papers import effective_paper_profile
@@ -276,6 +277,7 @@ class DarkroomEngine:
             settings.process.lock_bounds,
             settings.process.use_cast_average,
             settings.process.locked_neutral_axis,
+            settings.process.thin_lift,
             distortion_k1,
             # The transparency branch meters its neutral axis only when Cast Removal is on.
             slide_exposure(settings.process, settings.exposure).cast_removal_strength > 0.0,
@@ -415,7 +417,7 @@ class DarkroomEngine:
             timing.lap("CLAHE")
 
             def run_lab(img_in: ImageBuffer, ctx: PipelineContext) -> ImageBuffer:
-                return PhotoLabProcessor(settings.lab, is_mono(settings.process)).process(img_in, ctx)
+                return PhotoLabProcessor(settings.lab, is_mono(settings.process), shadow_chroma(settings.process)).process(img_in, ctx)
 
             current_img, pipeline_changed = self._run_stage(current_img, settings.lab, "lab", run_lab, context, pipeline_changed)
             timing.lap("lab")

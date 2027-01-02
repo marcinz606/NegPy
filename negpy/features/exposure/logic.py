@@ -5,7 +5,7 @@ import negpy_core
 import numpy as np
 
 from negpy.domain.types import ImageBuffer
-from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.models import ExposureConfig, ThinPrint
 from negpy.features.exposure.papers import (
     PaperProfile,
     compose_density_matrices,
@@ -199,6 +199,7 @@ def print_curve(
     highlight_density: Optional[float] = None,
     shadow_density: Optional[float] = None,
     highlight_hold: float = 0.0,
+    thin_black: Optional[ThinPrint] = None,
 ) -> CharacteristicCurve:
     """The achromatic print curve for `exposure` at `slope`/`pivot`. Each None argument takes
     the grade-coupled, trim-free value; a per-layer trace passes its own. Single source of
@@ -209,7 +210,7 @@ def print_curve(
     default, so omitting it drew a curve the print didn't have."""
     from negpy.features.exposure.papers import effective_paper_profile
 
-    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version, thin_black)
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     mg = effective_midtone_gamma(profile, exposure.midtone_gamma) if midtone_gamma is None else midtone_gamma
     toe3, sh3, ts3, ss3 = print_knees(slope, exposure.toe, exposure.shoulder, paper=profile)
@@ -261,7 +262,7 @@ def curve_params_from_metrics(
     """
     from negpy.features.exposure.papers import effective_paper_profile
 
-    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version, metrics.get("thin_black"))
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     anchor = metrics.get("metered_anchor") if exposure.auto_exposure else None
     bounds = metrics.get("final_bounds") or metrics.get("log_bounds")
@@ -280,6 +281,7 @@ def curve_params_from_metrics(
         grade_trims=(exposure.grade_trim_red, exposure.grade_trim_green, exposure.grade_trim_blue),
         shadow_point=metrics.get("shadow_point"),
         midtone_gamma=effective_midtone_gamma(profile, exposure.midtone_gamma),
+        thin_black=metrics.get("thin_black"),
     )
 
 
@@ -955,7 +957,7 @@ def auto_shadow_from_metrics(exposure: Any, process_mode: Optional[str], metrics
     point = metrics.get("shadow_point")
     if not exposure.auto_normalize_contrast or point is None:
         return 0.0
-    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version, metrics.get("thin_black"))
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     slopes, pivots, _ = curve_params_from_metrics(exposure, process_mode, metrics)
     mg = effective_midtone_gamma(profile, exposure.midtone_gamma)
@@ -973,7 +975,7 @@ def auto_highlight_from_metrics(exposure: Any, process_mode: Optional[str], metr
     point = metrics.get("highlight_point")
     if point is None:
         return 0.0
-    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version, metrics.get("thin_black"))
     d_min = profile.d_min if exposure.paper_dmin else 0.0
     slopes, pivots, _ = curve_params_from_metrics(exposure, process_mode, metrics)
     return highlight_hold_offset(
@@ -1091,6 +1093,54 @@ def auto_base_slope(
     return slope
 
 
+def thin_slope_factor(
+    thin_black: Optional[ThinPrint],
+    lum_range: Optional[float],
+    textural_range: Optional[float],
+    shadow_point: Optional[float],
+    anchor: Optional[float],
+    d_min: float = 0.0,
+    paper: Optional[PaperProfile] = None,
+    midtone_gamma: Optional[float] = None,
+) -> float:
+    """What an underexposed frame's cap leaves of Auto Grade's slope. It reads the slope at the
+    neutral grade, so the Grade slider still scales the capped slope."""
+    if thin_black is None or not lum_range:
+        return 1.0
+    metered = auto_base_slope(
+        float(ExposureConfig.grade), True, lum_range, textural_range, shadow_point, anchor, d_min, paper, midtone_gamma
+    )
+    c = effective_constants(paper)
+    unit = slope_gain(paper) * abs(float(lum_range))
+    gamma, most, knee = metered / unit, float(c["thin_max_gamma"]), float(c["thin_gamma_knee"])
+    capped = gamma if gamma <= knee else knee + (most - knee) * math.tanh((gamma - knee) / (most - knee))
+    return 1.0 - thin_black.weight * (1.0 - capped / gamma)
+
+
+def thin_pivot(
+    slope: float,
+    density: float,
+    d_min: float = 0.0,
+    anchor: Optional[float] = None,
+    paper: Optional[PaperProfile] = None,
+    midtone_gamma: Optional[float] = None,
+    thin_black: Optional[ThinPrint] = None,
+) -> float:
+    """compute_pivot, moved by an underexposed frame's weight to the pivot that prints its film base
+    at the thin black density, or lower where that prints the frame's middle lighter than
+    thin_mid_density: a night scene stays dark. With Auto Density off (no anchor) the pivot stays."""
+    pivot = compute_pivot(slope, density, d_min=d_min, anchor=anchor, paper=paper, midtone_gamma=midtone_gamma)
+    if thin_black is None or anchor is None:
+        return pivot
+    c = effective_constants(paper)
+    d_black = min(float(c["d_max"]) - float(c["thin_black_room"]), float(c["thin_black_density"]))
+    d_middle = float(c["thin_mid_density"])
+    black = _straight_line_target(d_min, paper, d_black, midtone_gamma)
+    dark = _straight_line_target(d_min, paper, d_middle, midtone_gamma)
+    pinned = min(thin_black.base - black / slope, thin_black.middle - dark / slope) + (1.0 - density) * float(c["density_multiplier"])
+    return pivot + thin_black.weight * (pinned - pivot)
+
+
 def per_channel_curve_params(
     grade: float,
     density: float,
@@ -1105,6 +1155,7 @@ def per_channel_curve_params(
     grade_trims: Tuple[float, float, float] = (0.0, 0.0, 0.0),
     shadow_point: Optional[float] = None,
     midtone_gamma: Optional[float] = None,
+    thin_black: Optional[ThinPrint] = None,
 ) -> Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]:
     """
     Per-channel (slopes, pivots, curvatures); single source of truth for CPU/GPU/chart.
@@ -1113,6 +1164,10 @@ def per_channel_curve_params(
     Cast Removal fits R/B to green's neutral axis (green is the reference; its pivot rides the
     luma anchor, so exposure is unchanged). neutral_axis_norm (midtone, shadow, highlight) ->
     quadratic through all three; (midtone, shadow) -> line. Off or no axis: one shared linear curve.
+
+    thin_black is an underexposed frame's print facts from thin.thin_black. By its
+    weight Auto Grade is capped, Auto Density prints the film base at the thin black density, and
+    Cast Removal fades. The Grade and Density sliders act on top.
     """
     c = effective_constants(paper)
     # Per-channel slope multipliers for the paper dye-layer contrast crossover. The pivot is
@@ -1132,6 +1187,14 @@ def per_channel_curve_params(
     base_slope = auto_base_slope(
         grade, auto_normalize_contrast, lum_range, textural_range, shadow_point, anchor, d_min, paper, midtone_gamma
     )
+    if thin_black is not None:
+        if auto_normalize_contrast:
+            base_slope *= thin_slope_factor(thin_black, lum_range, textural_range, shadow_point, anchor, d_min, paper, midtone_gamma)
+            slope_min = min(slope_min, base_slope)
+        strength *= 1.0 - thin_black.weight
+
+    def solve_pivot(slope: float) -> float:
+        return thin_pivot(slope, density, d_min, anchor, paper, midtone_gamma, thin_black)
 
     epsilon = 1e-6
 
@@ -1144,7 +1207,7 @@ def per_channel_curve_params(
         curv_lim = float(c["neutral_axis_curv_max_ratio"])
         m_g, s_g = float(mid_norm[1]), float(sh_norm[1])
         slope_g = min(max(base_slope * cg[1], slope_min), slope_max)
-        pivot_g = compute_pivot(slope_g, density, d_min=d_min, anchor=anchor, paper=paper, midtone_gamma=midtone_gamma)
+        pivot_g = solve_pivot(slope_g)
         target = lambda g: slope_g * (g - pivot_g)  # noqa: E731  green's core at a green ref
         t_m, t_s = target(m_g), target(s_g)
         h_g = float(hl_norm[1]) if hl_norm is not None else None
@@ -1187,9 +1250,9 @@ def per_channel_curve_params(
     s0 = min(max(base_slope * cg[0], slope_min), slope_max)
     s1 = min(max(base_slope * cg[1], slope_min), slope_max)
     s2 = min(max(base_slope * cg[2], slope_min), slope_max)
-    p0 = compute_pivot(s0, density, d_min=d_min, anchor=anchor, paper=paper, midtone_gamma=midtone_gamma)
-    p1 = compute_pivot(s1, density, d_min=d_min, anchor=anchor, paper=paper, midtone_gamma=midtone_gamma)
-    p2 = compute_pivot(s2, density, d_min=d_min, anchor=anchor, paper=paper, midtone_gamma=midtone_gamma)
+    p0 = solve_pivot(s0)
+    p1 = solve_pivot(s1)
+    p2 = solve_pivot(s2)
     return (s0, s1, s2), (p0, p1, p2), (0.0, 0.0, 0.0)
 
 

@@ -229,14 +229,18 @@ fn clip(v: f32, lo: f32, hi: f32) -> f32 {
 // above the cutoff is kept from LO, fully from HI. lab.wgsl mirrors them as literals.
 const CHROMA_EDGE_LO: f64 = 1.0;
 const CHROMA_EDGE_HI: f64 = 2.5;
+// `chroma_denoise` lets go of color edges by `shadow` at L* 0, easing to not at all at this L*.
+const SHADOW_BLUR_L: f32 = 27.0;
 
 /// `apply_chroma_denoise` once sigma is known: the a*/b* band above the Gaussian low pass `k`
-/// (reflect-101 edges) is kept only where the low band has a color edge (`chroma_edge_keep`).
+/// (reflect-101 edges) is kept only where the low band has a color edge (`chroma_edge_keep`),
+/// less `shadow` of it in the dark tones.
 pub fn chroma_denoise(
     src: &[f32],
     (h, w): (usize, usize),
     sigma: f64,
     k: &[f32],
+    shadow: f32,
     (to_lab, to_rgb): (LabSpace, LabSpace),
     dst: &mut [f32],
 ) -> Option<()> {
@@ -265,7 +269,8 @@ pub fn chroma_denoise(
             g *= scale;
             g -= shift;
             let t = clip(g, 0.0, 1.0);
-            let keep = t * t * (3.0 - 2.0 * t);
+            let s = 1.0 - clip(p[0] / SHADOW_BLUR_L, 0.0, 1.0);
+            let keep = t * t * (3.0 - 2.0 * t) * (1.0 - shadow * (s * s * (3.0 - 2.0 * s)));
             let i = y * w + x;
             for c in 0..2 {
                 let lo = low[i * 2 + c];

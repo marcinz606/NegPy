@@ -169,6 +169,19 @@ def _fmt_highlights(values: tuple) -> str:
 # preset, Replace or carry changes it.
 WHITE_BALANCE_ROW_ID = "process.linear_raw"
 
+# Thin Negatives' strengths and their names.
+THIN_CORRECTIONS = (
+    (0.0, tr("Off")),
+    (0.5, tr("Weak")),
+    (1.0, tr("Normal")),
+    (1.5, tr("Strong")),
+)
+
+
+def _fmt_thin_correction(values: tuple) -> str:
+    return min(THIN_CORRECTIONS, key=lambda c: abs(c[0] - float(values[0])))[1]
+
+
 # fmt: off
 CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     (mark("Setup"), (
@@ -182,6 +195,8 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
         _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
         _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
+        _row(mark("Thin Negatives"), "process", "thin_correction", fmt=_fmt_thin_correction),
+        _row(mark("Warm Lights"), "process", "thin_color"),
     )),
     (mark("Roll Analysis"), (
         _row(mark("Use Average Luma"), "process", "use_luma_average"),
@@ -408,6 +423,8 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "analysis_buffer",
         "luma_range_clip",
         "color_range_clip",
+        "thin_correction",
+        "thin_color",
         "use_luma_average",
         "use_color_average",
         "crosstalk_strength",
@@ -458,7 +475,10 @@ ROLL_CARD_LABELS = {
 
 
 # Fields a frame's own measurement reads: the average flags pick a measurement, they feed none.
-_METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} | {"analysis_rect"}))
+# Roll Analysis measures the source before the Thin Negatives lift.
+_METER_INPUTS = tuple(
+    sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average", "thin_correction", "thin_color"} | {"analysis_rect"})
+)
 
 
 def meter_bakes(config: WorkspaceConfig) -> list[tuple]:
@@ -527,6 +547,8 @@ _MEASURED = frozenset(
     {
         ("process", "local_floors"),
         ("process", "local_ceils"),
+        ("process", "thin_reference"),
+        ("process", "thin_lift"),
         ("process", "meter_key"),
         ("process", "source_color"),
         ("geometry", "rotated_by_hand"),

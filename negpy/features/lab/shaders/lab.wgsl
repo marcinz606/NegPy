@@ -17,6 +17,11 @@ struct LabUniforms {
     halation_g: f32,
     halation_b: f32,
     frame_short_px: f32,
+    // An underexposed frame's weight for the shadow color steps, 0 for none.
+    shadow_chroma: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -271,6 +276,12 @@ fn oklab_saturate(rgb: vec3<f32>, saturation: f32) -> vec3<f32> {
     return oklab_to_rgb(lab, 1.0 + knee * (1.0 - exp(-(saturation - 1.0) / knee)));
 }
 
+const SHADOW_BLUR = 0.75;
+const SHADOW_BLUR_L = 27.0;
+const SHADOW_CHROMA_KEEP = 0.22;
+const SHADOW_CHROMA_LO = 0.06;
+const SHADOW_CHROMA_HI = 0.30;
+
 // Skin-tone mask and chroma rein -- mirror _skin_weight / _skin_chroma_rein_kernel
 // in kernel/image/logic.py exactly, same constants.
 const SKIN_HUE_CENTER_DEG = 52.0;
@@ -361,10 +372,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let gy = (textureLoad(chroma_tex, clamp(coords + vec2<i32>(0, 1), lo, hi), 0).xy
             - textureLoad(chroma_tex, clamp(coords - vec2<i32>(0, 1), lo, hi), 0).xy) * 0.5;
         let g = sqrt(dot(gx, gx) + dot(gy, gy)) * params.chroma_denoise * params.scale_factor;
-        let keep = smoothstep(CHROMA_EDGE_LO, CHROMA_EDGE_HI, g);
         let current_lab = rgb_to_lab(color);
+        // A corrected underexposed frame lets go of color edges in its dark tones.
+        let dark = 1.0 - smoothstep(0.0, SHADOW_BLUR_L, current_lab.x);
+        let keep = smoothstep(CHROMA_EDGE_LO, CHROMA_EDGE_HI, g) * (1.0 - SHADOW_BLUR * params.shadow_chroma * dark);
         let ab = low + keep * (current_lab.yz - low);
         color = lab_to_rgb(vec3<f32>(current_lab.x, ab.x, ab.y));
+    }
+
+    // Shadow Chroma -- mirrors shadow_chroma in negpy_core/src/color.rs.
+    if (params.shadow_chroma > 0.0) {
+        let ok = rgb_to_oklab(color);
+        let keep = 1.0 - (1.0 - SHADOW_CHROMA_KEEP) * params.shadow_chroma;
+        let k = keep + (1.0 - keep) * smoothstep(SHADOW_CHROMA_LO, SHADOW_CHROMA_HI, ok.x);
+        color = lab_to_rgb(vec3<f32>(rgb_to_lab(color).x, rgb_to_lab(oklab_to_rgb(ok, k)).yz));
     }
 
     // 2. Saturation: the Oklab chroma scale, with the pixel's own L* put back, so the sharpen
