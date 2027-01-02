@@ -432,7 +432,7 @@ Hvordan en kamera-RAW-fil gjøres om til piksler. Vises for et kamera.
 *   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **NegPy** ved eksport. **NegPy** er laget for filmskanninger og gir renere farge i kornet. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
 *   **Gjenoppretting** (dias): gjenoppbygger utbrente høylys i en kamera-RAW. **Blanding** passer sol og himmel. **Rekonstruer** er sterkere, men kan gi feil farge. Et nytt bilde fra filmskanneren starter med Gjenoppretting av. En advarsel vises under Gjenoppretting når bildet har klippede høylys, som kan bli rosa.
 
-<!-- panel:optics src:33b2d330 -->
+<!-- panel:optics src:013e1497 -->
 ### 10.7 Optikk
 
 Korreksjoner for objektivet og lyset, de samme for hvert bilde du skanner med dette oppsettet. Vises for et kamera.
@@ -446,7 +446,7 @@ Korreksjoner for objektivet og lyset, de samme for hvert bilde du skanner med de
 
 Fjerner ujevnt lys, for eksempel mørkere hjørner, med et bilde av den bare lyskilden.
 
-*   **Profil**: **+** lagrer et bilde av det bare lyset som en navngitt profil. Papirkurvknappen sletter den, og hvert bilde som bruker den, mister korreksjonen sin.
+*   **Profil**: **+** lagrer et bilde av det bare lyset som en navngitt profil. For et Trichrome-lys velger du **Trichrome** og angir ett bilde hver for rødt, grønt og blått: hver farge har sitt eget lysfall. Papirkurvknappen sletter den, og hvert bilde som bruker den, mister korreksjonen sin.
 *   **Bruk flatfelt**: bruker den valgte profilen på denne rullen.
 *   **Kontroller flatfelt**: viser hvor godt profilen jevner ut sitt eget bilde. Jevnt grått er bra; et bånd eller en flekk viser hvor den avviker.
 

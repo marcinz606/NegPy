@@ -668,7 +668,7 @@ Corrections for the lens and the light, the same for every frame you scan with t
 
 Removes uneven light, such as darker corners, with a shot of the bare light source.
 
-*   **Profile**: **+** saves a shot of the bare light as a named profile. The trash button deletes it, and every frame that uses it loses its correction.
+*   **Profile**: **+** saves a shot of the bare light as a named profile. For a Trichrome light, choose **Trichrome** and pick one shot each for red, green and blue: each color has its own falloff. The trash button deletes it, and every frame that uses it loses its correction.
 *   **Apply Flat Field**: applies the selected profile to this roll.
 *   **Check Flat Field**: shows how well the profile evens out its own shot. Even gray is good; a band or patch shows where it is off.
 

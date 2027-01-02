@@ -1,10 +1,11 @@
 import os
 import uuid
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
 from negpy.features.flatfield.logic import Evenness, GainEntry, check_copy, check_reference, compute_gain, gain_token, to_sensor_layout
+from negpy.features.rgbscan.logic import BLUE, GREEN, RED, assemble_rgb, classify_channel
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 
@@ -20,7 +21,7 @@ class FlatFieldProfile(NamedTuple):
     id: str
     name: str
     k1: float
-    source: str  # provenance path of the reference the gain was baked from
+    source: str  # provenance path of the reference the gain was baked from; a triplet's three joined by os.pathsep
 
 
 _profiles: Dict[str, Tuple[Tuple[int, ...], FlatFieldProfile]] = {}  # by path, with the file revision it was read from
@@ -39,6 +40,32 @@ class Baked(NamedTuple):
     reference: np.ndarray  # check copy, stored so the profile can be checked without its source
 
 
+class MisplacedShots(ValueError):
+    """Shots of a Trichrome reference whose own channel is not their brightest; `channels` names them."""
+
+    def __init__(self, channels: Sequence[int]) -> None:
+        super().__init__(f"not lit by their own light: channels {tuple(channels)}")
+        self.channels = tuple(channels)
+
+
+# One shot of the bare light, or the red, green and blue ones of a Trichrome light, in that order.
+Reference = Union[str, Sequence[str]]
+
+
+def _shots(reference: Reference) -> Tuple[str, ...]:
+    return (reference,) if isinstance(reference, str) else tuple(reference)
+
+
+def _join_triplet(shots: Sequence[np.ndarray]) -> np.ndarray:
+    """One reference from three single-color shots, as a Trichrome frame is made: each channel from
+    the shot its own light lit. Never aligned, because bare light has no detail to register on."""
+    red, green, blue = shots
+    misplaced = [channel for channel, shot in zip((RED, GREEN, BLUE), shots) if classify_channel(shot.mean(axis=(0, 1))) != channel]
+    if misplaced:
+        raise MisplacedShots(misplaced)
+    return assemble_rgb(red, green, blue, align=False)
+
+
 class FlatFieldProfiles:
     """npz I/O for flat-field gain-map profiles: one ``<uuid>.npz`` per profile in ``APP_CONFIG.flatfield_dir``, with rig
     metadata and a small reference copy with its self-check, so applying or checking never needs the source. Keyed by id, not
@@ -49,18 +76,24 @@ class FlatFieldProfiles:
         return os.path.join(APP_CONFIG.flatfield_dir, f"{profile_id}{_EXT}")
 
     @staticmethod
-    def _bake_gain(reference_path: str) -> Optional[Baked]:
+    def _bake_gain(reference_path: Reference) -> Optional[Baked]:
         """Decode a reference like a negative (no WB, linear); its gain map, self-check and check copy,
-        in sensor layout."""
-        if not reference_path or not os.path.exists(reference_path):
+        in sensor layout. Raises MisplacedShots when a Trichrome shot is not of its own color."""
+        paths = _shots(reference_path)
+        if not paths or not all(path and os.path.exists(path) for path in paths):
             return None
         try:
             from negpy.services.rendering.preview_manager import PreviewManager
 
-            reference, _, meta = PreviewManager().load_linear_preview(reference_path, use_camera_wb=False, full_resolution=False)
-            reference = to_sensor_layout(reference, meta.get("orientation", 1))
+            shots = []
+            for path in paths:
+                shot, _, meta = PreviewManager().load_linear_preview(path, use_camera_wb=False, full_resolution=False)
+                shots.append(to_sensor_layout(shot, meta.get("orientation", 1)))
+            reference = shots[0] if len(shots) == 1 else _join_triplet(shots)
             gain = compute_gain(reference)
             return Baked(gain, check_reference(reference, gain), check_copy(reference))
+        except MisplacedShots:
+            raise
         except Exception:
             logger.exception("Flat-field: failed to decode reference %s", reference_path)
             return None
@@ -109,21 +142,20 @@ class FlatFieldProfiles:
             return None
 
     @staticmethod
-    def create(name: str, reference_path: str, k1: float = 0.0) -> Optional[str]:
+    def create(name: str, reference_path: Reference, k1: float = 0.0) -> Optional[str]:
         """Bake a reference into a new profile; returns its id (None if the decode failed)."""
         baked = FlatFieldProfiles.create_checked(name, reference_path, k1)
         return baked[0] if baked else None
 
     @staticmethod
-    def create_checked(name: str, reference_path: str, k1: float = 0.0) -> Optional[Tuple[str, Evenness]]:
+    def create_checked(name: str, reference_path: Reference, k1: float = 0.0) -> Optional[Tuple[str, Evenness]]:
         """`create`, plus how evenly the reference corrects itself and whether it clipped."""
         baked = FlatFieldProfiles._bake_gain(reference_path)
         if baked is None:
             return None
         profile_id = uuid.uuid4().hex
-        FlatFieldProfiles._write(
-            profile_id, baked.gain, name=name, k1=k1, source=reference_path, reference=baked.reference, check=baked.check
-        )
+        source = os.pathsep.join(_shots(reference_path))
+        FlatFieldProfiles._write(profile_id, baked.gain, name=name, k1=k1, source=source, reference=baked.reference, check=baked.check)
         return profile_id, baked.check
 
     @staticmethod

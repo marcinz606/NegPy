@@ -266,6 +266,20 @@ described above.
 
 The dock's own pulsed light stays with Dock Connect.
 
+### Flat Field for a Trichrome light
+
+The red, green and blue LEDs sit in different places, so each color falls off in its own way.
+One shot with all three LEDs on mixes them, because the sensor's channels overlap. Use one shot
+per color:
+
+1. Take the film out. Keep the holder, the focus and the aperture you scan with.
+2. Shoot the bare light three times: red only, green only, blue only. Expose each just below clipping.
+3. On the **Roll** tab, in **Optics**, press **Add** under **Flat Field Correction** and choose **Trichrome**.
+   Pick the file for **Red**, **Green** and **Blue**, then name the profile and press **Save**.
+4. Press **Check Flat Field**. Even gray is good.
+
+The three exposures can differ, because each channel is corrected about its own average.
+
 ### Sensor calibration
 
 A single-exposure scan under narrowband light can have hues that no slider fixes, such

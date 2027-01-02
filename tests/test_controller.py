@@ -7148,6 +7148,20 @@ class TestFlatFieldBakeCheck(unittest.TestCase):
         self.assertEqual(kind, "warning")
         self.assertIn("12%", msg)
 
+    def test_a_trichrome_shot_of_another_color_is_an_error_that_names_it(self):
+        from negpy.services.assets.flatfield import MisplacedShots
+
+        seen: list = []
+        self.controller.status_message_requested.connect(lambda msg, _t, kind: seen.append((msg, kind)))
+        with (
+            patch("negpy.services.assets.flatfield.FlatFieldProfiles.create_checked", side_effect=MisplacedShots((1,))),
+            patch.object(self.controller, "set_active_flatfield_profile") as activate,
+        ):
+            error = self.controller.save_flatfield_profile("rig", ("/r.arw", "/g.arw", "/b.arw"))
+        activate.assert_not_called()
+        self.assertEqual(seen[-1], (error, "error"))
+        self.assertIn("Green", error)
+
 
 class TestCompareFlatPeekInteraction(unittest.TestCase):
     """Before/After and flat-peek are mutually exclusive overlays; a geometry op must
